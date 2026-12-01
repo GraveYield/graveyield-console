@@ -84,18 +84,29 @@ See [docs/fleet-ingestion.md](docs/fleet-ingestion.md) for the fleet ingestion r
 Optional: configure the claims distribution source (none is set by default — with no source the LP Claims view honestly renders *snapshot unavailable*; eligibility is never guessed):
 
 ```bash
+# production (D4 stable pointer): owner/repo of the claims-artifact publication — the
+# only source that can prepare a claim, and only while GY_CLAIMS_ACTIONABILITY_GATE is "on"
+GY_CLAIMS_GITHUB_REPO="owner/repo"
+
 # serverless (Vercel etc.): HTTPS artifact store URL of the sealed distribution JSON
+# (informational-only: never prepares a claim instruction)
 GY_CLAIMS_URL="https://artifacts.example/gy/distribution.json"
 
 # self-hosted: path to the grave-snapshotter's sealed artifact on a mounted volume
+# (informational-only: never prepares a claim instruction)
 GY_CLAIMS_PATH="/var/lib/grave-snapshotter/distribution.json"
 
 # optional: freshness budget (ms; default 604800000 = 7 days) and RPC host
 GY_CLAIMS_MAX_AGE_MS="604800000"
 GY_CLAIMS_RPC_HOST="api.devnet.solana.com"
+
+# actionability gate (D6-1): exactly "on" | "off", default "off", fail-closed. While "off",
+# NO wallet on the stable-pointer source gets a prepared claim instruction (ordinary LP
+# holders included). Keep "off" until the owner-approved activation after D6-5.
+GY_CLAIMS_ACTIONABILITY_GATE="off"
 ```
 
-See [docs/claims-integration.md](docs/claims-integration.md) for the claims runbook, the state vocabulary, and the vendored-SDK contract.
+Exactly one source may be set. See [docs/claims-integration.md](docs/claims-integration.md) for the claims runbook, the state vocabulary, the vendored-SDK contract, and the D6-1 actionability gate.
 
 ```bash
 bun run lint       # eslint
@@ -117,7 +128,7 @@ src/
 ├── app/
 │   ├── api/gy/snapshot/  # artifact transport route (GY_SNAPSHOT_URL | GY_SNAPSHOT_PATH)
 │   ├── api/gy/fleet/     # fleet trail transport route (GY_FLEET_STATE_PATH)
-│   ├── api/gy/claims/    # claims transport route (GY_CLAIMS_URL | GY_CLAIMS_PATH + ?wallet=)
+│   ├── api/gy/claims/    # claims transport route (GY_CLAIMS_GITHUB_REPO | GY_CLAIMS_URL | GY_CLAIMS_PATH + ?wallet=)
 │   └── ...               # single-route console + providers
 ├── components/
 │   ├── gy/               # GraveYield views (overview, graveyard, fleet, claims, protocol) + shell/widgets

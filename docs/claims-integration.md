@@ -187,8 +187,9 @@ display, but it can never generate a claim instruction.
 
 | Variable | Meaning |
 | --- | --- |
-| `GY_CLAIMS_GITHUB_REPO` | `owner/repo` for the claims stable pointer (recommended) |
-| `GY_CLAIMS_GITHUB_TOKEN` | optional authenticated read; server-only, never logged |
+| `GY_CLAIMS_GITHUB_REPO` | `owner/repo` for the claims stable pointer (recommended); forwarded by the route since D6-1 (see below) |
+| `GY_CLAIMS_GITHUB_TOKEN` | optional authenticated read for the resolver; server-only, never logged. Not forwarded by the HTTP route as of D6-1 — the route serves public repositories only |
+| `GY_CLAIMS_ACTIONABILITY_GATE` | server-side claim-preparation gate for the stable-pointer source: exactly `on` or `off`, default `off`, fail-closed (D6-1, §14.5 — see below) |
 | `GY_CLAIMS_URL` / `GY_CLAIMS_PATH` | legacy direct sources (still verified through the same gates) |
 
 Exactly ONE source may be configured. Missing, stale, corrupt, or
@@ -205,3 +206,103 @@ FIXED part of the architecture (`claims-artifact-prod`) — the former
 `GY_CLAIMS_STABLE_REF` override was removed. The published manifest is
 fetched and verified (digest, length, schema, identity consistency with
 the pointer) before any artifact can become actionable.
+
+## D6-1 — route wiring correction and actionability gate (2026-12-01)
+
+Governing documents: GY-D6-SPEC-002 v1.15-draft §14.5, §17.6, §18.1–18.2
+and GY-D6-ODR-001 v1.3 (D6-OD-13). D6 remains read-only monitoring: the
+console never authorizes, prepares, signs, submits or executes a claim on
+behalf of a Salvor wallet.
+
+### D6-F01 — the stable-pointer source was unreachable through the route
+
+`resolveClaimsSource()` supported `GY_CLAIMS_GITHUB_REPO` since D4, but
+`GET /api/gy/claims` never forwarded it: the route built its resolver
+input from `GY_CLAIMS_PATH` / `GY_CLAIMS_URL` only, so a deployment that
+set the recommended production variable answered the honest
+`missing / NO_SOURCE_CONFIGURED` envelope and the D4 "recommended
+topology" could not be reached over HTTP. The route now forwards
+`process.env.GY_CLAIMS_GITHUB_REPO` into the same single resolver call —
+there is no second resolution path, and source selection is unchanged
+(exactly one of repo / URL / path, `SOURCE_CONFLICT` otherwise). Every
+downstream gate is untouched: the resolver chain (stable ref → annotated
+tag → strict pointer parse → versioned release assets by digest and byte
+length), the v2 contract gate, the canonical-SDK Merkle integrity gate,
+the on-chain PoolRegistry binding, and the four-state envelope
+(200-always, `cache-control: no-store`).
+
+### The actionability gate — `GY_CLAIMS_ACTIONABILITY_GATE`
+
+Making the stable-pointer source reachable is also what makes it capable
+of serving a prepared `claim_lp_proceeds` instruction, and server-side
+Salvor suppression (D6-5) does not exist yet. The gate is the fail-closed
+ordering that lets the wiring fix merge first:
+
+- **Values.** Exactly `on` or `off` (case-sensitive, unpadded). Default
+  `off` — also when unset or blank. Any other value (`true`, `1`, `ON`,
+  `" on"`, …) is treated as `off` and logged once server-side; the raw
+  value is never echoed.
+- **Where it lives.** Server environment only, read on every request in
+  `route.ts` and handed to `enforceActionableClaimsSourcePolicy(view,
+  sourceKind, gate)`. Nothing in the request or the browser can open it.
+- **Effect while `off` (global — the gate conditions the source kind,
+  not the wallet).** Every wallet served through the stable-pointer
+  source receives `preparedClaim = null`, ordinary LP holders included.
+  The artifact still resolves, verifies and displays: the payload stays
+  `valid / real`, the privacy-stripped distribution and the on-chain
+  settlement facts (watchlist data) flow unchanged, and the state
+  machine keeps its own verdicts (`claimable`, `wallet-not-eligible`,
+  `claimed`, …). A `claimable` row carries the exact gate note in
+  `amountNote`: `stable-pointer actionability is gated off pending
+  Salvor suppression deployment`.
+- **Non-stable-pointer sources are unchanged.** `GY_CLAIMS_PATH` /
+  `GY_CLAIMS_URL` stay informational-only under every gate value; the
+  gate never reclassifies them and never touches other states.
+- **`on` is necessary, never sufficient.** With the gate `on`, the
+  stable-pointer source behaves exactly as before D6-1 (D4 production
+  source enforcement) — the gate is not an authorization bypass around
+  the integrity gates or around the D6-5 inventory suppression, which
+  will strip instructions for inventory-controlled wallets regardless of
+  the gate. No inventory suppression is implemented by D6-1.
+
+### Release conditions
+
+The gate turns `on` only when all four §14.5 conditions hold: (1) a
+deliberate, owner-approved production configuration change after D6-5 is
+deployed and D6-A-6.1–6.10 pass (D6-OD-13); (2) a verifiably approved
+inventory is loaded; (3) artifact identity and D5-gate checks pass for
+the resolved artifact; (4) the queried wallet is not inventory-controlled.
+No intermediate deployment may set `GY_CLAIMS_GITHUB_REPO` with the gate
+`on`. Reverting D6-1 reverts the gate with it and returns the claims
+view to the honest `missing` envelope.
+
+### Verification
+
+`src/lib/gy/__tests__/claimsD6Gate.test.ts` (33 tests) drives the real
+route handler end to end — the route's own `fetch` walks a fake GitHub
+chain through the real resolver, the real on-chain reader decodes
+fabricated accounts, the real state machine and policy build the wallet
+view — plus a pure policy battery over every gate value × source kind.
+It covers the D6-F01 regression (the repo variable is forwarded; the
+chain is walked in resolver order and nothing else is contacted), the
+fail-closed cases (no source, malformed repo, conflicting sources, missing
+stable ref, tampered digests, legacy v1 artifact, bad proof, on-chain root
+mismatch), the unchanged `GY_CLAIMS_PATH` / `GY_CLAIMS_URL` behavior and
+envelope shape, and the **D6-A-6.1 intermediate state** (repo configured,
+valid artifact, gate `off` and unset: payload `valid`, artifact grounded,
+`preparedClaim = null` for every wallet including ordinary LP holders,
+exact gate note, watchlist data flowing). The gate-`on` route tests prove
+only that the pre-D6-1 behavior is preserved; they are **not** the
+D6-A-6.2–6.4 acceptance, which needs D6-5. Full suite: 444/444.
+
+### Not delivered by D6-1 (tracked, not forgotten)
+
+- The §14.5 communication clause also calls for a Console banner while
+  the gate is off. The gate note is served in-product on the claimable
+  row; a page-level banner needs a new payload field and hydration rule
+  and is left for the D6-5 UI work.
+- `GY_CLAIMS_GITHUB_TOKEN` / `GY_CLAIMS_GITHUB_API_BASE` are still not
+  forwarded by the route (public repositories only over HTTP).
+- D6-2…D6-5 (observation service, persistence, alerts, suppression and
+  watchlist UI) and the D6-A-6.2–6.10 acceptance rows are not part of
+  this change.

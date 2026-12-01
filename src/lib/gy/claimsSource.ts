@@ -342,6 +342,54 @@ export function claimsBytesToPayload(
 
 
 /**
+ * D6-1 (GY-D6-SPEC-002 v1.15 §14.5) — the server-side ACTIONABILITY RELEASE
+ * GATE for the stable-pointer source: `GY_CLAIMS_ACTIONABILITY_GATE`.
+ *
+ * The F01 route fix forwards GY_CLAIMS_GITHUB_REPO, which makes the
+ * stable-pointer topology reachable through the HTTP route — and that
+ * topology is the only one permitted to attach a prepared claim instruction.
+ * Until server-side Salvor suppression exists (D6-5), the only fail-closed
+ * ordering is to keep that source NON-actionable for everyone. Allowed
+ * values are exactly "off" and "on"; the default is "off"; every other
+ * value — unset, empty, padded, re-cased, misspelled — fails closed to
+ * "off". The gate conditions the SOURCE KIND, never the wallet: while it is
+ * off, every wallet served through the stable-pointer source (ordinary LP
+ * holders included) receives `preparedClaim = null`; users of the direct
+ * GY_CLAIMS_PATH / GY_CLAIMS_URL sources keep their existing rules. Turning
+ * it on is an owner-authorized ops change (D6-OD-13) only after D6-5 is
+ * deployed and accepted — never something code or config in this PR does.
+ */
+export type ClaimsActionabilityGate = "off" | "on";
+
+/**
+ * The exact §14.5 gate note. It rides on every stable-pointer wallet view the
+ * gate strips — do not reword it: the release notes and the D6-A-6.1
+ * regression test quote it verbatim.
+ */
+export const CLAIMS_ACTIONABILITY_GATE_NOTE =
+  "stable-pointer actionability is gated off pending Salvor suppression deployment";
+
+/**
+ * Parse the RAW env value. Only the exact literal "on" opens the gate; there
+ * is deliberately no truthiness, case-folding, or alias ("true", "1", "yes")
+ * that could be mistaken for it.
+ */
+export function parseClaimsActionabilityGate(raw: string | null | undefined): ClaimsActionabilityGate {
+  return raw === "on" ? "on" : "off";
+}
+
+/**
+ * True when the env carries a gate value that is neither "on" nor "off" — a
+ * misconfiguration that `parseClaimsActionabilityGate` fails closed to "off".
+ * Unset or blank is the documented default, not a misconfiguration. The
+ * route logs it, so a typo can never pass for a deliberate gate-off.
+ */
+export function isClaimsActionabilityGateInvalid(raw: string | null | undefined): boolean {
+  if (raw === undefined || raw === null) return false;
+  return raw.trim() !== "" && raw !== "on" && raw !== "off";
+}
+
+/**
  * D4 (review): PRODUCTION SOURCE ENFORCEMENT. An actionable claim
  * instruction (prepared `claim_lp_proceeds`) may be produced ONLY when
  * the artifact arrived through the immutable stable-pointer topology —
@@ -350,19 +398,39 @@ export function claimsBytesToPayload(
  * for non-production or informational display, but their wallet views
  * are stripped of `preparedClaim` (explicit non-actionable, with an
  * honest note): they can never bypass stable-pointer verification.
+ *
+ * D6-1 (§14.5): the stable-pointer source is additionally conditioned on
+ * the actionability gate. Gate "off" (the default) treats it as
+ * non-actionable exactly like the direct sources — the artifact still
+ * resolves, verifies and displays; only `preparedClaim` is stripped, with
+ * the gate note. Gate "on" keeps the pre-existing stable-pointer rules and
+ * is NECESSARY, never sufficient: §14.5's wallet-level conditions
+ * (verifiably approved inventory loaded, artifact identity + D5-gate
+ * checks, wallet not inventory-controlled) belong to the D6-2…D6-5 stages,
+ * and D6-5 composes inventory suppression with this strip (both apply) —
+ * so "on" is never an authorization bypass around that suppression.
+ *
+ * The gate argument is deliberately the RAW env string, re-parsed here on
+ * every call: a caller cannot open the gate by passing a truthy value, and
+ * omitting the argument is the default-off state.
  */
 export function enforceActionableClaimsSourcePolicy(
   walletView: import("./claimsContract").WalletClaimView,
   sourceKind: import("./claimsTransport").ClaimsSourceKind,
+  actionabilityGate: string | null | undefined = null,
 ): import("./claimsContract").WalletClaimView {
-  if (sourceKind === "stable-pointer") return walletView;
+  const gateOpen =
+    sourceKind === "stable-pointer" && parseClaimsActionabilityGate(actionabilityGate) === "on";
+  if (gateOpen) return walletView;
   if (walletView.preparedClaim === null && walletView.state !== "claimable") return walletView;
   return {
     ...walletView,
     preparedClaim: null,
     amountNote:
       walletView.state === "claimable"
-        ? "This environment's claims source is not the immutable stable pointer (GY_CLAIMS_GITHUB_REPO unset) — the view is informational-only and cannot prepare a claim transaction. Production actionable claims require the verified claims-artifact publication."
+        ? sourceKind === "stable-pointer"
+          ? CLAIMS_ACTIONABILITY_GATE_NOTE
+          : "This environment's claims source is not the immutable stable pointer (GY_CLAIMS_GITHUB_REPO unset) — the view is informational-only and cannot prepare a claim transaction. Production actionable claims require the verified claims-artifact publication."
         : walletView.amountNote,
   };
 }
