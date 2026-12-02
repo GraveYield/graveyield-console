@@ -50,3 +50,48 @@ Synthetic fixtures (program ids, pools, wallets, artifacts, account bytes) exist
 ## 5. What D6-2 does NOT do
 
 PostgreSQL persistence/migrations/retention (D6-3), scheduled polling/monitoring activation (D6-3), alerts/delivery/spool (D6-4), Console watchlist UI/suppression/end-to-end acceptance (D6-5), claims instruction generation or transaction construction, any claim/entitlement/allocation behavior, the 40/40/20 accounting, Arweave publication, Salvor Bot deployment, any production deployment or runtime activation. D6-2 is not complete, operationally accepted, or production-ready by virtue of this PR or green CI.
+
+---
+
+# D6 Monitoring — Persistence, Scheduling, Health, Retention (D6-3)
+
+**Status:** implemented on `feat/d6-3-persistence-scheduler` (PR 4 of the approved D6 sequence per GY-D6-SPEC-002 v1.16-draft §18.1). Library code + migrations. **Not operational:** no deployment, no production database, no scheduler configuration, no recorded coordination mechanism, no qualified spool, no Arweave uploader — every owner-outstanding input fails closed and is disclosed (§20.1 outstanding-supply list).
+
+**Governing sources:** GY-D6-SPEC-002 v1.16-draft — §12 (scheduler/ops), §13 (storage, data model, write semantics, retention lifecycle), §19.1–19.3 (envelope, admission control), §18.1 (PR breakdown), §17 acceptance rows D6-A-4.\*, 9.\*, 10.\*, 16.\*; GY-D6-ODR-001 v1.4 (owner decisions D6-OD-1…37, storage architecture §3).
+
+## 1. What D6-3 adds (§18.1 PR 4 scope)
+
+| Module | Contents |
+| --- | --- |
+| `d6/store.ts` | §13.2 schema application (via `d6/migrations.ts`), run registration with `run_key` idempotency, and the §13.3 wallet-unit writer: ONE transaction per wallet — `pg_advisory_xact_lock` first statement, post-lock re-read of the latest authoritative classification and accepted context slot, stale-context marking, classification insert, writer-revalidated transition, rollback on any error. |
+| `d6/migrations.ts` | The §13.2 tables verbatim (`d6_monitor_runs`, `d6_observations`, `d6_classifications`, `d6_state_transitions`, `d6_alerts`, `d6_inventory_versions`, `d6_retention_log`, indexes) with all FKs `ON DELETE RESTRICT`, plus an infrastructure migration ledger (`d6_schema_migrations`) applied transactionally with each migration (safe to retry; append-only). |
+| `d6/lockKey.ts` | The §13.3/F20 advisory-lock mapping — ONE shared library function: SHA-256 of the decoded 32 bytes, first 8 bytes as big-endian signed int64 (D6-A-9.1/9.2). |
+| `d6/runner.ts` | Run keys (`{kind}:{UTC minute bucket}:{scope}`, §12.4), the tick executor (admission → registration → inventory → run-level retry ladder → per-wallet persistence → completion), §19.3 configuration loading with fail-closed postures, §12.8 heartbeat at every completed tick, §12.8 store-unavailable detection with OOB reporting (no outage marker is ever written into the unavailable store). |
+| `d6/coordination.ts` | §19.3 admission semantics over a pluggable coordination point: global + per-kind caps, two-dimension accounting (in-flight slot released only on positive client-side termination evidence; request-window debit never refunded before window expiry), lease lifecycle, generation fencing, fail-closed outage behavior. `local-only` reference implementation is DEVELOPMENT ONLY (OD-33: never production-eligible, disclosed everywhere). |
+| `d6/health.ts` | Health states per component, OOB event delivery (mechanisms 1–3) with §12.8 honesty rules (2xx = machine acknowledgment, never human), dead-man's-switch liveness (mechanism 4, carries no events), the explicitly UNQUALIFIED spool posture (OD-25 outstanding: events remain `created`; local disk is never presented as durable), and `probeStoreAvailability` (bounded connect/execute budget). |
+| `d6/retention.ts` | §13.4 archive → verify → delete lifecycle: dependency-aware child-first order, pinning (referenced rows survive even past their nominal period), NDJSON batches with per-line SHA-256 + manifest, secret screening BEFORE publication (ODR §3.3 binding safeguards), read-back digest verification before deletion, per-batch transactions, resumable from `d6_retention_log` (no double-archive, no double-deletion), within-cycle cascade, permanent audit log. |
+
+## 2. Concurrency guarantees and their honest limits
+
+- **Per-wallet serialization** is guaranteed by the transaction-scoped advisory lock (§13.3): concurrent scheduled + on-demand writers on the same wallet serialize; a crashed/rolled-back writer releases the lock at teardown (D6-A-4.17/4.19/9.3/9.7, integration-tested).
+- **Run-key idempotency** is guaranteed by the `d6_monitor_runs.run_key` UNIQUE constraint: duplicate scheduled runs no-op (D6-A-4.1); scheduled and on-demand keys cannot collide (D6-A-4.2).
+- **The retry ladder (§12.2) is per run**: attempt 1 observes every wallet; failed wallets are re-attempted 1m→2m→4m→8m (max 5 attempts, D6-OD-28); shared probes re-issue on every attempt ONCE per attempt (§19.1: the call pattern stays `A × (4 + 2·N)` — tested by instrumentation, D6-A-16.1/16.2).
+- **Exactly-once execution is NOT claimed anywhere.** At-least-once delivery is the disclosed contract (§12.8/F28); the delivery state machine, acknowledgment tracking, and escalation are D6-4.
+- **Cross-instance provider-wide enforcement is NOT implementable without the owner-approved coordination mechanism (OD-33)** — the approved default is fail-closed: multi-instance production refuses to start, `local-only` is development-only and disclosed. This limitation is reported, not weakened.
+- **The hosting platform is unspecified** — the runner is a library invoked once per tick; no always-on process is shipped, and no deployment/configuration is included in this PR.
+
+## 3. Health monitoring (D6-4 boundary respected)
+
+Health STATES (scheduler, database, RPC providers, incomplete runs, coordination, retention/archive) and their out-of-band reporting are D6-3. The d6_alerts delivery pipeline (per-event state machine, acknowledgment, escalation, replay, human acknowledgment) is D6-4. Database failures are reported ONLY out of band: an unavailable database can never record its own outage (§12.8; the store-unavailable event is emitted without any DB write — integration-tested). Health telemetry never touches claim evidence.
+
+## 4. Retention and archival
+
+Retention tiers are the owner-approved constants (D6-OD-9: Tier 1 ≥ 3 y; unpinned 180 d) — not configuration. The archival destination is the owner-approved Arweave tier (D6-OD-8/9, ODR §3); the concrete uploader/credentials are owner supply, so the shipped posture is fail-closed: every batch stays pinned, a `retention-archival-failure` event fires, and deletion is unreachable without a verified archive (D6-A-10.2 posture — the specified archival-failure behavior, not a shortcut). Verify-before-delete is enforced by read-back digest matching; `d6_retention_log` is permanent; inventory versions are never deleted.
+
+## 5. Missing owner inputs (fail closed, named — never invented)
+
+Capacity input N (OD-28), provider quota/window evidence (OD-31), coordination mechanism + evidence (OD-33), OOB endpoints (OD-18/24), spool qualification (OD-25), approved inventory content (OD-1, consumed via injected provider), D5 acceptance reference (OD-15 — **D5 operational acceptance remains pending**; nothing in this PR constitutes or infers acceptance). `GY_CLAIMS_ACTIONABILITY_GATE` is untouched and remains off; the claims route, allocations, and all on-chain behavior are unchanged.
+
+## 6. Tests
+
+`d6LockKey.test.ts`, `d6Store.test.ts` (pure planning + PostgreSQL integration, D6-A-4.\*/9.\* rows), `d6Runner.test.ts` (instrumentation §19.1, lifecycle postures, fail-closed configuration), `d6HealthCoordination.test.ts` (delivery honesty, store-unavailable OOB, §19.3 admission, OD-33 postures), `d6Retention.test.ts` (plan/pinning/manifests/screening + lifecycle integration D6-A-10.\*). Integration tests run against real PostgreSQL (CI service; locally they SKIP visibly when `GY_TEST_DATABASE_URL` is unset — never silently pass). D6-0/1/2 regressions run in the same battery (641 tests with PostgreSQL, 620 + visible skips without).

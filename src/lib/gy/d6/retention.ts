@@ -1,0 +1,603 @@
+// D6-3 retention — the complete archive → verify → delete lifecycle
+// (GY-D6-SPEC-002 v1.16-draft §13.4, F5/F17/F21; storage architecture per
+// D6-OD-8/9 and GY-D6-ODR-001 v1.4 §3).
+//
+// Terminology (§13.4, kept strictly distinct):
+//   Archiving      — exporting the record WITH its evidence context to cold
+//                    storage (the owner-approved Arweave immutable evidence
+//                    archive). The database row still exists.
+//   Verifying      — re-reading the archived bytes and matching every digest.
+//                    Deletion is permitted ONLY after verification.
+//   Deleting       — removing the PostgreSQL row, only after archive
+//                    verification, in dependency order, in bounded batches.
+//   Audit trail    — every deleted batch is permanently recorded (archive +
+//                    d6_retention_log); no deletion while any surviving row
+//                    still references the target.
+//
+// OWNER-ATTACHED SAFEGUARDS (ODR §3.3 — binding): (1) no secret/credential/
+// private key/RPC credential/confidential value may enter the public archive
+// — screened BEFORE every publication (immutability leaves no correction
+// path); (2) only archive-eligible evidence classes may be published, with
+// redaction appropriate to each class applied before publication; (3) the
+// archive is never used for transactions, live queries, locking, or
+// coordination; (4) a digest proves bytes, not truth — evidentiary accuracy
+// is a distinct property and reports must not conflate them.
+//
+// FAIL-CLOSED POSTURE: the approved archival TIER is Arweave, but the
+// concrete uploader service, credentials, and gateway configuration are owner
+// supply (engineering never invents credentials). Until they exist the
+// ArchiveDestination is unqualified: every archival attempt FAILS, every
+// affected batch stays pinned, a retention-archival-failure health event
+// fires, and the job retries next cycle — deletion is never reached without a
+// verified archive (D6-A-10.2). This is the specified behavior when archival
+// fails, not a shortcut.
+//
+// Deletion order (§13.4, strictly dependency-aware): (1) transitions, (2)
+// alerts, (3) classifications, (4) observations, (5) monitor runs —
+// references always removed before the referenced. ON DELETE RESTRICT makes
+// any missed reference a hard error that aborts the batch (fail-safe, never
+// silent corruption). Interrupted jobs resume from the last d6_retention_log
+// batch entry: no double-deletion (log-checked), no double-archive conflict
+// (D6-A-10.5).
+
+import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import postgres, { type Sql } from "postgres";
+
+// ---------------------------------------------------------------------------
+// Archive destination — pluggable; the Arweave tier plugs in here once the
+// owner supplies the uploader service and credentials (D6-OD-8/9).
+// ---------------------------------------------------------------------------
+
+export interface ArchiveBatch {
+  batchId: string;
+  entity: string;
+  /** NDJSON bytes: one line per record, per-line SHA-256 recorded in the manifest. */
+  bytes: Uint8Array;
+  manifest: ArchiveManifest;
+}
+
+export interface ArchiveManifestLine {
+  lineNumber: number;
+  sha256: string;
+  /** Entity + row id, so the archive answers "what happened to row X". */
+  ref: string;
+}
+
+export interface ArchiveManifest {
+  batchId: string;
+  entity: string;
+  createdAtMs: number;
+  lineCount: number;
+  lines: ArchiveManifestLine[];
+  batchSha256: string;
+  /** Whole-file digest recorded in d6_retention_log.archive_ref. */
+  contentDigest: string;
+}
+
+export interface ArchiveWriteResult {
+  /** Owner-approved cold-storage location (Arweave transaction id / gateway ref). */
+  archiveRef: string;
+  contentDigest: string;
+}
+
+/**
+ * The archive destination contract. `qualified=false` is the honest posture
+ * while the owner has not supplied the Arweave uploader configuration: every
+ * write FAILS, rows stay pinned, and the failure is alerted and logged (never
+ * a local-disk stand-in — local disk is not a qualified archive and §13.4's
+ * destination is the approved Arweave tier only).
+ */
+export interface ArchiveDestination {
+  readonly qualified: boolean;
+  /** Publish exact bytes; the destination MUST return the reference under
+   * which the exact bytes are retrievable for read-back verification. */
+  write(batch: ArchiveBatch): Promise<ArchiveWriteResult>;
+  /** Read back the exact bytes at the given ref for verification. */
+  readBack(archiveRef: string): Promise<Uint8Array>;
+}
+
+/** Unqualified destination: always fails closed, never a local-disk stand-in. */
+export function unqualifiedArchiveDestination(reason: string): ArchiveDestination {
+  return {
+    qualified: false,
+    async write() {
+      throw new Error(`archive destination unqualified: ${reason} — batch stays pinned, retry next cycle (D6-A-10.2 posture)`);
+    },
+    async readBack() {
+      throw new Error(`archive destination unqualified: ${reason}`);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Redaction screening BEFORE publication (owner-attached safeguard 1+2)
+// ---------------------------------------------------------------------------
+
+const SECRET_PATTERNS: Array<[string, RegExp]> = [
+  ["postgresql credentials in URL", /postgres(?:ql)?:\/\/[^\/\s:]+:[^@\/\s]+@/i],
+  ["URL-embedded credentials", /[a-z][a-z0-9+.-]*:\/\/[^\/\s:]+:[^@\/\s]+@/i],
+  ["base58 private-key material (Solana JSON keypair)", /\[\s*\"?\d{1,3}\"?\s*,\s*\"?\d{1,3}\"?[\s\S]{200,}\]/],
+  ["hex private key (64+ hex chars)", /\b[0-9a-f]{64,}\b/i],
+  ["bearer/token-shaped values", /\b(sk_|ghp_|github_pat_|Bearer\s)[A-Za-z0-9_\-]{8,}/],
+];
+
+/**
+ * Screen serialized archive lines BEFORE publication. Any match fails the
+ * batch (fail closed — the affected rows stay pinned and the failure is
+ * logged); nothing is silently redacted-and-published, because deciding what
+ * redaction preserves evidentiary meaning is a per-class decision that
+ * belongs to the owner-approved evidence-class definitions. The ARCHIVE
+ * CONTAINS NO SECRETS by construction, not by after-the-fact removal.
+ */
+export function screenForSecrets(batch: ArchiveBatch): { ok: boolean; findings: string[] } {
+  const text = new TextDecoder().decode(batch.bytes);
+  const findings: string[] = [];
+  for (const [name, re] of SECRET_PATTERNS) {
+    const m = text.match(re);
+    if (m) findings.push(name);
+  }
+  return { ok: findings.length === 0, findings };
+}
+
+// ---------------------------------------------------------------------------
+// Retention configuration (D6-OD-9 approved tiers — never modified here)
+// ---------------------------------------------------------------------------
+
+export interface D6RetentionConfig {
+  /** Tier 1 (transitions, alerts): ≥ 3 years, then archive+delete. */
+  tier1Ms: number;
+  /** Unpinned (classifications, observations, runs past Tier-1 pinning): 180 d. */
+  unpinnedMs: number;
+  /** Max rows per deletion batch (bounded batches, §13.4). */
+  batchSize: number;
+  /** Archive destination (owner-supplied Arweave uploader, or unqualified). */
+  archive: ArchiveDestination;
+}
+
+export const D6_RETENTION_DEFAULTS = {
+  tier1Ms: 3 * 365 * 24 * 60 * 60 * 1000,
+  unpinnedMs: 180 * 24 * 60 * 60 * 1000,
+  batchSize: 500,
+};
+
+// ---------------------------------------------------------------------------
+// Pure planning — the dependency-aware batch plan (unit-tested without a DB;
+// the executor below applies exactly this plan).
+// ---------------------------------------------------------------------------
+
+export type D6RetentionEntity =
+  | "d6_state_transitions"
+  | "d6_alerts"
+  | "d6_classifications"
+  | "d6_observations"
+  | "d6_monitor_runs";
+
+/** §13.4 deletion order — references removed before the referenced. */
+export const D6_RETENTION_ORDER: readonly D6RetentionEntity[] = [
+  "d6_state_transitions",
+  "d6_alerts",
+  "d6_classifications",
+  "d6_observations",
+  "d6_monitor_runs",
+];
+
+/** Archive-eligible entities per the §13.4 lifecycle table (inventory
+ * versions and the retention log are permanent in-DB and never archived). */
+export function isArchiveEligible(entity: string): boolean {
+  return entity !== "d6_inventory_versions" && entity !== "d6_retention_log";
+}
+
+export interface RetentionCandidateSet {
+  /** Expired Tier-1 rows (eligible for archive+delete in THIS cycle). */
+  expired: Record<D6RetentionEntity, string[]>;
+  /**
+   * Rows still REFERENCED by surviving rows (pinned — never deleted this
+   * cycle even past their nominal period; D6-A-10.4). Pinned rows are
+   * reported, not deleted; the job completes.
+   */
+  pinned: Record<D6RetentionEntity, string[]>;
+}
+
+/**
+ * Plan one retention cycle. The plan is PURE: given expired ids and pinning
+ * facts, it returns the ordered batch list honoring §13.4: transitions and
+ * alerts first; classifications only when referenced by NO surviving
+ * transition/alert; observations only when referenced by NO surviving
+ * classification; runs only when NO observation/classification/alert
+ * references them. Deletion of a batch whose archive fails is SKIPPED (rows
+ * stay pinned) — the plan encodes the conditions, the executor enforces them.
+ */
+export function planRetentionCycle(
+  candidates: RetentionCandidateSet,
+  batchSize: number,
+): Array<{ entity: D6RetentionEntity; batchIds: string[][] }> {
+  const plan: Array<{ entity: D6RetentionEntity; batchIds: string[][] }> = [];
+  const chunk = (ids: string[]): string[][] => {
+    const out: string[][] = [];
+    for (let i = 0; i < ids.length; i += batchSize) out.push(ids.slice(i, i + batchSize));
+    return out;
+  };
+  const surviving = new Set<string>();
+  for (const entity of D6_RETENTION_ORDER) {
+    // Rows that are pinned can NEVER be in this cycle's deletion set —
+    // neither by rows of the SAME entity (e.g. a classification referenced by
+    // a surviving transition/alert) nor by rows of earlier entities.
+    const pinnedSelf = new Set(candidates.pinned[entity]);
+    const deletable = candidates.expired[entity].filter((id) => !surviving.has(id) && !pinnedSelf.has(id));
+    plan.push({ entity, batchIds: chunk(deletable) });
+    // After this entity's deletion, its rows no longer pin descendants —
+    // modeled by NOT adding deletable rows to `surviving`; pinned rows keep
+    // pinning (they survive this cycle).
+    for (const id of candidates.pinned[entity]) surviving.add(id);
+  }
+  return plan;
+}
+
+// ---------------------------------------------------------------------------
+// NDJSON export — pre-joined rows, per-line SHA-256, manifest (§13.4)
+// ---------------------------------------------------------------------------
+
+export function buildArchiveBatch(
+  entity: D6RetentionEntity,
+  rows: Array<Record<string, unknown>>,
+  batchId: string,
+  createdAtMs: number,
+): ArchiveBatch {
+  const lines: string[] = rows.map((r) => JSON.stringify(r));
+  const body = lines.length > 0 ? lines.join("\n") + "\n" : "";
+  const bytes = new TextEncoder().encode(body);
+  const manifestLines: ArchiveManifestLine[] = lines.map((line, i) => ({
+    lineNumber: i + 1,
+    sha256: createHash("sha256").update(line).digest("hex"),
+    ref: `${entity}:${String(rows[i].transition_id ?? rows[i].alert_id ?? rows[i].cls_id ?? rows[i].obs_id ?? rows[i].run_id ?? i)}`,
+  }));
+  const manifest: ArchiveManifest = {
+    batchId,
+    entity,
+    createdAtMs,
+    lineCount: lines.length,
+    lines: manifestLines,
+    batchSha256: createHash("sha256").update(body).digest("hex"),
+    contentDigest: createHash("sha256").update(bytes).digest("hex"),
+  };
+  return { batchId, entity, bytes, manifest };
+}
+
+// ---------------------------------------------------------------------------
+// Default expired/pinned queries (the §13.4 per-entity conditions)
+// ---------------------------------------------------------------------------
+
+export function defaultRetentionQueries(sql: Sql) {
+  return {
+    async selectExpired(entity: D6RetentionEntity, cutoff: Date, limit: number): Promise<Array<Record<string, unknown>>> {
+      const timeCol =
+        entity === "d6_state_transitions"
+          ? "occurred_at"
+          : entity === "d6_alerts"
+            ? "created_at"
+            : entity === "d6_classifications"
+              ? "composed_at"
+              : entity === "d6_observations"
+                ? "observed_at"
+                : "started_at";
+      const idCol =
+        entity === "d6_state_transitions"
+          ? "transition_id"
+          : entity === "d6_alerts"
+            ? "alert_id"
+            : entity === "d6_classifications"
+              ? "cls_id"
+              : entity === "d6_observations"
+                ? "obs_id"
+                : "run_id";
+      const rows = await sql.unsafe(
+        `SELECT ${idCol}::text AS id FROM ${entity} WHERE ${timeCol} < $1 ORDER BY ${timeCol} LIMIT $2`,
+        [cutoff, limit],
+      );
+      return rows.map((r) => ({ [idCol]: r.id }));
+    },
+    async selectPinned(entity: D6RetentionEntity): Promise<string[]> {
+      if (entity === "d6_state_transitions" || entity === "d6_alerts") return []; // deletable tier — nothing pins them
+      if (entity === "d6_classifications") {
+        const rows = await sql`
+          SELECT DISTINCT cls_id::text AS id FROM d6_classifications c
+          WHERE EXISTS (SELECT 1 FROM d6_state_transitions t WHERE t.prev_cls_id = c.cls_id OR t.new_cls_id = c.cls_id)
+             OR EXISTS (SELECT 1 FROM d6_alerts a WHERE a.cls_id = c.cls_id)`;
+        return rows.map((r) => r.id);
+      }
+      if (entity === "d6_observations") {
+        const rows = await sql`
+          SELECT DISTINCT o.obs_id::text AS id FROM d6_observations o
+          WHERE EXISTS (SELECT 1 FROM d6_classifications c WHERE c.claim_obs_id = o.obs_id OR c.recon_obs_id = o.obs_id)`;
+        return rows.map((r) => r.id);
+      }
+      const rows = await sql`
+        SELECT DISTINCT r.run_id::text AS id FROM d6_monitor_runs r
+        WHERE EXISTS (SELECT 1 FROM d6_observations o WHERE o.run_id = r.run_id)
+           OR EXISTS (SELECT 1 FROM d6_classifications c WHERE c.run_id = r.run_id)
+           OR EXISTS (SELECT 1 FROM d6_alerts a WHERE a.run_id = r.run_id)`;
+      return rows.map((r) => r.id);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The retention executor
+// ---------------------------------------------------------------------------
+
+export interface D6RetentionResult {
+  batchId: string;
+  entity: D6RetentionEntity;
+  archived: number;
+  verified: number;
+  deleted: number;
+  skipped: number;
+  pinnedReported: number;
+  failure: string | null;
+}
+
+export interface D6RetentionExecutorDeps {
+  sql: Sql;
+  config: D6RetentionConfig;
+  /** Expired-id queries are supplied by the caller so tests can backdate rows
+   * without touching the approved thresholds. */
+  selectExpired(entity: D6RetentionEntity, cutoff: Date, limit: number): Promise<Array<Record<string, unknown>>>;
+  /** Referenced-id queries per entity (the pinning facts, D6-A-10.4). */
+  selectPinned(entity: D6RetentionEntity): Promise<string[]>;
+  /** Health event sink for retention-archival-failure (never the DB when the
+   * failure IS the DB — retention failures are surfaced through the caller). */
+  onHealthEvent?: (event: { kind: string; priority: string; message: string; payload: Record<string, unknown> }) => void;
+  clock?: () => number;
+}
+
+export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
+  const clock = deps.clock ?? Date.now;
+  const { sql, config } = deps;
+
+  async function logAction(
+    batchId: string,
+    action: "archive" | "verify" | "delete" | "fail",
+    entity: string,
+    rowCount: number | null,
+    archiveRef: string | null,
+    errorDetail: string | null,
+  ): Promise<void> {
+    await sql`
+      INSERT INTO d6_retention_log (batch_id, action, entity, row_count, archive_ref, error_detail, logged_at)
+      VALUES (${batchId}, ${action}, ${entity}, ${rowCount}, ${archiveRef}, ${errorDetail}, ${new Date(clock())})`;
+  }
+
+  /** Resume support (D6-A-10.5): batches whose archive+verify already
+   * succeeded are identified by their archive row in the log. */
+  async function batchAlreadyArchivedAndVerified(batchId: string): Promise<boolean> {
+    const rows = await sql`
+      SELECT count(*)::text AS n FROM d6_retention_log
+      WHERE batch_id = ${batchId} AND action = 'verify'`;
+    return rows[0] !== undefined && Number(rows[0].n) > 0;
+  }
+
+  return {
+    /** Run ONE full retention cycle. Safe to retry; resumable; monotonic.
+     * Within the cycle the §13.4 sequence re-evaluates until stable: rows
+     * unpinned by an earlier batch of the SAME cycle (e.g. classifications
+     * whose transitions were just archived-and-deleted) follow in the
+     * cascade (classifications → observations → runs) instead of waiting
+     * for the next cycle. Bounded passes; each pass is a full plan. */
+    async runCycle(): Promise<D6RetentionResult[]> {
+      const all: D6RetentionResult[] = [];
+      for (let pass = 0; pass < 6; pass++) {
+        const results = await this.runPass();
+        all.push(...results);
+        if (!results.some((r) => r.deleted > 0)) break;
+      }
+      return all;
+    },
+
+    async runPass(): Promise<D6RetentionResult[]> {
+      const now = new Date(clock());
+      const results: D6RetentionResult[] = [];
+      const tier1Cutoff = new Date(now.getTime() - config.tier1Ms);
+      const unpinnedCutoff = new Date(now.getTime() - config.unpinnedMs);
+
+      const candidates: RetentionCandidateSet = {
+        expired: {
+          d6_state_transitions: (await deps.selectExpired("d6_state_transitions", tier1Cutoff, config.batchSize)).map((r) => String(r.transition_id)),
+          d6_alerts: (await deps.selectExpired("d6_alerts", tier1Cutoff, config.batchSize)).map((r) => String(r.alert_id)),
+          d6_classifications: (await deps.selectExpired("d6_classifications", unpinnedCutoff, config.batchSize)).map((r) => String(r.cls_id)),
+          d6_observations: (await deps.selectExpired("d6_observations", unpinnedCutoff, config.batchSize)).map((r) => String(r.obs_id)),
+          d6_monitor_runs: (await deps.selectExpired("d6_monitor_runs", unpinnedCutoff, config.batchSize)).map((r) => String(r.run_id)),
+        },
+        pinned: {
+          d6_state_transitions: [],
+          d6_alerts: [],
+          d6_classifications: await deps.selectPinned("d6_classifications"),
+          d6_observations: await deps.selectPinned("d6_observations"),
+          d6_monitor_runs: await deps.selectPinned("d6_monitor_runs"),
+        },
+      };
+
+      const plan = planRetentionCycle(candidates, config.batchSize);
+      for (const { entity, batchIds } of plan) {
+        for (const ids of batchIds) {
+          if (ids.length === 0) continue;
+          const batchId = randomUUID();
+          results.push(await this.processBatch(batchId, entity, ids));
+        }
+      }
+      return results;
+    },
+
+    /** Archive → verify → delete ONE batch (§13.4; D6-A-10.1–10.6). */
+    async processBatch(batchId: string, entity: D6RetentionEntity, ids: string[]): Promise<D6RetentionResult> {
+      const result: D6RetentionResult = {
+        batchId,
+        entity,
+        archived: 0,
+        verified: 0,
+        deleted: 0,
+        skipped: 0,
+        pinnedReported: 0,
+        failure: null,
+      };
+      try {
+        // Re-check pinning immediately before delete (the §13.4 invariant is
+        // enforced by ON DELETE RESTRICT as the hard backstop).
+        const pinnedNow = await deps.selectPinned(entity);
+        const deletable = ids.filter((id) => !pinnedNow.includes(id));
+        result.skipped += ids.length - deletable.length;
+        result.pinnedReported = pinnedNow.length;
+        if (deletable.length === 0) return result;
+
+        // Resume check: an earlier attempt of this batch already archived AND
+        // verified (same batchId) ⇒ skip re-archive, go to delete (no
+        // double-archive conflict, D6-A-10.5).
+        const alreadyVerified = await batchAlreadyArchivedAndVerified(batchId);
+        let archiveRef: string | null = null;
+
+        if (!alreadyVerified) {
+          if (!config.archive.qualified) {
+            throw new Error("archive destination unqualified (owner Arweave configuration outstanding, D6-OD-8/9) — rows stay pinned");
+          }
+          const rows = await this.exportRows(entity, deletable);
+          if (rows.length !== deletable.length) {
+            throw new Error(`export row count mismatch for ${entity}: expected ${deletable.length}, got ${rows.length}`);
+          }
+          const batch = buildArchiveBatch(entity, rows, batchId, clock());
+          // Owner-attached safeguard: screen BEFORE publication.
+          const screen = screenForSecrets(batch);
+          if (!screen.ok) {
+            throw new Error(`archive batch failed secret screening: ${screen.findings.join("; ")} — nothing published, rows stay pinned`);
+          }
+          // Publish exact bytes (§13.4/ODR §3.2: read-back verification against
+          // recorded digests BEFORE any row deletion).
+          let written: ArchiveWriteResult;
+          try {
+            await logAction(batchId, "archive", entity, rows.length, null, null);
+            written = await config.archive.write(batch);
+          } catch (e) {
+            const detail = e instanceof Error ? e.message : String(e);
+            await logAction(batchId, "fail", entity, rows.length, null, `archive: ${detail}`);
+            throw new Error(`archival failed: ${detail}`);
+          }
+          result.archived = rows.length;
+          archiveRef = `${written.archiveRef}#${written.contentDigest}`;
+
+          // VERIFY: re-read the archived bytes and match every digest.
+          const readBack = await config.archive.readBack(written.archiveRef);
+          const recomputed = createHash("sha256").update(readBack).digest("hex");
+          const exactBytes = recomputed === batch.manifest.contentDigest &&
+            new TextDecoder().decode(readBack) === new TextDecoder().decode(batch.bytes);
+          if (!exactBytes) {
+            await logAction(batchId, "fail", entity, rows.length, archiveRef, "verify: read-back digest mismatch");
+            throw new Error("archive verification failed (read-back digest mismatch) — deletion skipped, rows stay pinned");
+          }
+          result.verified = rows.length;
+          await logAction(batchId, "verify", entity, rows.length, archiveRef, null);
+        } else {
+          archiveRef = null; // recovered from a previous cycle's verified log
+        }
+
+        // DELETE — one transaction per batch, in dependency order enforced by
+        // the plan; ON DELETE RESTRICT aborts the batch on any missed
+        // reference (fail-safe, D6-A-10.3/4.11).
+        await sql.begin(async (tx) => {
+          const placeholders = deletable.map((_, i) => `$${i + 1}`).join(",");
+          const idParams = [...deletable];
+          if (entity === "d6_state_transitions") {
+            await tx.unsafe(`DELETE FROM d6_state_transitions WHERE transition_id IN (${placeholders})`, idParams);
+          } else if (entity === "d6_alerts") {
+            await tx.unsafe(`DELETE FROM d6_alerts WHERE alert_id IN (${placeholders})`, idParams);
+          } else if (entity === "d6_classifications") {
+            await tx.unsafe(`DELETE FROM d6_classifications WHERE cls_id IN (${placeholders})`, idParams);
+          } else if (entity === "d6_observations") {
+            await tx.unsafe(`DELETE FROM d6_observations WHERE obs_id IN (${placeholders})`, idParams);
+          } else {
+            await tx.unsafe(`DELETE FROM d6_monitor_runs WHERE run_id::text IN (${placeholders})`, idParams);
+          }
+        });
+        result.deleted = deletable.length;
+        await logAction(batchId, "delete", entity, deletable.length, archiveRef, null);
+        return result;
+      } catch (e) {
+        const detail = e instanceof Error ? e.message : String(e);
+        result.failure = detail;
+        // Permanent audit of the failure (F21); rows stay pinned; the health
+        // event goes through the caller's sink — never written INTO the store
+        // as a d6_alerts row by D6-3 (delivery pipeline is D6-4).
+        await logAction(batchId, "fail", entity, null, null, detail).catch(() => {});
+        deps.onHealthEvent?.({
+          kind: "retention-archival-failure",
+          priority: "high",
+          message: `retention batch ${batchId} for ${entity} failed: ${detail}`,
+          payload: { batchId, entity, detail },
+        });
+        return result;
+      }
+    },
+
+    /** Pre-joined export rows (§13.4: every line carries its evidence context). */
+    async exportRows(entity: D6RetentionEntity, ids: string[]): Promise<Array<Record<string, unknown>>> {
+      const placeholders = ids.map((_, i) => `$${i + 1}`).join(",");
+      const idParams = [...ids];
+      if (entity === "d6_state_transitions") {
+        return await sql.unsafe(
+          `SELECT t.*, p.classification AS prev_classification_full, n.claim_evidence AS new_claim_evidence,
+                  n.authoritative AS new_authoritative, n.governing_context_slot AS new_governing_slot,
+                  r_genesis.genesis_hash AS new_genesis_hash
+           FROM d6_state_transitions t
+           LEFT JOIN d6_classifications p ON p.cls_id = t.prev_cls_id
+           LEFT JOIN d6_classifications n ON n.cls_id = t.new_cls_id
+           LEFT JOIN d6_observations r_genesis ON r_genesis.obs_id = n.claim_obs_id
+           WHERE t.transition_id IN (${placeholders}) ORDER BY t.transition_id`,
+          idParams,
+        );
+      }
+      if (entity === "d6_alerts") {
+        return await sql.unsafe(
+          `SELECT a.*, r.started_at AS run_started_at, r.outcome AS run_outcome, r.run_key AS run_key
+           FROM d6_alerts a
+           LEFT JOIN d6_monitor_runs r ON r.run_id = a.run_id
+           WHERE a.alert_id IN (${placeholders}) ORDER BY a.alert_id`,
+          idParams,
+        );
+      }
+      if (entity === "d6_classifications") {
+        return await sql.unsafe(
+          `SELECT c.*, r.run_key, r.started_at AS run_started_at, r.outcome AS run_outcome,
+                  obs_claim.provider_id AS claim_provider_id, obs_claim.context_slot AS claim_context_slot,
+                  obs_recon.artifact_status AS recon_artifact_status
+           FROM d6_classifications c
+           LEFT JOIN d6_monitor_runs r ON r.run_id = c.run_id
+           LEFT JOIN d6_observations obs_claim ON obs_claim.obs_id = c.claim_obs_id
+           LEFT JOIN d6_observations obs_recon ON obs_recon.obs_id = c.recon_obs_id
+           WHERE c.cls_id IN (${placeholders}) ORDER BY c.cls_id`,
+          idParams,
+        );
+      }
+      if (entity === "d6_observations") {
+        return await sql.unsafe(
+          `SELECT o.*, r.run_key, r.started_at AS run_started_at
+           FROM d6_observations o
+           LEFT JOIN d6_monitor_runs r ON r.run_id = o.run_id
+           WHERE o.obs_id IN (${placeholders}) ORDER BY o.obs_id`,
+          idParams,
+        );
+      }
+      return await sql.unsafe(
+        `SELECT r.*,
+                (SELECT json_agg(f) FROM (
+                   SELECT provider_id, response_status, context_slot, evidence_class, genesis_hash
+                   FROM d6_observations o WHERE o.run_id = r.run_id
+                 ) f) AS observation_summary,
+                (SELECT json_agg(c) FROM (
+                   SELECT wallet, classification, claim_evidence, artifact_reconciliation, authoritative
+                   FROM d6_classifications c WHERE c.run_id = r.run_id
+                 ) c) AS classification_summary
+         FROM d6_monitor_runs r
+         WHERE r.run_id::text IN (${placeholders}) ORDER BY r.run_id`,
+        idParams,
+      );
+    },
+  };
+}

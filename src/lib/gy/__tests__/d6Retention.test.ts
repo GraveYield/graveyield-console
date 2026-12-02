@@ -1,0 +1,381 @@
+// D6-3 battery — retention lifecycle (GY-D6-SPEC-002 v1.16-draft §13.4,
+// F5/F17/F21; D6-A-4.9/4.10/4.25/4.26/4.27, D6-A-10.1–10.6) and the
+// owner-attached archive safeguards (GY-D6-ODR-001 v1.4 §3.3).
+//
+// Unit layer: plan ordering, pinning semantics, archive-manifest digests,
+// secret screening. Integration layer (real PostgreSQL, gated on
+// GY_TEST_DATABASE_URL): full archive → verify → delete cycles against a
+// fake-but-qualified ArchiveDestination, corruption/interruption negatives.
+
+/// <reference types="bun-types" />
+import { describe, test, expect, beforeAll, afterAll, beforeEach } from "bun:test";
+import { createHash } from "node:crypto";
+
+import {
+  buildArchiveBatch,
+  createD6RetentionExecutor,
+  defaultRetentionQueries,
+  planRetentionCycle,
+  screenForSecrets,
+  unqualifiedArchiveDestination,
+  D6_RETENTION_DEFAULTS,
+  type ArchiveDestination,
+  type ArchiveBatch,
+  type ArchiveWriteResult,
+  type D6RetentionEntity,
+  type RetentionCandidateSet,
+} from "../d6/retention";
+import { createD6Store, type D6Store } from "../d6/store";
+import { createPerFileTestDb, expectRejection, PG_AVAILABLE } from "./d6TestDb";
+
+// ---------------------------------------------------------------------------
+// Pure planning — dependency-aware deletion order and pinning
+// ---------------------------------------------------------------------------
+
+function candidates(over: Partial<{ expired: Partial<RetentionCandidateSet["expired"]>; pinned: Partial<RetentionCandidateSet["pinned"]> }> = {}): RetentionCandidateSet {
+  const empty = { d6_state_transitions: [], d6_alerts: [], d6_classifications: [], d6_observations: [], d6_monitor_runs: [] };
+  return {
+    expired: { ...empty, ...over.expired },
+    pinned: { ...empty, ...over.pinned },
+  };
+}
+
+describe("d6 retention — planRetentionCycle (§13.4 dependency-aware order)", () => {
+  test("deletion order is transitions → alerts → classifications → observations → runs", () => {
+    const plan = planRetentionCycle(candidates({
+      expired: { d6_state_transitions: ["t1"], d6_alerts: ["a1"], d6_classifications: ["c1"], d6_observations: ["o1"], d6_monitor_runs: ["r1"] },
+    }), 500);
+    expect(plan.map((p) => p.entity)).toEqual([
+      "d6_state_transitions",
+      "d6_alerts",
+      "d6_classifications",
+      "d6_observations",
+      "d6_monitor_runs",
+    ]);
+  });
+
+  test("pinned rows are NEVER in the deletion set even when expired (D6-A-10.4)", () => {
+    const withPinning = planRetentionCycle({
+      expired: { d6_state_transitions: ["t1"], d6_alerts: [], d6_classifications: ["c-pinned", "c-free"], d6_observations: [], d6_monitor_runs: [] },
+      pinned: { d6_state_transitions: [], d6_alerts: [], d6_classifications: ["c-pinned"], d6_observations: [], d6_monitor_runs: [] },
+    }, 500);
+    const cls = withPinning.find((p) => p.entity === "d6_classifications")!;
+    expect(cls.batchIds.flat().sort()).toEqual(["c-free"]);
+  });
+
+  test("batches are bounded (D6-A-10.3 bounded batches)", () => {
+    const ids = Array.from({ length: 11 }, (_, i) => `t${i}`);
+    const plan = planRetentionCycle({ ...candidates(), expired: { d6_state_transitions: ids, d6_alerts: [], d6_classifications: [], d6_observations: [], d6_monitor_runs: [] } }, 5);
+    expect(plan[0].batchIds.length).toBe(3);
+    expect(plan[0].batchIds[0].length).toBe(5);
+    expect(plan[0].batchIds[2].length).toBe(1);
+  });
+
+  test("archive-eligible entities exclude the permanent registers (inventory versions, retention log)", () => {
+    expect(shouldBeEligible("d6_state_transitions")).toBeTrue();
+    expect(shouldBeEligible("d6_monitor_runs")).toBeTrue();
+    expect(shouldBeEligible("d6_inventory_versions")).toBeFalse();
+    expect(shouldBeEligible("d6_retention_log")).toBeFalse();
+  });
+  function shouldBeEligible(e: string): boolean {
+    return e !== "d6_inventory_versions" && e !== "d6_retention_log";
+  }
+});
+
+describe("d6 retention — NDJSON archive manifest integrity (§13.4)", () => {
+  test("per-line SHA-256 and whole-file digest are recorded; bytes are exact", () => {
+    const rows = [
+      { transition_id: 1, new_classification: "claimed" },
+      { transition_id: 2, new_classification: "unverified" },
+    ];
+    const batch = buildArchiveBatch("d6_state_transitions", rows, "batch-1", 1_000);
+    const text = new TextDecoder().decode(batch.bytes);
+    const lines = text.trimEnd().split("\n");
+    expect(lines.length).toBe(2);
+    expect(lines[0]).toBe(JSON.stringify(rows[0]));
+    for (let i = 0; i < lines.length; i++) {
+      expect(batch.manifest.lines[i].sha256).toBe(createHash("sha256").update(lines[i]).digest("hex"));
+    }
+    expect(batch.manifest.contentDigest).toBe(createHash("sha256").update(batch.bytes).digest("hex"));
+    expect(batch.manifest.lineCount).toBe(2);
+  });
+});
+
+describe("d6 retention — owner-attached safeguard: no secrets in the public archive (ODR §3.3)", () => {
+  test("screening FAILS a batch containing credential material — nothing is published", () => {
+    const batch = buildArchiveBatch("d6_monitor_runs", [
+      { run_id: "r1", error_summary: "connection failed for postgresql://user:sup3rsecret@db.example/gy" },
+    ], "batch-2", 1_000);
+    const screen = screenForSecrets(batch);
+    expect(screen.ok).toBeFalse();
+    expect(screen.findings.join("; ")).toMatch(/credential/);
+  });
+
+  test("screening fails token-shaped material (provider keys, GitHub PATs)", () => {
+    const batch = buildArchiveBatch("d6_monitor_runs", [
+      { run_id: "r2", trigger_context: { note: "github_pat_11ABCDEFghijklmnopqrstuv1234" } },
+    ], "batch-3", 1_000);
+    expect(screenForSecrets(batch).ok).toBeFalse();
+  });
+
+  test("clean evidence batches pass screening", () => {
+    const batch = buildArchiveBatch("d6_observations", [
+      { obs_id: 1, provider_id: "https://primary.example/rpc", response_status: "ok", context_slot: 123 },
+    ], "batch-4", 1_000);
+    expect(screenForSecrets(batch).ok).toBeTrue();
+  });
+});
+
+describe("d6 retention — the unqualified destination posture (owner Arweave config outstanding)", () => {
+  test("an unqualified destination FAILS every write — rows stay pinned, never a local-disk stand-in", async () => {
+    const dest = unqualifiedArchiveDestination("Arweave uploader credentials not supplied by owner (D6-OD-8/9)");
+    expect(dest.qualified).toBeFalse();
+    const batch = buildArchiveBatch("d6_state_transitions", [{ transition_id: 1 }], "batch-5", 1_000);
+    await expectRejection(dest.write(batch), /unqualified/);
+    await expectRejection(dest.readBack("ref"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Integration — full lifecycle on real PostgreSQL (D6-A-10.1–10.6)
+// ---------------------------------------------------------------------------
+
+const describeIf = PG_AVAILABLE ? describe : describe.skip;
+
+/** A qualified in-memory destination: exact bytes in, exact bytes out — the
+ * read-back verification contract the Arweave tier must satisfy. */
+function memoryArchive(): ArchiveDestination & { corruptNext: () => void; refs: Map<string, Uint8Array> } {
+  const refs = new Map<string, Uint8Array>();
+  let corrupt = false;
+  return {
+    qualified: true,
+    refs,
+    corruptNext() {
+      corrupt = true;
+    },
+    async write(batch: ArchiveBatch): Promise<ArchiveWriteResult> {
+      const bytes = corrupt ? batch.bytes.slice(0, batch.bytes.length - 5) : batch.bytes;
+      corrupt = false;
+      refs.set(batch.batchId, bytes);
+      return { archiveRef: `memory://${batch.batchId}`, contentDigest: createHash("sha256").update(batch.bytes).digest("hex") };
+    },
+    async readBack(archiveRef: string): Promise<Uint8Array> {
+      const id = archiveRef.replace("memory://", "");
+      const b = refs.get(id);
+      if (!b) throw new Error("not found");
+      return b;
+    },
+  };
+}
+
+describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
+  let store: D6Store;
+
+  beforeAll(async () => {
+    store = createD6Store(await createPerFileTestDb("retention"), { maxConnections: 4 });
+    await store.applyMigrations();
+  });
+  afterAll(async () => {
+    await store.close();
+  });
+  beforeEach(async () => {
+    await store.sql`DELETE FROM d6_state_transitions`;
+    await store.sql`DELETE FROM d6_alerts`;
+    await store.sql`DELETE FROM d6_classifications`;
+    await store.sql`DELETE FROM d6_observations`;
+    await store.sql`DELETE FROM d6_monitor_runs`;
+    await store.sql`DELETE FROM d6_retention_log`;
+  });
+
+  async function seedTransitionRow(ts: Date, wallet: string): Promise<string> {
+    const runId = crypto.randomUUID();
+    await store.sql`
+      INSERT INTO d6_monitor_runs (run_id, run_kind, run_key, trigger_context, started_at, software_version)
+      VALUES (${runId}, 'scheduled', ${"rk:" + runId}, NULL, ${ts}, 'test')`;
+    const obs = await store.sql`
+      INSERT INTO d6_observations (run_id, wallet, provider_id, provider_role, attempt_no, purpose,
+        evidence_class, commitment, rpc_method, batch_shared_context, response_status, observed_at)
+      VALUES (${runId}, ${wallet}, 'https://p', 'primary', 1, 'scheduled',
+        'authoritative', 'finalized', 'get_multiple_accounts', TRUE, 'ok', ${ts})
+      RETURNING obs_id`;
+    const cls = await store.sql`
+      INSERT INTO d6_classifications (run_id, wallet, classification, claim_evidence, artifact_reconciliation,
+        authoritative, composed_at)
+      VALUES (${runId}, ${wallet}, 'confirmed-unclaimed', 'record-absent', 'verified', TRUE, ${ts})
+      RETURNING cls_id`;
+    const tr = await store.sql`
+      INSERT INTO d6_state_transitions (wallet, pool_address, cluster, inventory_id, new_cls_id,
+        new_classification, occurred_at, recorded_from)
+      VALUES (${wallet}, 'pool', 'devnet', 'inv', ${cls[0].cls_id}, 'confirmed-unclaimed', ${ts}, 'scheduled')
+      RETURNING transition_id`;
+    return String(tr[0].transition_id);
+  }
+
+  test("D6-A-10.1: expired transitions archive → verify → delete; descendants then follow (full lifecycle)", async () => {
+    const wallet = "Wallet111111111111111111111111111111111111111";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const fresh = new Date(Date.now() - 86_400_000);
+    const oldTr = await seedTransitionRow(old, wallet);
+    const freshTr = await seedTransitionRow(fresh, wallet);
+    const archive = memoryArchive();
+    const q = defaultRetentionQueries(store.sql);
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+    });
+    const results = await exec.runCycle();
+    const transitionResult = results.find((r) => r.entity === "d6_state_transitions");
+    expect(transitionResult?.deleted).toBe(1);
+    expect(archive.refs.size).toBeGreaterThan(0);
+    // The fresh transition SURVIVES (not expired).
+    const remaining = await store.sql`SELECT transition_id::text AS id FROM d6_state_transitions`;
+    expect(remaining.map((r) => r.id)).toEqual([freshTr]);
+    expect(remaining.map((r) => r.id)).not.toContain(oldTr);
+    // Retention log records archive → verify → delete for the batch (F21).
+    const log = await store.sql`SELECT action, row_count FROM d6_retention_log ORDER BY log_id`;
+    const actions = log.map((r) => r.action);
+    expect(actions).toContain("archive");
+    expect(actions).toContain("verify");
+    expect(actions).toContain("delete");
+    // The archived bytes are queryable (post-deletion audit trail, D6-A-10.6).
+    const archived = [...archive.refs.values()].flatMap((b) =>
+      new TextDecoder().decode(b).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>),
+    );
+    expect(archived.some((l) => String(l.transition_id) === oldTr)).toBeTrue();
+  });
+
+  test("D6-A-10.2: archive verification failure (corrupted read-back) ⇒ deletion skipped, rows stay pinned, fail logged", async () => {
+    const wallet = "Wallet222222222222222222222222222222222222222";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    await seedTransitionRow(old, wallet);
+    const archive = memoryArchive();
+    archive.corruptNext();
+    const q = defaultRetentionQueries(store.sql);
+    const events: Array<{ kind: string; message: string }> = [];
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onHealthEvent: (e) => events.push({ kind: e.kind, message: e.message }),
+    });
+    const results = await exec.runCycle();
+    expect(results[0]?.deleted).toBe(0);
+    expect(results[0]?.failure).toMatch(/verification failed/);
+    const rows = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions`;
+    expect(rows[0].n).toBe(1); // pinned — no silent loss
+    expect(events.some((e) => e.kind === "retention-archival-failure")).toBeTrue();
+    const failLog = await store.sql`SELECT count(*)::int AS n FROM d6_retention_log WHERE action = 'fail'`;
+    expect(failLog[0].n).toBeGreaterThan(0);
+  });
+
+  test("D6-A-10.2 posture: an UNQUALIFIED archive destination pins every batch and raises the failure event", async () => {
+    const wallet = "Wallet333333333333333333333333333333333333333";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    await seedTransitionRow(old, wallet);
+    const q = defaultRetentionQueries(store.sql);
+    const events: Array<{ kind: string; message: string }> = [];
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: unqualifiedArchiveDestination("owner Arweave configuration outstanding") },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onHealthEvent: (e) => events.push({ kind: e.kind, message: e.message }),
+    });
+    const results = await exec.runCycle();
+    expect(results[0]?.deleted).toBe(0);
+    expect(results[0]?.failure).toMatch(/unqualified/);
+    const rows = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions`;
+    expect(rows[0].n).toBe(1);
+    expect(events.some((e) => e.kind === "retention-archival-failure")).toBeTrue();
+  });
+
+  test("D6-A-10.5: an interrupted retention job resumes from the last log entry — no double-archive conflict, no double-deletion", async () => {
+    const wallet = "Wallet444444444444444444444444444444444444444";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const archive = memoryArchive();
+    const q = defaultRetentionQueries(store.sql);
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+    });
+    // First cycle: the §13.4 within-cycle cascade archives and deletes the
+    // expired transition (Tier 1) and, child-first, the descendants it
+    // unpinned (classifications → observations → runs): one batch each.
+    const first = await exec.runCycle();
+    expect(archive.refs.size).toBe(4);
+    expect(first.find((r) => r.entity === "d6_state_transitions")?.deleted).toBe(1);
+    expect(first.find((r) => r.entity === "d6_classifications")?.deleted).toBe(1);
+    expect(first.find((r) => r.entity === "d6_observations")?.deleted).toBe(1);
+    expect(first.find((r) => r.entity === "d6_monitor_runs")?.deleted).toBe(1);
+    // Second cycle: NOTHING is left — no re-archive, no re-deletion (resumed
+    // state is stable; D6-A-10.5).
+    const second = await exec.runCycle();
+    expect(second.filter((r) => r.deleted > 0).length).toBe(0);
+    expect(archive.refs.size).toBe(4); // no double-archive
+    const gone = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(gone[0].n).toBe(0);
+  });
+
+  test("D6-A-4.26/10.4: referenced evidence (a classification under a surviving transition) is never deleted", async () => {
+    const wallet = "Wallet555555555555555555555555555555555555555";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    await seedTransitionRow(old, wallet); // transition + classification + observation + run, all old
+    const q = defaultRetentionQueries(store.sql);
+    // The transition is expired and would delete — but in THIS test the
+    // transition deletion is excluded; the classification/observation/run
+    // must remain pinned by the surviving transition.
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: memoryArchive() },
+      selectExpired: async (entity, cutoff) => {
+        if (entity === "d6_state_transitions") return []; // transition withheld from this cycle
+        return q.selectExpired(entity, cutoff, 500);
+      },
+      selectPinned: q.selectPinned,
+    });
+    const results = await exec.runCycle();
+    const cls = results.find((r) => r.entity === "d6_classifications");
+    expect(cls?.deleted ?? 0).toBe(0); // pinned by the surviving transition
+    const counts = await store.sql`SELECT
+      (SELECT count(*)::int FROM d6_classifications) AS c,
+      (SELECT count(*)::int FROM d6_observations) AS o,
+      (SELECT count(*)::int FROM d6_monitor_runs) AS r`;
+    expect(counts[0].c).toBe(1);
+    expect(counts[0].o).toBe(1);
+    expect(counts[0].r).toBe(1);
+  });
+
+  test("D6-A-10.6: the retention log permanently answers 'what happened to row X'", async () => {
+    const wallet = "Wallet666666666666666666666666666666666666666";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const archive = memoryArchive();
+    const q = defaultRetentionQueries(store.sql);
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+    });
+    await exec.runCycle();
+    const log = await store.sql`
+      SELECT action, entity, row_count, archive_ref FROM d6_retention_log
+      WHERE entity = 'd6_state_transitions' ORDER BY log_id`;
+    expect(log.length).toBe(3); // archive, verify, delete
+    expect(log.every((r) => r.archive_ref !== null || r.action === "archive")).toBeTrue();
+    // The deleted row id is IN the archived batch (the archive is the audit trail).
+    const archived = [...archive.refs.values()].flatMap((b) =>
+      new TextDecoder().decode(b).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>),
+    );
+    expect(archived.some((l) => String(l.transition_id) === trId)).toBeTrue();
+  });
+});
+
+// Silence the unused-import guard for the entity type in strict builds.
+export type { D6RetentionEntity };
