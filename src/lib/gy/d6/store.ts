@@ -350,8 +350,19 @@ export interface D6Store {
   walletPreState(wallet: string): Promise<D6WalletPreState>;
   /** §12.3 restart recovery: run-row gap analysis inputs. */
   incompleteRuns(olderThanMs: number, now: Date): Promise<Array<{ runId: string; runKey: string; startedAt: Date }>>;
-  /** D6-OD-19/28 on-demand daily cap: on-demand runs started since `dayStart` (store-backed → cross-instance). */
-  onDemandRunsSince(dayStart: Date): Promise<number>;
+  /**
+   * ATOMIC on-demand admission (D6-OD-19/28; finding 1): the daily-cap check
+   * and the run registration are ONE operation. Concurrent requests serialize
+   * on a transaction-scoped advisory lock, so the cap can never be exceeded
+   * by a check-then-insert race — no row is inserted when the cap is
+   * exhausted, and the returned reason distinguishes cap exhaustion from a
+   * duplicate run_key.
+   */
+  registerOnDemandRun(
+    reg: D6RunRegistration,
+    dailyCap: number,
+    dayStart: Date,
+  ): Promise<{ runId: string; inserted: boolean; reason: "cap-exhausted" | "duplicate-run-key" | null }>;
   lastCompletedScheduledRun(): Promise<{ finishedAt: Date; outcome: string } | null>;
   /** Store-unavailable detection probe (§12.8 hierarchy row 1). */
   ping(): Promise<void>;
@@ -649,11 +660,36 @@ export function createD6Store(url: string, options: D6StoreOptions = {}): D6Stor
       return rows.map((r) => ({ runId: r.run_id, runKey: r.run_key, startedAt: r.started_at }));
     },
 
-    async onDemandRunsSince(dayStart): Promise<number> {
-      const rows = await sql`
-        SELECT count(*)::text AS n FROM d6_monitor_runs
-        WHERE run_kind = 'on_demand' AND started_at >= ${dayStart}`;
-      return rows[0] ? Number(rows[0].n) : 0;
+    async registerOnDemandRun(reg, dailyCap, dayStart) {
+      return sql.begin(async (tx) => {
+        // Serialize all on-demand admissions for the whole instance set: the
+        // cap count and the insert see a stable state (finding 1 — no
+        // check-then-insert race; concurrent requests cannot exceed the cap).
+        await tx`SELECT pg_advisory_xact_lock(hashtext('d6-on-demand-cap'))`;
+        const used = await tx`
+          SELECT count(*)::int AS n FROM d6_monitor_runs
+          WHERE run_kind = 'on_demand' AND started_at >= ${dayStart}`;
+        if ((used[0]?.n ?? 0) >= dailyCap) {
+          return { runId: reg.runId, inserted: false, reason: "cap-exhausted" as const };
+        }
+        const inserted = await tx`
+          INSERT INTO d6_monitor_runs
+            (run_id, run_kind, run_key, trigger_context, started_at, software_version, cluster, genesis_hash)
+          VALUES (${reg.runId}, ${reg.runKind}, ${reg.runKey},
+                  ${jsonParam(tx, reg.triggerContext)},
+                  ${reg.startedAt}, ${reg.softwareVersion}, ${reg.cluster}, ${reg.genesisHash})
+          ON CONFLICT (run_key) DO NOTHING
+          RETURNING run_id`;
+        if (inserted.length > 0) {
+          return { runId: inserted[0].run_id, inserted: true, reason: null };
+        }
+        const existing = await tx`
+          SELECT run_id FROM d6_monitor_runs WHERE run_key = ${reg.runKey}`;
+        if (existing.length === 0) {
+          throw new D6StoreError("registerOnDemandRun: unique conflict reported but no row found", "constraint");
+        }
+        return { runId: existing[0].run_id, inserted: false, reason: "duplicate-run-key" as const };
+      });
     },
 
     async lastCompletedScheduledRun() {

@@ -32,7 +32,7 @@ export type D6SchedulerHealth = "healthy" | "degraded" | "stale" | "unavailable"
 export type D6DatabaseHealth = "healthy" | "degraded" | "unavailable";
 export type D6ProviderHealth = "healthy" | "degraded" | "stale" | "unavailable";
 export type D6CoordinationHealth = "qualified" | "local-only" | "unqualified" | "unavailable";
-export type D6RetentionHealth = "idle" | "running" | "degraded" | "failed";
+export type D6RetentionHealth = "idle" | "running" | "completed" | "degraded" | "failed";
 
 export interface D6IncompleteRunsHealth {
   /** Runs stuck in outcome='running' beyond the completion budget. */
@@ -136,6 +136,8 @@ export interface D6HealthEmitter {
   setRpcProvider(providerId: string, state: D6ProviderHealth): void;
   setIncompleteRuns(count: number, runKeys: string[]): void;
   setRetention(state: D6RetentionHealth): void;
+  /** Finding 4: coordination state from the ACTUAL admission outcome — never a default. */
+  setCoordination(state: D6CoordinationHealth): void;
   close(): Promise<void>;
 }
 
@@ -220,6 +222,7 @@ export function createD6HealthEmitter(deps: D6HealthDeps): D6HealthEmitter {
     rpcProviders: {} as Record<string, D6ProviderHealth>,
     incompleteRuns: { count: 0, runKeys: [] as string[] },
     retention: "idle" as D6RetentionHealth,
+    coordination: "unqualified" as D6CoordinationHealth,
   };
 
   // Events whose delivery did not complete: they remain recorded in-memory
@@ -366,6 +369,9 @@ export function createD6HealthEmitter(deps: D6HealthDeps): D6HealthEmitter {
     setRetention(state) {
       componentState.retention = state;
     },
+    setCoordination(state) {
+      componentState.coordination = state;
+    },
 
     snapshot(): D6HealthSnapshot {
       const now = clock();
@@ -374,7 +380,7 @@ export function createD6HealthEmitter(deps: D6HealthDeps): D6HealthEmitter {
         database: componentState.database,
         rpcProviders: { ...componentState.rpcProviders },
         incompleteRuns: { ...componentState.incompleteRuns },
-        coordination: deps.coordinationHealth?.() ?? "unqualified",
+        coordination: componentState.coordination,
         retention: componentState.retention,
         deliveryVisibility:
           deps.config.primaryWebhookUrl && deps.config.secondaryWebhookUrl && deps.config.independenceRef

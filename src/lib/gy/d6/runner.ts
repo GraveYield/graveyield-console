@@ -79,6 +79,7 @@ import { D6RpcError, type D6Rpc } from "./rpc";
 import {
   createD6HealthEmitter,
   probeStoreAvailability,
+  type D6CoordinationHealth,
   type D6HealthEmitter,
   type D6HealthSinkConfig,
 } from "./health";
@@ -595,6 +596,7 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
   } catch (e) {
     // Coordination-store outage: provider requests fail closed — no new RPC
     // issuance by any runner instance (§19.3/§12.1). Never a local fallback.
+    deps.health.setCoordination("unavailable"); // finding 4: actual outcome, never a default
     await deps.health.emit({
       eventId: uuid(),
       kind: "coordination-unavailable",
@@ -606,6 +608,7 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
     return { ...base, status: "refused-coordination", outcome: "not-started", detail: "coordination unavailable — fail closed (§19.3)" };
   }
   if (!admission.admitted) {
+    deps.health.setCoordination(coordinationHealthFromVisibility(admission.visibility)); // finding 4: actual outcome
     return {
       ...base,
       status: "skipped-overlap",
@@ -614,6 +617,8 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
       coordinationVisibility: admission.visibility,
     };
   }
+
+  deps.health.setCoordination(coordinationHealthFromVisibility(admission.visibility)); // finding 4: wired from the ACTUAL admission outcome
 
   // Finding 5 — guaranteed run-lease cleanup: EVERY path after admission
   // releases the lease exactly once, via finally (an exception during any
@@ -668,32 +673,48 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
     }
     deps.health.setDatabase("healthy");
 
-    // ── On-demand daily cap (D6-OD-19/28; store-backed, cross-instance) ───
+    // ── Run registration (idempotent per run_key, D6-A-4.1) ────────────────
+    // On-demand: the daily-cap check (D6-OD-19/28) and the registration are
+    // ONE atomic admission operation (finding 1) — concurrent requests cannot
+    // exceed the approved cap, because there is no check-then-insert window.
+    let reg: { runId: string; alreadyPresent: boolean };
     if (deps.kind === "on_demand") {
       const dayStart = new Date(Math.floor(deps.tickMs / 86_400_000) * 86_400_000);
-      const used = await deps.store.onDemandRunsSince(dayStart);
-      if (used >= config.onDemandDailyCap) {
+      const admission = await deps.store.registerOnDemandRun(
+        {
+          runId: uuid(),
+          runKind: deps.kind,
+          runKey,
+          triggerContext: { scope: deps.scope, instanceId },
+          startedAt: new Date(deps.tickMs),
+          softwareVersion: config.softwareVersion,
+          cluster: config.observation.cluster,
+          genesisHash: config.observation.expectedGenesisHash,
+        },
+        config.onDemandDailyCap,
+        dayStart,
+      );
+      if (admission.reason === "cap-exhausted") {
         return {
           ...base,
           status: "refused-on-demand-cap",
           outcome: "not-started",
-          detail: `on-demand daily cap reached (${used} ≥ ${config.onDemandDailyCap}, D6-OD-19/28) — request refused, never silently degraded`,
+          detail: `on-demand daily cap reached atomically (≥ ${config.onDemandDailyCap} today, D6-OD-19/28) — request refused, never silently degraded`,
         };
       }
+      reg = { runId: admission.runId, alreadyPresent: !admission.inserted };
+    } else {
+      reg = await deps.store.registerRun({
+        runId: uuid(),
+        runKind: deps.kind,
+        runKey,
+        triggerContext: { instanceId },
+        startedAt: new Date(deps.tickMs),
+        softwareVersion: config.softwareVersion,
+        cluster: config.observation.cluster,
+        genesisHash: config.observation.expectedGenesisHash,
+      });
     }
-
-    // ── Run registration (idempotent per run_key, D6-A-4.1) ────────────────
-    const reg = await deps.store.registerRun({
-      runId: uuid(),
-      runKind: deps.kind,
-      runKey,
-      triggerContext:
-        deps.kind === "on_demand" ? { scope: deps.scope, instanceId } : { instanceId },
-      startedAt: new Date(deps.tickMs),
-      softwareVersion: config.softwareVersion,
-      cluster: config.observation.cluster,
-      genesisHash: config.observation.expectedGenesisHash,
-    });
     if (reg.alreadyPresent) {
       return {
         ...base,
@@ -824,7 +845,7 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
       }
 
       // RPC provider health from the ACTUAL last-attempt outcomes (finding 6).
-      updateProviderHealthFromRows(deps.health, rowsByWallet);
+      updateProviderHealthFromResults(deps.health, lastResultByWallet.values());
 
       // Finding 5 — wallet-failure isolation: a failed wallet transaction
       // records the affected wallet and continues the unrelated wallets
@@ -965,15 +986,21 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
         deps.health.setScheduler("degraded");
       }
 
-      // §12.8 mechanism 4: the heartbeat fires ONLY after the tick completed
-      // successfully (finding 6).
-      const heartbeat = await deps.health.ping({
-        kind: deps.kind,
-        scope: deps.scope,
-        tick_ms: deps.tickMs,
-        run_id: reg.runId,
-        outcome,
-      });
+      // §12.8 mechanism 4 (finding 2): the dead-man's-switch heartbeat fires
+      // ONLY after a GENUINELY SUCCESSFUL "completed" tick. retry-exhausted
+      // and wallet-persistence-failure (aborted) runs are NOT healthy ticks —
+      // pinging them would report liveness the evidence does not support and
+      // mask exactly the conditions the external monitor must detect.
+      let heartbeat: D6TickResult["heartbeat"] = heartbeatNotSent;
+      if (outcome === "completed") {
+        heartbeat = await deps.health.ping({
+          kind: deps.kind,
+          scope: deps.scope,
+          tick_ms: deps.tickMs,
+          run_id: reg.runId,
+          outcome,
+        });
+      }
 
       return {
         ...base,
@@ -1013,6 +1040,19 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
   } finally {
     await deps.coordination.releaseRun(admission.leaseId, admission.generation);
   }
+}
+
+/**
+ * Finding 4: the health surface's coordination vocabulary differs from the
+ * admission visibility vocabulary — map explicitly (external + qualified
+ * point ⇒ "qualified"; visibility none ⇒ not provable ⇒ "unqualified").
+ */
+function coordinationHealthFromVisibility(
+  visibility: "local-only" | "external" | "none",
+): D6CoordinationHealth {
+  if (visibility === "external") return "qualified";
+  if (visibility === "local-only") return "local-only";
+  return "unqualified";
 }
 
 /**
@@ -1119,6 +1159,7 @@ async function observeReadOnly(
   let perWalletCount = 0;
   const shared = await issueSharedProbes(providers, config.observation.expectedGenesisHash);
   sharedCount += shared.genesis.length + shared.freshness.length;
+  const readOnlyResults: D6ObservationRunResult[] = [];
   for (const wallet of wallets) {
     const result = await observeWalletClaimEvidence({
       config: config.observation,
@@ -1132,6 +1173,7 @@ async function observeReadOnly(
       headLag: shared.headLag,
     });
     perWalletCount += providers.length;
+    readOnlyResults.push(result);
     deps.onWalletObserved?.(result);
     let composed: D6ClassificationResult | null = null;
     try {
@@ -1149,23 +1191,28 @@ async function observeReadOnly(
       error: null,
     });
   }
+  // Finding 4: provider health reflects the ACTUAL read-only outcomes — the
+  // degraded path must not leave provider state stale/default.
+  updateProviderHealthFromResults(deps.health, readOnlyResults);
   return { walletResults, sharedCount, perWalletCount };
 }
 
-/** Finding 6: RPC provider health from the ACTUAL last-attempt outcomes. */
-function updateProviderHealthFromRows(
+/**
+ * Finding 4/6: RPC provider health from the ACTUAL observation outcomes —
+ * used in BOTH the persisted path and the degraded read-only path (a store
+ * outage must not freeze provider health at stale values).
+ */
+function updateProviderHealthFromResults(
   health: D6HealthEmitter,
-  rowsByWallet: Map<string, D6ObservationInsert[]>,
+  results: Iterable<D6ObservationRunResult>,
 ): void {
   const byProvider = new Map<string, { ok: number; failed: number }>();
-  for (const rows of rowsByWallet.values()) {
-    const maxAttempt = Math.max(...rows.map((r) => r.attemptNo));
-    for (const r of rows) {
-      if (r.attemptNo !== maxAttempt) continue;
-      const acc = byProvider.get(r.providerId) ?? { ok: 0, failed: 0 };
-      if (r.responseStatus === "ok") acc.ok += 1;
+  for (const result of results) {
+    for (const o of result.observations) {
+      const acc = byProvider.get(o.providerId) ?? { ok: 0, failed: 0 };
+      if (o.responseStatus === "ok") acc.ok += 1;
       else acc.failed += 1;
-      byProvider.set(r.providerId, acc);
+      byProvider.set(o.providerId, acc);
     }
   }
   for (const [providerId, acc] of byProvider) {
@@ -1190,7 +1237,7 @@ function updateProviderHealthFromRows(
  * recon_obs_id references the counter-evidence row. Indexes resolve to
  * obs_ids inside the wallet transaction (no id exists before insert).
  */
-function governingObsIndices(
+export function governingObsIndices(
   attemptRows: D6ObservationInsert[],
   governingAttempt: number,
   positiveEvidence: boolean,
@@ -1201,26 +1248,28 @@ function governingObsIndices(
   let bestReconSlot: bigint | null = null;
   attemptRows.forEach((row, i) => {
     if (row.attemptNo !== governingAttempt) return;
-    if (row.evidenceClass !== "authoritative" || row.contextSlot === null) return;
     // Recon governor: highest-slot authoritative row (registry/artifact evidence).
-    if (bestReconSlot === null || row.contextSlot > bestReconSlot) {
-      bestReconSlot = row.contextSlot;
-      bestRecon = i;
+    if (row.evidenceClass === "authoritative" && row.contextSlot !== null) {
+      if (bestReconSlot === null || row.contextSlot > bestReconSlot) {
+        bestReconSlot = row.contextSlot;
+        bestRecon = i;
+      }
     }
-    // Claim governor: with positive evidence, ONLY record-present rows qualify.
-    if (positiveEvidence && row.claimRecordPresent !== true) return;
-    if (bestClaimSlot === null || row.contextSlot > bestClaimSlot) {
-      bestClaimSlot = row.contextSlot;
+    // Claim governor (finding 3): with POSITIVE ClaimRecord evidence, the
+    // claim_obs_id references an observation that actually CONTAINS the
+    // ClaimRecord — the highest-slot record-present row of the governing
+    // attempt — EVEN IF that observation is provisional (the reference is
+    // about which observation the classification stands on, not about its
+    // strength class). If NO positive observation was persisted, the
+    // reference stays NULL: an absence observation is NEVER substituted for
+    // positive evidence, regardless of its context slot.
+    if (!positiveEvidence || row.claimRecordPresent !== true) return;
+    const slot = row.contextSlot ?? BigInt(-1);
+    if (bestClaimSlot === null || slot > bestClaimSlot) {
+      bestClaimSlot = slot;
       bestClaim = i;
     }
   });
-  // Defensive fallback: a record-present classification with NO record-present
-  // row would be a data inconsistency — fall back to the highest authoritative
-  // row rather than referencing a dangling index (the classification's
-  // evidence trail still shows the inconsistency via its rows).
-  if (positiveEvidence && bestClaim === null) {
-    bestClaim = bestRecon;
-  }
   return { claim: bestClaim, recon: bestRecon };
 }
 

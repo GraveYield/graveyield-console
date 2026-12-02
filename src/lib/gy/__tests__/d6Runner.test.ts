@@ -7,6 +7,7 @@
 import { describe, test, expect } from "bun:test";
 
 import {
+  governingObsIndices,
   D6_RUNNER_APPROVED_DEFAULTS,
   loadD6RunnerConfig,
   runD6Tick,
@@ -18,6 +19,7 @@ import { createD6HealthEmitter, type D6HealthEmitter } from "../d6/health";
 import { createLocalOnlyCoordination, type D6CoordinationPoint } from "../d6/coordination";
 import { loadD6ObservationConfig, D6_GENESIS_HASH_TABLE, type D6ObservationConfig } from "../d6/config";
 import type { D6Store, D6WalletWriteInput, D6WalletWriteResult, D6RunRegistration, D6RunCompletion } from "../d6/store";
+import type { D6ObservationInsert } from "../d6/store";
 import type { D6ProviderInput } from "../d6/observation";
 import type { D6Rpc } from "../d6/rpc";
 
@@ -158,8 +160,21 @@ function fakeStore(opts: { unhealthy?: boolean; onDemandUsedToday?: number; fail
     async incompleteRuns() {
       return [];
     },
-    async onDemandRunsSince() {
-      return onDemandUsedToday;
+    async registerOnDemandRun(
+      reg: D6RunRegistration,
+      dailyCap: number,
+      dayStart: Date,
+    ): Promise<{ runId: string; inserted: boolean; reason: "cap-exhausted" | "duplicate-run-key" | null }> {
+      // Synchronous simulation of the atomic store op (the REAL atomicity is
+      // proven by the PostgreSQL concurrency test at the cap boundary).
+      const usedToday = [...recorded.values()].filter(
+        (r) => r.registration.runKind === "on_demand" && r.registration.startedAt >= dayStart,
+      ).length;
+      if (usedToday >= dailyCap) return { runId: reg.runId, inserted: false, reason: "cap-exhausted" };
+      const recorded1 = { registration: reg, completion: null as D6RunCompletion | null, writes: [] as D6WalletWriteInput[] };
+      if (recorded.has(reg.runKey)) return { runId: recorded.get(reg.runKey)!.registration.runId, inserted: false, reason: "duplicate-run-key" };
+      recorded.set(reg.runKey, recorded1);
+      return { runId: reg.runId, inserted: true, reason: null };
     },
     async lastCompletedScheduledRun() {
       return null;
@@ -511,23 +526,41 @@ describe("d6 runner — §19.3 request coordination is enforced through the tick
     expect(writes[0].observations.every((o) => o.responseStatus === "error")).toBeTrue();
   });
 
-  test("correction 1: the on-demand daily cap (D6-OD-19/28) is enforced through the runner", async () => {
-    const store = fakeStore({ onDemandUsedToday: 60 }); // cap = 60
+  test("correction 1: the on-demand daily cap (D6-OD-19/28) is enforced through the runner via the ATOMIC admission", async () => {
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    // Fill the cap (60) through the same admission path the runner uses.
+    const store = fakeStore();
+    for (let i = 0; i < 60; i++) {
+      await store.registerOnDemandRun({
+        runId: `cap-fill-${i}`, runKind: "on_demand", runKey: `on_demand:capfill:${i}`,
+        triggerContext: {}, startedAt: new Date(1_700_000_000_000), softwareVersion: "test",
+        cluster: "devnet", genesisHash: "genesis-devnet-DEMO1111111111111111111111111111111111",
+      }, 60, new Date(Math.floor(1_700_000_000_000 / 86_400_000) * 86_400_000));
+    }
     const result = await runD6Tick(deps({
       store, config: cfg, kind: "on_demand", scope: wallet(1),
       providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
     }));
     expect(result.status).toBe("refused-on-demand-cap");
-    expect(result.detail).toMatch(/daily cap reached \(60 ≥ 60/);
-    expect(store.recorded.size).toBe(0);
-    // Under the cap: the run proceeds.
-    const store2 = fakeStore({ onDemandUsedToday: 59 });
+    expect(result.detail).toMatch(/daily cap reached atomically/);
+    expect(result.detail).toMatch(/D6-OD-19\/28/);
+    // The refused request inserted NOTHING (no row, no wallet unit).
+    expect(store.recorded.size).toBe(60);
+    // At 59: the run proceeds.
+    const store2 = fakeStore();
+    for (let i = 0; i < 59; i++) {
+      await store2.registerOnDemandRun({
+        runId: `cap-fill2-${i}`, runKind: "on_demand", runKey: `on_demand:capfill2:${i}`,
+        triggerContext: {}, startedAt: new Date(1_700_000_000_000), softwareVersion: "test",
+        cluster: "devnet", genesisHash: "genesis-devnet-DEMO1111111111111111111111111111111111",
+      }, 60, new Date(Math.floor(1_700_000_000_000 / 86_400_000) * 86_400_000));
+    }
     const result2 = await runD6Tick(deps({
       store: store2, config: cfg, kind: "on_demand", scope: wallet(1),
       providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
     }));
     expect(result2.outcome).toBe("completed");
+    expect(store2.recorded.size).toBe(60);
   });
 });
 
@@ -589,5 +622,134 @@ describe("d6 runner — wallet isolation and guaranteed cleanup (correction 5)",
     const evt = health.events.find((e) => e.type === "event" && (e as Record<string, unknown>).kind === "run-failed");
     expect(evt).toBeDefined();
     await coord.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Final corrections round — findings 2, 3, 4
+// ---------------------------------------------------------------------------
+
+describe("d6 runner — heartbeat eligibility (final correction 2)", () => {
+  test("a retry-exhausted tick does NOT ping the dead-man's switch", async () => {
+    const store = fakeStore();
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store, health, config: cfg,
+      providers: providers(stubRpc({ failEveryBatch: true })),
+      inventoryProvider: inventoryProvider([wallet(1), wallet(2)]),
+    }));
+    expect(result.outcome).toBe("retry-exhausted");
+    expect(health.pings).toBe(0);
+    expect(result.heartbeat.accepted).toBeFalse();
+    expect(health.snapshot().scheduler).toBe("degraded");
+    // The run is still recorded honestly.
+    expect(store.recorded.get(result.runKey)?.completion?.outcome).toBe("retry-exhausted");
+  });
+
+  test("a run with wallet-persistence failures does NOT ping the dead-man's switch", async () => {
+    const ws = [wallet(1), wallet(2)];
+    const store = fakeStore({ failWallet: ws[1] });
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store, health, config: cfg, providers: providers(stubRpc()),
+      inventoryProvider: inventoryProvider(ws),
+    }));
+    expect(result.outcome).toBe("aborted");
+    expect(result.walletResults.find((w) => w.wallet === ws[1])?.persisted).toBeFalse();
+    expect(health.pings).toBe(0);
+    expect(result.heartbeat.accepted).toBeFalse();
+    expect(health.snapshot().scheduler).toBe("degraded");
+  });
+});
+
+describe("d6 runner — claim_obs_id governor rule (final correction 3)", () => {
+  const mkRow = (over: Partial<D6ObservationInsert>): D6ObservationInsert => ({
+    runId: "r", attemptNo: 1, wallet: "w", providerRole: "primary", providerId: "https://a",
+    purpose: "scheduled", evidenceClass: "authoritative", responseStatus: "ok", contextSlot: 100n,
+    claimRecordPresent: false, recordUnavailableReason: null, claimRecordPda: null, claimRecordData: null,
+    claimedAtSlot: null, claimedAtTsSec: null, commitment: "finalized", rpcMethod: "get_multiple_accounts",
+    errorCode: null, errorDetail: null, claimRecordProgramId: null, expectedAmmProgramId: null,
+    inventoryId: null, inventoryStatus: "approved", genesisHash: null, poolRegistryAmmProgramId: null,
+    artifactSha256: null, artifactStatus: null, ...over,
+  } as D6ObservationInsert);
+
+  test("positive evidence in a PROVISIONAL observation is still the claim governor — an authoritative absence row never substitutes", () => {
+    const rows = [
+      // provisional record-PRESENT (freshness-stale read) at slot 150:
+      mkRow({ wallet: "w", providerId: "https://a", contextSlot: 150n, claimRecordPresent: true, evidenceClass: "provisional" }),
+      // authoritative record-ABSENT at a HIGHER slot 200:
+      mkRow({ wallet: "w", providerId: "https://b", contextSlot: 200n, claimRecordPresent: false }),
+    ];
+    const { claim, recon } = governingObsIndices(rows, 1, true);
+    expect(claim).toBe(0); // the provisional positive row — NOT the higher-slot absence row
+    expect(recon).toBe(1); // counter-evidence preserved separately
+  });
+
+  test("no positive observation persisted ⇒ claim reference stays NULL (never an absence fallback)", () => {
+    const rows = [
+      mkRow({ wallet: "w", providerId: "https://a", contextSlot: 100n, claimRecordPresent: false }),
+      mkRow({ wallet: "w", providerId: "https://b", contextSlot: 200n, claimRecordPresent: false }),
+    ];
+    expect(governingObsIndices(rows, 1, true).claim).toBeNull();
+    // record-absent classifications likewise carry a NULL claim reference:
+    expect(governingObsIndices(rows, 1, false).claim).toBeNull();
+  });
+
+  test("among multiple positive rows the highest-slot one governs (any evidence class)", () => {
+    const rows = [
+      mkRow({ wallet: "w", providerId: "https://a", contextSlot: 120n, claimRecordPresent: true, evidenceClass: "provisional" }),
+      mkRow({ wallet: "w", providerId: "https://b", contextSlot: 180n, claimRecordPresent: true, evidenceClass: "authoritative" }),
+    ];
+    expect(governingObsIndices(rows, 1, true).claim).toBe(1);
+  });
+});
+
+describe("d6 runner — health-state wiring (final correction 4)", () => {
+  test("coordination health reflects the ACTUAL admission outcome", async () => {
+    const coord = createLocalOnlyCoordination();
+    const store = fakeStore();
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    await runD6Tick(deps({
+      store, health, config: cfg, coordination: coord,
+      providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
+    }));
+    expect(health.snapshot().coordination).toBe("local-only"); // actual visibility, not a default
+    await coord.close();
+  });
+
+  test("a coordination outage sets the coordination state to 'unavailable' — never a stale value", async () => {
+    const coord = createLocalOnlyCoordination();
+    const throwingCoord: D6CoordinationPoint = {
+      ...coord,
+      admitRun: async () => { throw new Error("simulated coordination store outage"); },
+    };
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store: fakeStore(), health, config: cfg, coordination: throwingCoord,
+      providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
+    }));
+    expect(result.status).toBe("refused-coordination");
+    expect(health.snapshot().coordination).toBe("unavailable"); // actual outcome, never a default
+    await coord.close();
+  });
+
+  test("provider health is updated during READ-ONLY observation when the database is unavailable", async () => {
+    const rpc = stubRpc({ failEveryBatch: true });
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store: fakeStore({ unhealthy: true }), health, config: cfg,
+      providers: providers(rpc), inventoryProvider: inventoryProvider([wallet(1)]),
+    }));
+    expect(result.status).toBe("store-unavailable");
+    // Both providers' reads were refused/failed during the degraded pass.
+    const snap = health.snapshot();
+    expect(snap.rpcProviders["https://primary.example/rpc"]).toBe("unavailable");
+    expect(snap.rpcProviders["https://secondary.example/rpc"]).toBe("unavailable");
+    expect(snap.database).toBe("unavailable");
   });
 });

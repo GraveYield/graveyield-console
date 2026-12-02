@@ -106,9 +106,49 @@ describe("d6 retention — NDJSON archive manifest integrity (§13.4)", () => {
 describe("d6 retention — owner-attached safeguards: redaction + screening (ODR §3.3, correction 8)", () => {
   test("legitimate SHA-256 digest fields are NEVER flagged as private-key material", () => {
     const batch = buildArchiveBatch("d6_observations", [
-      { obs_id: 1, artifact_sha256: "a".repeat(64), manifest_digest: "b".repeat(64), archive_ref: "c".repeat(64) },
+      { obs_id: 1, artifact_sha256: "a".repeat(64), manifest_digest: "b".repeat(64), content_digest: "d".repeat(64) },
     ], "batch-digests", 1_000);
     expect(screenForSecrets(batch).ok).toBeTrue();
+  });
+
+  test("a 64-hex value in an archive_ref / execution_ref field is NOT exempt — only genuine digest fields are (finding 5)", () => {
+    for (const key of ["archive_ref", "execution_ref", "manifest", "content_hash_note"]) {
+      const batch = buildArchiveBatch("d6_observations", [
+        { obs_id: 1, [key]: "c".repeat(64) },
+      ], `batch-ref-${key}`, 1_000);
+      const screen = screenForSecrets(batch);
+      expect(screen.ok).toBeFalse();
+      expect(screen.findings.join("; ")).toMatch(/hex private-key material/);
+    }
+  });
+
+  test("cloud access keys and credential-bearing query strings outside the redaction fields refuse the batch (finding 5)", () => {
+    const redactedRow = redactArchiveRow(
+      { obs_id: 1, record_anomaly_detail: "uploaded with AKIAIOSFODNN7EXAMPLE" },
+      "d6_observations", // designated field for observations ⇒ redacted
+    );
+    expect(JSON.stringify(redactedRow)).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    const cloud = buildArchiveBatch("d6_observations", [redactedRow], "batch-cloud-designated", 1_000);
+    expect(screenForSecrets(cloud).ok).toBeTrue();
+    // the SAME value in a NON-designated field refuses:
+    const cloudRaw = buildArchiveBatch("d6_observations", [
+      { obs_id: 2, claim_record_pda: "AKIAIOSFODNN7EXAMPLE" },
+    ], "batch-cloud-raw", 1_000);
+    expect(screenForSecrets(cloudRaw).ok).toBeFalse();
+    // webhook URL with a token in the query string, in a non-designated field:
+    const webhook = buildArchiveBatch("d6_classifications", [
+      { cls_id: 3, disagreement_detail: { sink: "https://hooks.example/x?token=supersecret" } },
+    ], "batch-webhook", 1_000);
+    expect(screenForSecrets(webhook).ok).toBeFalse();
+  });
+
+  test("redaction is entity-scoped: d6_state_transitions has NO designated field — its rows are codes/identifiers (finding 5)", () => {
+    const secret = "postgresql://user:sup3rsecret@db.example/gy";
+    const batch = buildArchiveBatch("d6_state_transitions", [
+      { transition_id: 9, new_reason_code: `see ${secret}` }, // a code field should never carry this; nothing is redacted
+    ], "batch-transitions", 1_000);
+    // fail-closed backstop refuses — no silent removal outside designated fields:
+    expect(screenForSecrets(batch).ok).toBeFalse();
   });
 
   test("the same 64-hex string OUTSIDE a digest-shaped field is still flagged (fail closed)", () => {
@@ -123,7 +163,7 @@ describe("d6 retention — owner-attached safeguards: redaction + screening (ODR
   test("class-specific redaction scrubs designated free-text fields BEFORE publication — the batch then passes screening", () => {
     const secret = "postgresql://user:sup3rsecret@db.example/gy";
     const rows = [{ run_id: "r1", error_summary: `connection failed for ${secret}`, outcome: "aborted" }];
-    const redacted = rows.map(redactArchiveRow);
+    const redacted = rows.map((row) => redactArchiveRow(row, "d6_monitor_runs"));
     // The secret is GONE from the redacted field; a marker stands in its place.
     expect(JSON.stringify(redacted)).not.toContain("sup3rsecret");
     expect(redacted[0].error_summary).toContain("[redacted:credentials]");
@@ -434,6 +474,31 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
     expect(log.map((r) => r.action)).toEqual(["archive", "verify", "delete"]);
     const gone = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
     expect(gone[0].n).toBe(0);
+  });
+
+  test("final correction 4: retention cycle outcomes reach the health snapshot through the executor hook", async () => {
+    const { createD6HealthEmitter } = await import("../d6/health");
+    const health = createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } });
+    const q = defaultRetentionQueries(store.sql);
+    const mk = (archive: ReturnType<typeof memoryArchive>) =>
+      createD6RetentionExecutor({
+        sql: store.sql,
+        config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
+        selectExpired: q.selectExpired,
+        selectPinned: q.selectPinned,
+        onRetentionState: (state) => health.setRetention(state),
+      });
+    // Empty cycle (nothing expired): clean run ⇒ the completed state is recorded.
+    await mk(memoryArchive()).runCycle();
+    expect(health.snapshot().retention).toBe("completed");
+    // A failing cycle (unqualified destination with candidates to archive) ⇒ degraded.
+    const wallet = "Wallet999999999999999999999999999999999999999";
+    const trId = await seedTransitionRow(new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000)), wallet);
+    await mk({ ...memoryArchive(), qualified: false }).runCycle();
+    expect(health.snapshot().retention).toBe("degraded");
+    // The seeded row survives (unqualified destination pins everything).
+    const still = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(still[0].n).toBe(1);
   });
 
   test("correction 7: the deletion audit record is ATOMIC with the deletion — an audit-insert failure rolls the deletion back (rows survive)", async () => {

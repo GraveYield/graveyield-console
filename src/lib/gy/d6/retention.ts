@@ -125,27 +125,43 @@ export function unqualifiedArchiveDestination(reason: string): ArchiveDestinatio
 const SECRET_PATTERNS: Array<[string, RegExp]> = [
   ["postgresql credentials in URL", /postgres(?:ql)?:\/\/[^\/\s:]+:[^@\/\s]+@/i],
   ["URL-embedded credentials", /[a-z][a-z0-9+.-]*:\/\/[^\/\s:]+:[^@\/\s]+@/i],
+  ["credentials in URL query string", /[?&](token|access_token|key|secret|api_key|apikey|password)=/i],
   ["bearer/token-shaped values", /\b(sk_|ghp_|github_pat_|Bearer\s)[A-Za-z0-9_\-]{8,}/],
+  ["cloud access-key shaped values", /\bAKIA[0-9A-Z]{16}\b/],
 ];
 
-/** Keys whose 64+-hex values are legitimate digests, never private keys. */
-const DIGEST_KEY_PATTERN = /(sha|digest|hash|checksum|manifest|ref|archive)/i;
+/**
+ * Finding 5: digest exemptions are restricted to GENUINE digest fields — the
+ * key must BE a digest-identity column (its name ends in an algorithm or a
+ * digest synonym). A field is NOT exempt merely because its name CONTAINS
+ * "ref", "archive" or "manifest": `archive_ref` holds opaque references, not
+ * digests, and a 64-hex value there is still private-key material.
+ */
+const DIGEST_KEY_PATTERN = /(^|_)(sha256|sha512|sha384|sha1|md5|digest|checksum)$/i;
 
-/** Fields where the §13.4 class-specific redaction applies before publication. */
-const REDACTION_FIELDS = new Set([
-  "error_summary",
-  "error_detail",
-  "errorDetail",
-  "reason_detail",
-  "reasonDetail",
-  "detail",
-  "message",
-]);
+/**
+ * Finding 5: explicit, entity-specific redaction rules (ODR §3.3). Each
+ * archived entity declares exactly which of ITS free-text columns are
+ * scrubbed before publication — the columns that can carry operator or
+ * environment detail. Structured evidence columns (digests, PDAs, slots,
+ * classifications) are never touched, and a sensitive value outside these
+ * designated fields is caught by the fail-closed screening backstop, never
+ * silently removed.
+ */
+const REDACTION_RULES: Record<D6RetentionEntity, ReadonlySet<string>> = {
+  d6_monitor_runs: new Set(["error_summary"]),
+  d6_observations: new Set(["error_code", "error_detail", "record_anomaly_detail"]),
+  d6_classifications: new Set(["reason_detail"]),
+  d6_state_transitions: new Set([]), // reason codes and identifiers only — no free-text field
+  d6_alerts: new Set(["message"]),
+};
 
 const REDACTIONS: Array<[RegExp, string]> = [
   [/postgres(?:ql)?:\/\/[^\/\s:]+:[^@\/\s]+@[^\/\s\"]*/gi, "[redacted:credentials]"],
   [/[a-z][a-z0-9+.-]*:\/\/[^\/\s:]+:[^@\/\s]+@[^\/\s\"]*/gi, "[redacted:credentials]"],
+  [/[?&](token|access_token|key|secret|api_key|apikey|password)=[^&\s\"]+/gi, "[$1=[redacted]]"],
   [/\b(sk_|ghp_|github_pat_)[A-Za-z0-9_\-]{8,}/g, "[redacted:token]"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted:cloud-key]"],
 ];
 
 /**
@@ -156,10 +172,11 @@ const REDACTIONS: Array<[RegExp, string]> = [
  * field-scoped by evidence class — the screening below remains the
  * fail-closed backstop for anything outside the redacted classes.
  */
-export function redactArchiveRow(row: Record<string, unknown>): Record<string, unknown> {
+export function redactArchiveRow(row: Record<string, unknown>, entity: D6RetentionEntity): Record<string, unknown> {
+  const fields = REDACTION_RULES[entity] ?? new Set<string>();
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
-    if (typeof value === "string" && REDACTION_FIELDS.has(key)) {
+    if (typeof value === "string" && fields.has(key)) {
       let v = value;
       for (const [re, marker] of REDACTIONS) v = v.replace(re, marker);
       out[key] = v;
@@ -439,6 +456,13 @@ export interface D6RetentionExecutorDeps {
   /** Health event sink for retention-archival-failure (never the DB when the
    * failure IS the DB — retention failures are surfaced through the caller). */
   onHealthEvent?: (event: { kind: string; priority: string; message: string; payload: Record<string, unknown> }) => void;
+  /**
+   * Finding 4: the health surface for retention state — wired to the ACTUAL
+   * cycle outcome after every cycle ('degraded' when any batch failed,
+   * 'running' is not emitted here; a cycle that ran cleanly reports the
+   * completed state). Optional: callers that do not surface health may omit it.
+   */
+  onRetentionState?: (state: "degraded" | "failed" | "completed") => void;
   clock?: () => number;
 }
 
@@ -481,6 +505,10 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
         const results = await this.runPass();
         all.push(...results);
         if (!results.some((r) => r.deleted > 0)) break;
+      }
+      // Finding 4: the snapshot reflects the ACTUAL cycle outcome.
+      if (deps.onRetentionState) {
+        deps.onRetentionState(all.some((r) => r.failure !== null) ? "degraded" : "completed");
       }
       return all;
     },
@@ -564,7 +592,7 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           // designated free-text fields are scrubbed of credential material;
           // digest fields are never touched. The screening below remains the
           // fail-closed backstop.
-          const rows = rawRows.map(redactArchiveRow);
+          const rows = rawRows.map((row) => redactArchiveRow(row, entity));
           const batch = buildArchiveBatch(entity, rows, batchId, clock());
           // Owner-attached safeguard: screen BEFORE publication.
           const screen = screenForSecrets(batch);

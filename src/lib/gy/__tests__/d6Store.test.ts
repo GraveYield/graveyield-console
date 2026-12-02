@@ -20,6 +20,7 @@ import {
   type D6ClassificationInsert,
   type D6WalletPreState,
   type D6Store,
+  type D6RunRegistration,
 } from "../d6/store";
 import { createPerFileTestDb, expectRejection, PG_AVAILABLE } from "./d6TestDb";
 
@@ -638,6 +639,48 @@ describeIf("d6 store — PostgreSQL persistence (D6-A-4.*, D6-A-9.*)", () => {
     expect(cls[0].recon_slot).toBe("200");
     const rows = await store.sql`SELECT provider_role, context_slot, claim_record_present, evidence_class FROM d6_observations WHERE run_id = ${runId} ORDER BY context_slot`;
     expect(rows.length).toBe(2); // both rows persist in full
+  });
+
+  test("final correction 1: ATOMIC on-demand daily cap at the boundary — concurrent admissions can never exceed the cap (real PostgreSQL)", async () => {
+    const dayStart = new Date(Math.floor(1_700_000_000_000 / 86_400_000) * 86_400_000);
+    const cap = 3;
+    const mkReg = (i: number): D6RunRegistration => ({
+      runId: `3c000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      runKind: "on_demand",
+      runKey: `on_demand:captest:${i}`,
+      triggerContext: { scope: "wallet", instanceId: `inst-${i}` },
+      startedAt: new Date(1_700_000_000_000 + i * 1_000),
+      softwareVersion: "test",
+      cluster: "devnet",
+      genesisHash: "genesis-abc",
+    });
+    // Seed 1 of the 3 slots, then prove the duplicate-run_key no-op BELOW the
+    // cap (D6-A-4.1) before the boundary matters.
+    const seed = await store.registerOnDemandRun(mkReg(0), cap, dayStart);
+    expect(seed.inserted).toBeTrue();
+    const dup = await store.registerOnDemandRun(mkReg(0), cap, dayStart);
+    expect(dup.inserted).toBeFalse();
+    expect(dup.reason).toBe("duplicate-run-key");
+    expect(dup.runId).toBe(mkReg(0).runId);
+    // 7 CONCURRENT admission attempts for the remaining 2 slots, on
+    // independent connections — the count+insert is one atomic operation
+    // serialized by the advisory lock, so no check-then-insert window exists.
+    const results = await Promise.all(
+      Array.from({ length: 7 }, (_, i) => store.registerOnDemandRun(mkReg(10 + i), cap, dayStart)),
+    );
+    const inserted = results.filter((r) => r.inserted);
+    const exhausted = results.filter((r) => r.reason === "cap-exhausted");
+    expect(inserted.length).toBe(cap - 1); // exactly the remaining capacity — never more
+    expect(exhausted.length).toBe(7 - (cap - 1));
+    // The store agrees: exactly `cap` on-demand rows exist for the day.
+    const used = await store.sql`
+      SELECT count(*)::int AS n FROM d6_monitor_runs
+      WHERE run_kind = 'on_demand' AND started_at >= ${dayStart}`;
+    expect(used[0].n).toBe(cap);
+    // A subsequent admission at the boundary is refused without inserting.
+    const late = await store.registerOnDemandRun(mkReg(99), cap, dayStart);
+    expect(late.inserted).toBeFalse();
+    expect(late.reason).toBe("cap-exhausted");
   });
 
   test("retention log is append-only and never deleted (F21)", async () => {
