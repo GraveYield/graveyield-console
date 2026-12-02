@@ -247,10 +247,29 @@ CREATE TABLE d6_retention_log (
 -- the migration SQL itself.
 `;
 
+const MIGRATION_002_RETENTION_PUBLISH_INTENT = `
+-- Retention crash-window recovery: add the 'publish_started' action to the
+-- retention log. The executor records a publication INTENT for the batch
+-- BEFORE the archive write is issued; if the process stops between the
+-- destination accepting the write and the archive reference being persisted,
+-- the next cycle sees an intent without a persisted reference and FAILS
+-- CLOSED (explicit reconciliation required) instead of silently republishing
+-- — the destination contract (write/readBack only) provides neither
+-- idempotent publication nor lookup by batch identity.
+ALTER TABLE d6_retention_log DROP CONSTRAINT d6_retention_log_action_check;
+ALTER TABLE d6_retention_log ADD CONSTRAINT d6_retention_log_action_check
+  CHECK (action IN ('archive','verify','delete','fail','publish_started'));
+`;
+
 export const D6_MIGRATIONS: readonly D6Migration[] = [
   {
     id: 1,
     name: "001-initial-schema (GY-D6-SPEC-002 v1.16-draft §13.2)",
     sql: MIGRATION_001_INITIAL_SCHEMA,
+  },
+  {
+    id: 2,
+    name: "002-retention-publish-intent (crash-window recovery: publication-intent marker)",
+    sql: MIGRATION_002_RETENTION_PUBLISH_INTENT,
   },
 ];

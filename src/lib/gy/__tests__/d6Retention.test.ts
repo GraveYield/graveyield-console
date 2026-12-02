@@ -440,8 +440,8 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
     const log = await store.sql`
       SELECT action, entity, row_count, archive_ref FROM d6_retention_log
       WHERE entity = 'd6_state_transitions' ORDER BY log_id`;
-    expect(log.length).toBe(3); // archive, verify, delete
-    expect(log.every((r) => r.archive_ref !== null || r.action === "archive")).toBeTrue();
+    expect(log.length).toBe(4); // publish_started, archive, verify, delete (the intent marker precedes publication)
+    expect(log.every((r) => r.archive_ref !== null || r.action === "archive" || r.action === "publish_started")).toBeTrue();
     // The deleted row id is IN the archived batch (the archive is the audit trail).
     const archived = [...archive.refs.values()].flatMap((b) =>
       new TextDecoder().decode(b).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>),
@@ -561,6 +561,169 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       SELECT count(*)::int AS n FROM d6_retention_log
       WHERE entity = 'd6_state_transitions' AND action = 'verify' AND archive_ref IS NOT NULL`;
     expect(verifyAfter[0].n).toBe(1);
+  });
+
+  test("final round finding 1 (third review): recovered bytes match the reference digest but NOT the expected batch — hard failure, rows stay pinned", async () => {
+    const wallet = "WalletSub88888888888888888888888888888888888888";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const q = defaultRetentionQueries(store.sql);
+    const archive = memoryArchive();
+    let crashOnReadBack = true; // cycle 1 dies after acceptance, before verification
+    const SUBSTITUTED = new TextEncoder().encode(JSON.stringify({ substituted: "not the expected batch" }) + "\n");
+    const substitutedDigest = createHash("sha256").update(SUBSTITUTED).digest("hex");
+    // A destination that accepts a DIFFERENT batch's bytes but honestly
+    // records the digest of what it stored: a reference-only digest check
+    // would pass — exactly the weakness under test.
+    const substituting = {
+      ...archive,
+      qualified: true,
+      write: async (batch: Parameters<typeof archive.write>[0]) => {
+        archive.refs.set(batch.batchId, SUBSTITUTED);
+        return { archiveRef: `memory://${batch.batchId}`, contentDigest: substitutedDigest };
+      },
+      readBack: async (ref: string) => {
+        if (crashOnReadBack) throw new Error("simulated hard stop after acceptance, before verification was recorded");
+        return archive.readBack(ref);
+      },
+    };
+    const exec1 = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: substituting },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    await exec1.runCycle(); // publication "succeeds" (substituted bytes accepted), then the hard stop
+    const cycle1 = await store.sql`
+      SELECT batch_id, archive_ref FROM d6_retention_log
+      WHERE entity = 'd6_state_transitions' AND action = 'archive' AND archive_ref IS NOT NULL`;
+    expect(cycle1.length).toBe(1);
+    const batchId = String(cycle1[0].batch_id);
+    // The recorded reference digest matches the STORED (substituted) bytes —
+    // so a check against the reference alone would pass and wrongly delete.
+    expect(String(cycle1[0].archive_ref).endsWith(`#${substitutedDigest}`)).toBeTrue();
+    // No verify row: the batch is in the recovered-publication state.
+    const verifyBefore = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log WHERE batch_id = ${batchId}::uuid AND action = 'verify'`;
+    expect(verifyBefore[0].n).toBe(0);
+
+    // Cycle 2: the recovery path must verify against the EXPECTED batch.
+    crashOnReadBack = false;
+    const exec2 = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: substituting },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    const results = await exec2.runCycle();
+    const tr = results.find((r) => r.entity === "d6_state_transitions");
+    expect(tr?.failure).toMatch(/do not match the expected batch/);
+    expect(tr?.deleted).toBe(0);
+    expect(tr?.verified).toBe(0);
+    // The database rows survive; nothing was marked verified or deleted.
+    const alive = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(alive[0].n).toBe(1);
+    const verifyAfter = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log WHERE batch_id = ${batchId}::uuid AND action = 'verify'`;
+    expect(verifyAfter[0].n).toBe(0);
+  });
+
+  test("final round finding 2 (third review): process death between publication acceptance and reference persistence — recovery fails closed, never republishes, never deletes", async () => {
+    const wallet = "WalletDead8888888888888888888888888888888888888";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const q = defaultRetentionQueries(store.sql);
+    const archive = memoryArchive();
+    let dead = false; // set the instant the destination accepts the write
+    const writesByEntity = new Map<string, number>();
+    const dyingDest = {
+      ...archive,
+      qualified: true,
+      write: async (batch: Parameters<typeof archive.write>[0]) => {
+        writesByEntity.set(batch.entity, (writesByEntity.get(batch.entity) ?? 0) + 1);
+        const result = await archive.write(batch);
+        dead = true; // the archive IS accepted; the process dies before persisting the reference
+        return result;
+      },
+    };
+    // A sql proxy that dies the moment the destination has accepted the
+    // write: every statement after acceptance is lost — the exact crash
+    // window (publish_started persisted, reference persistence lost).
+    const death = () => {
+      throw new Error("simulated process death: every statement after acceptance is lost");
+    };
+    const dyingSql = new Proxy(store.sql, {
+      apply(target, _thisArg, args) {
+        if (dead) death();
+        return (target as unknown as (...a: unknown[]) => unknown)(...args);
+      },
+      get(target, prop) {
+        const v = Reflect.get(target, prop) as unknown;
+        if (typeof v !== "function") return v;
+        return (...a: unknown[]) => {
+          if (dead) death();
+          return (v as (...a: unknown[]) => unknown).apply(target, a);
+        };
+      },
+    }) as typeof store.sql;
+
+    const exec1 = createD6RetentionExecutor({
+      sql: dyingSql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: dyingDest },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    // The crash surfaces as a failure result (processBatch records the
+    // error; the intent row is already committed — the reference is not).
+    const crashResults = await exec1.runCycle();
+    expect(crashResults.find((r) => r.entity === "d6_state_transitions")?.failure).toMatch(/simulated process death/);
+    // Crash state on disk: the publication intent WAS persisted (committed
+    // before the write was issued); no reference, no verification.
+    const intent = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log WHERE entity = 'd6_state_transitions' AND action = 'publish_started'`;
+    expect(intent[0].n).toBe(1);
+    const refRows = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log
+      WHERE entity = 'd6_state_transitions' AND action = 'archive' AND archive_ref IS NOT NULL`;
+    expect(refRows[0].n).toBe(0);
+    const alive1 = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(alive1[0].n).toBe(1);
+    expect(archive.refs.size).toBe(1); // the destination HOLDS the accepted archive — undiscoverable via the contract
+
+    // Next cycle (process restarted): classification must see the unresolved
+    // intent and FAIL CLOSED — no republish, no verify, no delete.
+    const exec2 = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: dyingDest },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    const results = await exec2.runCycle();
+    const tr = results.find((r) => r.entity === "d6_state_transitions");
+    expect(tr?.failure).toMatch(/publication outcome unknown/);
+    expect(tr?.failure).toMatch(/reconciliation required/);
+    expect(writesByEntity.get("d6_state_transitions")).toBe(1); // NEVER republished
+    expect(tr?.deleted).toBe(0);
+    const alive2 = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(alive2[0].n).toBe(1);
+    const verify2 = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log WHERE entity = 'd6_state_transitions' AND action = 'verify'`;
+    expect(verify2[0].n).toBe(0);
+    // A further cycle stays in the same fail-closed state (idempotent).
+    const exec3 = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: dyingDest },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    const again = await exec3.runCycle();
+    expect(again.find((r) => r.entity === "d6_state_transitions")?.failure).toMatch(/publication outcome unknown/);
+    expect(writesByEntity.get("d6_state_transitions")).toBe(1);
   });
 
   test("final round finding 4: a cycle-level query failure reports 'failed' to health BEFORE the error propagates", async () => {

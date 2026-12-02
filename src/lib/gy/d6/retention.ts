@@ -475,7 +475,7 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
 
   async function logAction(
     batchId: string,
-    action: "archive" | "verify" | "delete" | "fail",
+    action: "archive" | "verify" | "delete" | "fail" | "publish_started",
     entity: string,
     rowCount: number | null,
     archiveRef: string | null,
@@ -492,6 +492,23 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
     const rows = await sql`
       SELECT count(*)::text AS n FROM d6_retention_log
       WHERE batch_id = ${batchId} AND action = 'verify'`;
+    return rows[0] !== undefined && Number(rows[0].n) > 0;
+  }
+
+  /**
+   * Final round (third review), finding 2: TRUE when a publication intent is
+   * recorded for this batch but no accepted archive reference ever was — the
+   * crash window between the destination accepting the write and the
+   * reference being persisted (or a crash before the write was issued). The
+   * destination contract (write/readBack ONLY — verified: no listing, no
+   * lookup by batch identity, no idempotency guarantee) gives NO way to
+   * discover an archive accepted in the lost attempt, so the publication
+   * outcome is UNKNOWN and the only safe action is to fail closed.
+   */
+  async function hasUnresolvedPublishIntent(batchId: string): Promise<boolean> {
+    const rows = await sql`
+      SELECT count(*)::text AS n FROM d6_retention_log
+      WHERE batch_id = ${batchId} AND action = 'publish_started'`;
     return rows[0] !== undefined && Number(rows[0].n) > 0;
   }
 
@@ -611,19 +628,65 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
         // NEVER published again.
         const recoveredRef = alreadyVerified ? null : await persistedArchiveRef(batchId);
         if (recoveredRef) {
+          // Final round (third review), finding 1: verify the recovered
+          // archive against the EXPECTED batch — not merely against the
+          // digest embedded in the persisted reference. The reference digest
+          // only proves "these are the bytes that were accepted"; it does
+          // NOT prove the archive contains THIS batch's expected content
+          // (a substituted or wrong batch whose bytes hash to the recorded
+          // digest would pass a reference-only check). Reconstruct the
+          // expected batch from the current rows under the same stable batch
+          // identity and require exact byte + digest agreement.
           const hashIdx = recoveredRef.lastIndexOf("#");
           const ref = hashIdx >= 0 ? recoveredRef.slice(0, hashIdx) : recoveredRef;
           const recordedDigest = hashIdx >= 0 ? recoveredRef.slice(hashIdx + 1) : null;
-          const readBack = await config.archive.readBack(ref);
+          const rawRows = await this.exportRows(entity, deletable);
+          if (rawRows.length !== deletable.length) {
+            throw new Error(`export row count mismatch for ${entity}: expected ${deletable.length}, got ${rawRows.length}`);
+          }
+          const expectedRows = rawRows.map((row) => redactArchiveRow(row, entity));
+          const expected = buildArchiveBatch(entity, expectedRows, batchId, clock());
+          let readBack: Uint8Array;
+          try {
+            readBack = await config.archive.readBack(ref);
+          } catch (e) {
+            const detail = e instanceof Error ? e.message : String(e);
+            await logAction(batchId, "fail", entity, deletable.length, recoveredRef, `verify: recovered archive retrieval failed: ${detail}`);
+            throw new Error(`archive verification failed for the recovered publication: the persisted reference could not be retrieved (${detail}) — deletion skipped, rows stay pinned`);
+          }
           const recomputed = createHash("sha256").update(readBack).digest("hex");
-          if (recordedDigest === null || recomputed !== recordedDigest) {
-            await logAction(batchId, "fail", entity, deletable.length, recoveredRef, "verify: read-back digest mismatch (recovered archive)");
-            throw new Error("archive verification failed for the recovered publication (read-back digest mismatch) — deletion skipped, rows stay pinned");
+          // Exact expected NDJSON bytes prove entity, batch identity, and the
+          // record set in one check (the bytes are the redacted rows under
+          // this batchId; the batch id is a pure function of entity+ids, so
+          // reaching this path already implies the same record set).
+          // contentDigest covers the whole file; the manifest line digests
+          // are derived from the same bytes and therefore agree when the
+          // bytes agree.
+          const exactExpected =
+            recordedDigest !== null &&
+            recomputed === recordedDigest &&
+            recomputed === expected.manifest.contentDigest &&
+            new TextDecoder().decode(readBack) === new TextDecoder().decode(expected.bytes);
+          if (!exactExpected) {
+            await logAction(batchId, "fail", entity, deletable.length, recoveredRef, "verify: recovered archive does not match the expected batch");
+            throw new Error("archive verification failed for the recovered publication: retrieved bytes do not match the expected batch (entity / batch identity / record set) — deletion skipped, rows stay pinned");
           }
           result.verified = deletable.length;
           archiveRef = recoveredRef;
           await logAction(batchId, "verify", entity, deletable.length, archiveRef, null);
         } else if (!alreadyVerified) {
+          // Final round (third review), finding 2: an unresolved publication
+          // intent (recorded before the write was issued, no persisted
+          // reference) means the publication outcome is UNKNOWN — the write
+          // may or may not have been accepted before the process stopped.
+          // With no discovery/idempotency capability at the destination,
+          // republishing could double-archive. FAIL CLOSED: require explicit
+          // reconciliation; rows stay pinned; nothing is verified or deleted.
+          if (await hasUnresolvedPublishIntent(batchId)) {
+            result.failure =
+              "publication outcome unknown: a publication intent is recorded for this batch but no accepted archive reference was persisted (process stopped between intent and reference persistence); the archive destination provides no lookup by batch identity, so exactly-once cannot be established — explicit reconciliation required, rows stay pinned";
+            return result;
+          }
           if (!config.archive.qualified) {
             throw new Error("archive destination unqualified (owner Arweave configuration outstanding, D6-OD-8/9) — rows stay pinned");
           }
@@ -646,10 +709,18 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           // recorded digests BEFORE any row deletion).
           let written: ArchiveWriteResult;
           try {
+            // Crash-window marker: committed BEFORE the write is issued. If
+            // the process stops anywhere between here and the reference
+            // persistence below, the next cycle classifies the batch as
+            // publication-ambiguous and fails closed (no silent republish).
+            await logAction(batchId, "publish_started", entity, rows.length, null, null);
             written = await config.archive.write(batch);
           } catch (e) {
             const detail = e instanceof Error ? e.message : String(e);
-            await logAction(batchId, "fail", entity, rows.length, null, `archive: ${detail}`);
+            // A thrown write is also ambiguous (the request may have been
+            // accepted with the response lost): the intent row above stays
+            // unresolved on purpose — reconciliation, not a silent retry.
+            await logAction(batchId, "fail", entity, rows.length, null, `archive: ${detail}`).catch(() => {});
             throw new Error(`archival failed: ${detail}`);
           }
           result.archived = rows.length;
