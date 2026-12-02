@@ -992,7 +992,7 @@ describe("d6 alert delivery — review round 3: D6-OD-27 standing-alert lifecycl
     await engine2.close();
   });
 
-  test("escalation repeats: after machine acknowledgment EVERY delivery pass re-escalates with a fresh persisted artifact; a human ack ends the regime", async () => {
+  test("escalation repeats: after machine acknowledgment EVERY delivery pass re-escalates with a fresh persisted artifact; a HUMAN acknowledgment does NOT end the regime (it is not D6-OD-27 owner acceptance)", async () => {
     const store = memoryAlertStore();
     const engine = createD6AlertDelivery({
       sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
@@ -1025,13 +1025,92 @@ describe("d6 alert delivery — review round 3: D6-OD-27 standing-alert lifecycl
     await pipeline.processTick(nowAt(120_000));
     expect(renotifyCount()).toBe(2);
 
-    // A HUMAN acknowledgment of the standing row ends the per-delivery regime
-    // (§12.5). The standing row remains the posture record (condition persists).
+    // A HUMAN acknowledgment of the standing row does NOT end the per-delivery
+    // regime: an operator acknowledgment is not the owner's explicit D6-OD-27
+    // acceptance of single-path operation and is never inferred as such. The
+    // escalation continues at EVERY delivery until the condition is corrected
+    // (review round 4). The standing row remains the posture record.
     await store.recordHumanAcknowledgment(standingKey, "operator-1", nowAt(121_000));
     await pipeline.processTick(nowAt(180_000));
-    expect(renotifyCount()).toBe(2);
-    expect(await store.getAlertByKey(standingKey)).not.toBeNull();
+    expect(renotifyCount()).toBe(3);
+    const r3 = [...store.rows.values()]
+      .filter((r) => r.alertKey.startsWith("escalation-notify:configuration:delivery-visibility:"))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .at(-1)!;
+    expect(r3.payload).toMatchObject({ original_alert_key: standingKey });
+    expect(String(r3.message)).toContain("human acknowledgment is NOT owner acceptance");
+    expect((await store.getAlertByKey(standingKey))!.acknowledgedBy).toBe("operator-1");
+
+    // And it keeps repeating on the next pass — the regime is not a one-shot.
+    await pipeline.processTick(nowAt(240_000));
+    expect(renotifyCount()).toBe(4);
     await engine.close();
+  });
+
+  test("resolved → recurring degraded posture RE-ENTERS the per-delivery escalation regime (a human ack recorded before recovery does not suppress the recurrence)", async () => {
+    const store = memoryAlertStore();
+    const engine1 = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: fetchStub(() => ({ status: 200 })).impl,
+    });
+    const pipeline1 = createD6AlertPipeline({ store, delivery: engine1 });
+    const renotifyCount = () =>
+      [...store.rows.values()].filter((r) => r.alertKey.startsWith("escalation-notify:configuration:delivery-visibility:")).length;
+
+    // Phase 1: degraded posture — standing row born escalated and delivered,
+    // then HUMAN-acknowledged by an operator (not owner acceptance).
+    await pipeline1.processTick(nowAt(1_000));
+    expect((await store.getAlertByKey(standingKey))!.deliveryState).toBe("acknowledged");
+    await store.recordHumanAcknowledgment(standingKey, "operator-1", nowAt(2_000));
+    await pipeline1.processTick(nowAt(3_000));
+    expect(renotifyCount()).toBe(1); // ack did not suppress the regime
+    await engine1.close();
+
+    // Phase 2: the condition is corrected — the standing row is RESOLVED.
+    const engine2 = createD6AlertDelivery({
+      sink: sinkConfig({
+        primaryWebhookUrl: "https://p.example/hook",
+        secondaryWebhookUrl: "https://s.example/hook",
+        independenceRef: "ref-indep",
+      }),
+      store,
+      qualification: { ...fullQual },
+    });
+    const res = await engine2.enforceDeliveryConfiguration(nowAt(4_000));
+    expect(res.detail).toContain("RESOLVED");
+    expect((await store.getAlertByKey(standingKey))!.payload).toMatchObject({ delivery_visibility: "full", resolved: true });
+    await engine2.close();
+
+    // Phase 3: the condition RECURS (secondary disappears again) — the same
+    // standing row is reused IN PLACE (acknowledgedBy preserved — human
+    // columns are never touched by a posture update) and the per-delivery
+    // escalation regime RE-ENTERS on the next delivery pass.
+    const engine3 = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      qualification: { ...degradedQual },
+    });
+    const recurred = await engine3.enforceDeliveryConfiguration(nowAt(5_000));
+    expect(recurred.alertKey).toBe(standingKey);
+    const row = (await store.getAlertByKey(standingKey))!;
+    expect(row.payload).toMatchObject({ delivery_visibility: "degraded", resolved: false });
+    expect(row.acknowledgedBy).toBe("operator-1"); // never wiped by the posture update
+    const history = (row.payload as Record<string, unknown>).posture_history as Array<Record<string, unknown>>;
+    expect(history.at(-1)).toMatchObject({ event: "recurred", from_visibility: "full", to_visibility: "degraded" });
+
+    // The recurrence pass itself re-escalated (the row's machine was already
+    // quieted from phase 1) — a fresh persisted artifact, despite the
+    // pre-existing human acknowledgment. (Count includes the phase-1
+    // pre-recovery artifact: ack did not suppress that regime either.)
+    expect(renotifyCount()).toBe(2);
+
+    const pipeline3 = createD6AlertPipeline({ store, delivery: engine3 });
+    await pipeline3.processTick(nowAt(6_000));
+    expect(renotifyCount()).toBe(3); // the regime re-entered after recurrence
+    await pipeline3.processTick(nowAt(7_000));
+    expect(renotifyCount()).toBe(4); // and keeps repeating per delivery
+    await engine3.close();
   });
 
   test("late primary configuration: alerts stranded at 'persisted' (no destination at persist time) become deliverable when a primary is configured", async () => {

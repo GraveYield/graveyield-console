@@ -1404,8 +1404,11 @@ export interface D6AlertDeliveryEngine {
    *   - the standing row is escalated FROM BIRTH and, once its delivery
    *     machine has quieted in a terminal state (machine 2xx — never a human
    *     ack, D6-A-15.14), RE-ESCALATED at EVERY delivery pass with a fresh
-   *     persisted artifact until the condition is corrected or a human
-   *     acknowledges the standing row (§12.5);
+   *     persisted artifact until independent delivery is RESTORED or an
+   *     EXPLICIT owner acceptance of single-path operation is recorded
+   *     (D6-OD-27). A HUMAN acknowledgment of the standing row is NOT owner
+   *     acceptance, is never inferred as such, and does NOT end the regime
+   *     (review round 4);
    *   - when the visibility CHANGES (degraded → unavailable after the primary
    *     destination disappeared; a resolved condition recurring), the row is
    *     updated IN PLACE (message + payload, posture_history audit) so no
@@ -1414,8 +1417,12 @@ export interface D6AlertDeliveryEngine {
    *   - when the condition is corrected (degraded → full), the standing row
    *     is RESOLVED in its payload (retained as the posture record, no longer
    *     escalating).
-   * Owner acceptance of single-path operation is NEVER inferred: absent an
-   * explicit owner record the escalated posture persists.
+   * Owner acceptance of single-path operation is NEVER inferred: the only
+   * accepted terminus is an explicit owner record (payload
+   * `od27_single_path_accepted: true`, which generation NEVER writes — a
+   * pre-existing explicit record is preserved verbatim). Absent such a
+   * record the escalated posture persists, including past any human
+   * acknowledgment (review round 4).
    */
   enforceDeliveryConfiguration(now: Date): Promise<{
     inserted: boolean;
@@ -2137,7 +2144,7 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
         disclosures: q.disclosures,
         resolved: false,
       };
-      const standingRule = "standing D6-OD-27 configuration alert — escalated from birth and re-escalated at EVERY delivery until corrected (§12.8 mechanism 2); machine acknowledgment never cancels the escalation regime (D6-A-15.14); a HUMAN acknowledgment of the standing row ends the per-delivery re-escalation (§12.5)";
+      const standingRule = "standing D6-OD-27 configuration alert — escalated from birth and re-escalated at EVERY delivery until corrected or an EXPLICIT owner acceptance is recorded (§12.8 mechanism 2); machine acknowledgment never cancels the regime (D6-A-15.14) and a HUMAN acknowledgment is NOT owner acceptance — it never ends the regime (D6-OD-27, review round 4)";
 
       let standingRow = existing;
       let insertedNew = false;
@@ -2181,6 +2188,11 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
             message,
             payload: {
               ...basePayload,
+              // An explicit owner acceptance record (od27_single_path_accepted
+              // true) is NEVER written by generation — but a pre-existing
+              // EXPLICIT record is preserved verbatim (never wiped by a
+              // posture change, never inferred; review round 4).
+              od27_single_path_accepted: prev.od27_single_path_accepted === true,
               posture_history: [
                 ...history,
                 {
@@ -2197,8 +2209,12 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
         }
         // Escalated-regime guarantee for rows that predate this fix (or whose
         // flag was never set): the standing row must be escalated while the
-        // condition persists and no human has acknowledged it.
-        if (standingRow !== null && !standingRow.escalated && standingRow.acknowledgedBy === null) {
+        // condition persists — REGARDLESS of any human acknowledgment (an
+        // operator ack is not the owner's explicit D6-OD-27 acceptance of
+        // single-path operation; review round 4).
+        const od27AcceptedGuarantee =
+          ((standingRow?.payload ?? null) as Record<string, unknown> | null)?.od27_single_path_accepted === true;
+        if (standingRow !== null && !standingRow.escalated && !od27AcceptedGuarantee) {
           await deps.store.markAlertEscalated(standingRow.alertId, now, standingRow.spoolEventId ?? alertKey, standingRule);
         }
       }
@@ -2213,11 +2229,18 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
       // (unique per pass — it enters the SAME pipeline with full audit
       // history). Rows in active regimes (created/persisted/failed/retrying/
       // escalated) are already re-attempted by the machine on this pass — no
-      // duplicate artifact. A HUMAN acknowledgment of the standing row ends
-      // the per-delivery regime (§12.5); the standing row itself remains as
-      // the posture record until the condition is corrected.
+      // duplicate artifact. A HUMAN acknowledgment of the standing row does
+      // NOT end the regime: an operator acknowledgment is not the owner's
+      // explicit acceptance of single-path operation (D6-OD-27) and is never
+      // inferred as such (review round 4) — the regime continues until
+      // independent delivery is restored or an EXPLICIT owner record
+      // (payload `od27_single_path_accepted: true`, never written by
+      // generation) exists. The standing row itself remains as the posture
+      // record throughout.
       let reescalated = false;
-      if (standingRow !== null && standingRow.acknowledgedBy === null && isTerminalDeliveryState(standingRow.deliveryState ?? "created")) {
+      const od27Accepted =
+        ((standingRow?.payload ?? null) as Record<string, unknown> | null)?.od27_single_path_accepted === true;
+      if (standingRow !== null && !od27Accepted && isTerminalDeliveryState(standingRow.deliveryState ?? "created")) {
         const renotifyKey = `${D6_ESCALATION_RENOTIFY_PREFIX}${alertKey}:${nowIso}`;
         await deps.store.insertAlert({
           alertKey: renotifyKey,
@@ -2226,13 +2249,14 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
           wallet: null,
           runId: null,
           clsId: null,
-          message: `ESCALATION (repeated — standing D6-OD-27 configuration alert, delivery pass ${nowIso}): independent secondary event delivery is ${q.secondaryConfigured ? "configured but NOT qualified" : "MISSING"} — delivery_visibility '${q.deliveryVisibility}'; machine acknowledgment never cancels the escalation regime (D6-A-15.14); this repeats at EVERY delivery until the condition is corrected or a human acknowledges the original`,
+          message: `ESCALATION (repeated — standing D6-OD-27 configuration alert, delivery pass ${nowIso}): independent secondary event delivery is ${q.secondaryConfigured ? "configured but NOT qualified" : "MISSING"} — delivery_visibility '${q.deliveryVisibility}'; machine acknowledgment never cancels the escalation regime (D6-A-15.14) and a human acknowledgment is NOT owner acceptance; this repeats at EVERY delivery until the condition is corrected or an explicit owner acceptance is recorded`,
           payload: {
             escalation_renotify_of: standingRow.spoolEventId ?? alertKey,
             original_alert_key: alertKey,
             delivery_visibility: q.deliveryVisibility,
+            od27_single_path_accepted: false,
             escalation: {
-              rule: "standing configuration alert — escalated at EVERY delivery until corrected (§12.8 mechanism 2; D6-OD-27 acceptance NOT recorded)",
+              rule: "standing configuration alert — escalated at EVERY delivery until corrected or an explicit owner acceptance is recorded (§12.8 mechanism 2; D6-OD-27 acceptance NOT recorded; human acknowledgment is not acceptance)",
               regime: "per-delivery",
               escalated_at: nowIso,
             },
