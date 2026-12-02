@@ -204,9 +204,43 @@ export function deliveryConfigurationAlertKey(scope: string): string {
   return `configuration:${scope}`;
 }
 
+/** Scope of the standing delivery-visibility configuration alert (D6-OD-27). */
+export const D6_DELIVERY_VISIBILITY_ALERT_SCOPE = "delivery-visibility";
+
 export function recoverySummaryAlertKey(windowId: string): string {
   return `recovery-summary:${windowId}`;
 }
+
+/**
+ * Escalation re-notification (§12.5): the re-notify of a critical alert past
+ * the D6-OD-7 timeout is a REAL operator-facing event that enters the SAME
+ * persisted delivery pipeline as every other event — it is its own
+ * `d6_alerts` row, keyed deterministically per original alert (dedup), so a
+ * FAILED escalation notification remains recoverable (retry ladder, failover,
+ * replay) with full audit history and never disappears after the original
+ * alert is marked `escalated` (review fix 1).
+ *
+ * Renotify rows are EXCLUDED from future escalation scans (store-level
+ * filter): the operator acknowledges the ORIGINAL alert; a renotify row is
+ * the delivery artifact of the original alert's escalation regime — its
+ * delivery recovery is the §12.8 delivery state machine's job, never a new
+ * escalation chain (a chain of renotify-of-renotify rows would grow without
+ * bound and has no §12.5 basis).
+ */
+export const D6_ESCALATION_RENOTIFY_PREFIX = "escalation-notify:";
+
+export function escalationRenotifyAlertKey(originalAlertKey: string): string {
+  return `${D6_ESCALATION_RENOTIFY_PREFIX}${originalAlertKey}`;
+}
+
+/**
+ * §12.9 M1 healthy budget (claim → first authoritative observation, raw
+ * end−start, cross-domain): 420 s. The measured value is an APPARENT/raw
+ * difference under the unverified validator-offset assumption (§12.9 rule
+ * 4 outcome ceiling `provisional`) — the alert discloses that, never
+ * claims a verified elapsed time (F26).
+ */
+export const D6_M1_LATENCY_BUDGET_MS = 420_000;
 
 // ---------------------------------------------------------------------------
 // Alert planning (§12.5) — pure; the runner supplies measured inputs only
@@ -412,6 +446,140 @@ export function planMonitoringHaltedAlert(input: {
     clsId: null,
     message: `monitoring HALTED (${input.reason}): coverage lost — ${input.detail}`,
     payload: { reason: input.reason, detail: input.detail, persistent_until_resolved: true },
+    createdAt: new Date(input.createdAtMs),
+  };
+}
+
+/**
+ * delivery-failure alert (§12.5 row "Alert delivery failure" — high,
+ * fallback channel, persistent): raised BY the delivery engine itself when a
+ * delivery attempt FAILS or a qualified-spool mirror is not acknowledged.
+ * Dedup per (failed event, window) keeps one row per failing event per UTC
+ * hour. RECURSION GUARD (review fix 5): the planner returns null when the
+ * failed event is itself a delivery-failure alert — that row's own delivery
+ * failures are visible in its delivery columns and `event_state_history`
+ * (durable audit); they never spawn further failure rows, which would grow
+ * without bound.
+ */
+export function planDeliveryFailureAlert(input: {
+  failedEventKey: string;
+  failedKind: string;
+  failedAlertKey: string;
+  channel: string;
+  detail: string;
+  createdAtMs: number;
+}): D6AlertInsert | null {
+  if (input.failedKind === "delivery-failure") return null;
+  return {
+    alertKey: deliveryFailureAlertKey(input.failedEventKey, input.createdAtMs),
+    priority: D6_ALERT_PRIORITIES["delivery-failure"],
+    kind: "delivery-failure",
+    wallet: null,
+    runId: null,
+    clsId: null,
+    message: `event delivery FAILED on the ${input.channel} path for ${input.failedAlertKey} (${input.failedKind}): ${input.detail} — the event remains recoverable through the retry ladder/failover/replay (§12.8); this row is itself pipeline-delivered`,
+    payload: {
+      failed_event_key: input.failedEventKey,
+      failed_alert_key: input.failedAlertKey,
+      failed_kind: input.failedKind,
+      channel: input.channel,
+      detail: input.detail,
+    },
+    createdAt: new Date(input.createdAtMs),
+  };
+}
+
+/**
+ * provider-freshness-suspect alert (§12.5 row F15 — high, per (provider,
+ * window)): planned from the runner's ACTUAL per-attempt freshness probes —
+ * never from an assumption (review fix 3).
+ */
+export function planProviderFreshnessAlert(input: {
+  providerId: string;
+  role: string;
+  headLag: number | null;
+  toleranceSlots: number;
+  createdAtMs: number;
+}): D6AlertInsert {
+  return {
+    alertKey: providerFreshnessAlertKey(input.providerId, input.createdAtMs),
+    priority: D6_ALERT_PRIORITIES["provider-freshness-suspect"],
+    kind: "provider-freshness-suspect",
+    wallet: null,
+    runId: null,
+    clsId: null,
+    message: `provider freshness SUSPECT for ${input.providerId} (${input.role}): head lag ${input.headLag ?? "unknown"} slots exceeds the ${input.toleranceSlots}-slot tolerance — evidence from this provider is freshness-suspect this run (§9.3, F15)`,
+    payload: {
+      provider_id: input.providerId,
+      role: input.role,
+      head_lag_slots: input.headLag,
+      tolerance_slots: input.toleranceSlots,
+    },
+    createdAt: new Date(input.createdAtMs),
+  };
+}
+
+/**
+ * provider-identity-failure alert (§12.5 row F18 — high; CRITICAL on identity
+ * change; per provider until operator re-enable): planned from the runner's
+ * ACTUAL genesis/identity verification outcomes (review fix 3).
+ */
+export function planProviderIdentityAlert(input: {
+  providerId: string;
+  role: string;
+  changed: boolean;
+  detail: string;
+  createdAtMs: number;
+}): D6AlertInsert {
+  return {
+    alertKey: providerIdentityAlertKey(input.providerId),
+    priority: input.changed ? "critical" : D6_ALERT_PRIORITIES["provider-identity-failure"],
+    kind: "provider-identity-failure",
+    wallet: null,
+    runId: null,
+    clsId: null,
+    message: `provider identity ${input.changed ? "CHANGED (critical — operator re-enable required)" : "NOT VERIFIED"} for ${input.providerId} (${input.role}): ${input.detail} (§9.8, F18)`,
+    payload: {
+      provider_id: input.providerId,
+      role: input.role,
+      changed: input.changed,
+      detail: input.detail,
+      operator_re_enable_required: true,
+    },
+    createdAt: new Date(input.createdAtMs),
+  };
+}
+
+/**
+ * latency-budget-exceeded alert (§12.5 row F11 — warning, per (wallet, day)):
+ * planned from the runner's MEASURED M1 interval (claim → first observation;
+ * §12.9). The measurement is an APPARENT/raw difference under the unverified
+ * validator-offset assumption — the payload records outcome
+ * `measured-raw-provisional`, never a verified elapsed time (F26).
+ */
+export function planLatencyBudgetAlert(input: {
+  wallet: string;
+  runId: string | null;
+  measuredMs: number;
+  budgetMs: number;
+  createdAtMs: number;
+}): D6AlertInsert {
+  return {
+    alertKey: latencyBudgetAlertKey(input.wallet, input.createdAtMs),
+    priority: D6_ALERT_PRIORITIES["latency-budget-exceeded"],
+    kind: "latency-budget-exceeded",
+    wallet: input.wallet,
+    runId: input.runId,
+    clsId: null,
+    message: `latency budget EXCEEDED for ${input.wallet}: M1 (claim → first observation) measured ${Math.round(input.measuredMs / 1000)} s raw > ${Math.round(input.budgetMs / 1000)} s budget (§12.9 M1; apparent/raw difference under the unverified validator-offset assumption — outcome provisional, F26)`,
+    payload: {
+      wallet: input.wallet,
+      interval: "M1",
+      measured_ms: input.measuredMs,
+      budget_ms: input.budgetMs,
+      outcome: "measured-raw-provisional",
+      validator_offset: "unverified assumption (§12.9)",
+    },
     createdAt: new Date(input.createdAtMs),
   };
 }
@@ -712,7 +880,7 @@ export interface D6AlertStore {
    * later calls do not overwrite the audit record).
    */
   recordHumanAcknowledgment(alertKey: string, operator: string, at: Date): Promise<{ recorded: boolean; reason: "recorded" | "already-recorded" | "not-found" }>;
-  /** §12.5 escalation scan input: critical alerts with NO human acknowledgment past the D6-OD-7 timeout. */
+  /** §12.5 escalation scan input: critical alerts with NO human acknowledgment past the D6-OD-7 timeout. Escalation re-notification rows (D6_ESCALATION_RENOTIFY_PREFIX) are EXCLUDED — the renotify is the delivery artifact of the ORIGINAL alert's escalation regime; it never spawns an escalation chain of its own (review fix 1). */
   listCriticalUnacknowledged(now: Date, timeoutMs: number, limit?: number): Promise<D6AlertRecord[]>;
   /** Marks the §12.5 escalated flag (alert escalation — distinct from the delivery state). */
   markAlertEscalated(alertId: bigint, at: Date, renotifyEventId: string): Promise<void>;
@@ -729,6 +897,13 @@ export interface D6AlertStore {
    * trailing disagreement streak. Measured, never assumed.
    */
   measureWalletStreaks(wallet: string): Promise<{ unverified: { count: number; reason: string | null }; disagreement: number }>;
+  /**
+   * Row counts per §12.8 delivery state (NULL delivery_state counted as
+   * 'created') — the store-derived inputs of the §12.8 mechanism 5(b)
+   * recovery summary (review fix 4). One GROUP BY — no second persistence
+   * surface, no parallel bookkeeping.
+   */
+  countByDeliveryState(): Promise<Record<string, number>>;
   close(): Promise<void>;
 }
 
@@ -912,6 +1087,7 @@ export function createD6AlertStore(sql: Sql, options: D6AlertStoreOptions = {}):
           AND escalated = FALSE
           AND acknowledged_by IS NULL
           AND created_at <= ${cutoff}
+          AND alert_key NOT LIKE ${`${D6_ESCALATION_RENOTIFY_PREFIX}%`}
         ORDER BY created_at ASC
         LIMIT ${limit}`;
       return rows.map((r) => rowToAlertRecord(r as unknown as Record<string, unknown>));
@@ -963,6 +1139,21 @@ export function createD6AlertStore(sql: Sql, options: D6AlertStoreOptions = {}):
         disagreementCount += 1;
       }
       return { unverified: { count: unverifiedCount, reason: unverifiedReason }, disagreement: disagreementCount };
+    },
+
+    async countByDeliveryState() {
+      const rows = await sql`
+        SELECT delivery_state, COUNT(*)::int AS n
+        FROM d6_alerts
+        GROUP BY delivery_state`;
+      const counts: Record<string, number> = {};
+      for (const r of rows) {
+        // NULL delivery_state = 'created' (the §13.2 wallet-transaction join
+        // inserts the column defaults; the machine treats NULL as created).
+        const state = (r.delivery_state as string | null) ?? "created";
+        counts[state] = (counts[state] ?? 0) + Number(r.n);
+      }
+      return counts;
     },
 
     async close() {
@@ -1125,11 +1316,17 @@ export const D6_ALERT_DELIVERY_DEFAULTS = {
   inRunRetryDelaysMs: [60_000, 120_000, 240_000, 480_000], // §12.2 ladder
 } as const;
 
-/** Payload for a webhook delivery attempt — stable event UUID + ORIGINAL creation timestamp (§12.8/F28). */
+/**
+ * Payload for a webhook delivery attempt — stable event UUID + ORIGINAL
+ * creation timestamp (§12.8/F28), PLUS the engine's delivery-visibility
+ * posture stamped on EVERY event (§12.8 mechanism 2: "delivery_visibility =
+ * 'degraded' recorded on every event"; review fix 2).
+ */
 function deliveryPayload(
   record: D6AlertRecord,
   attemptKind: D6DeliveryAttemptKind,
   independenceRef: string | null,
+  deliveryVisibility: string,
 ): Record<string, unknown> {
   return {
     event_id: record.spoolEventId,
@@ -1142,6 +1339,7 @@ function deliveryPayload(
     created_at: record.createdAt.toISOString(), // original timestamp — never rewritten
     attempt_kind: attemptKind,
     channel_independence_ref: independenceRef,
+    delivery_visibility: deliveryVisibility,
     component: "d6-alert-delivery",
   };
 }
@@ -1165,15 +1363,38 @@ export interface D6AlertDeliveryEngine {
   processPendingDeliveries(now: Date): Promise<D6AlertDeliveryOutcome[]>;
   /**
    * §12.5 escalation scan: critical alerts without HUMAN acknowledgment
-   * beyond the D6-OD-7 timeout are marked escalated=true and RE-NOTIFIED as
-   * fresh escalation events through any remaining delivery path. Machine
+   * beyond the D6-OD-7 timeout are marked escalated=true and RE-NOTIFIED —
+   * the re-notification is its own PERSISTED alert row entering the SAME
+   * pipeline (spool mirror, retries, failover, replay, full audit history),
+   * so a failed escalation notification remains recoverable and never
+   * disappears after the alert is marked escalated (review fix 1). Machine
    * acknowledgment never satisfies this scan (D6-A-15.14).
    */
   runEscalationScan(now: Date): Promise<Array<{ alertKey: string; renotifyEventId: string; notified: boolean; detail: string }>>;
   /**
+   * D6-OD-27 / §12.8 mechanism 2 (review fix 2): enforce the delivery
+   * configuration posture — whenever independent secondary delivery is
+   * missing or unqualified, generate the required STANDING CRITICAL
+   * configuration alert (deduped per scope, payload carries the
+   * delivery_visibility posture and the D6-OD-27 state) and expose the
+   * current delivery visibility. The standing row is pipeline-delivered
+   * like every event: re-attempted at every delivery opportunity (retries,
+   * failover, replay) until corrected — the §12.8 "escalated at every
+   * delivery until corrected" posture with D6-OD-27 acceptance unrecorded.
+   */
+  enforceDeliveryConfiguration(now: Date): Promise<{
+    inserted: boolean;
+    deliveryVisibility: "full" | "degraded" | "store-path-only" | "unavailable";
+    alertKey: string | null;
+    detail: string;
+  }>;
+  /**
    * §12.8 mechanism 5(b): retrospective delivery summary row (window, events
    * delayed, per-event outcomes, undeliverable count) written to d6_alerts
-   * and itself delivered through the restored path.
+   * and itself delivered through the restored path. WIRED (review fix 4):
+   * the engine calls this AUTOMATICALLY when a delivery path recovers —
+   * a replay acknowledgment (mechanism 5a) triggers the store-derived
+   * summary for the current UTC-hour window (deduped per window).
    */
   writeRecoverySummary(input: { windowId: string; summary: Record<string, unknown>; now: Date }): Promise<D6AlertDeliveryOutcome>;
   close(): Promise<void>;
@@ -1181,12 +1402,11 @@ export interface D6AlertDeliveryEngine {
 
 export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliveryEngine {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const uuid =
-    deps.uuid ??
-    (() =>
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `evt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+  // NOTE (review fix 1): escalation re-notification rows get their stable
+  // event UUIDs from the STORE's insertAlert (single generator, one identity
+  // per row) — the engine's legacy per-attempt id generator is retired
+  // (deps.uuid kept in the deps shape for interface stability; unused).
+  void deps.uuid;
   const spool = deps.spool ?? { qualified: false, async append() { return { persisted: false }; }, async replay() { return []; }, async remove() {}, async close() {} };
   const maxInRunRetries = deps.maxInRunRetries ?? D6_ALERT_DELIVERY_DEFAULTS.maxInRunRetries;
   const maxSpoolRetries = deps.maxSpoolRetries ?? D6_ALERT_DELIVERY_DEFAULTS.maxSpoolRetries;
@@ -1231,18 +1451,49 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
     }
   }
 
-  function alertToHealthEvent(record: D6AlertRecord): D6HealthEvent {
+  function alertToHealthEvent(record: D6AlertRecord, deliveryVisibility: string): D6HealthEvent {
     // The spool interface transports D6-3 health events; the §12.5 alert
     // kinds are carried in the payload — the transport kind is the generic
     // configuration bucket, the alert kind stays authoritative in the payload.
+    // delivery_visibility is stamped on EVERY spooled event (§12.8 mechanism
+    // 2; review fix 2).
     return {
       eventId: record.spoolEventId ?? record.alertKey,
       kind: "configuration",
       priority: record.priority,
       message: record.message,
-      payload: { alert_key: record.alertKey, alert_kind: record.kind, ...(record.payload ?? {}) },
+      payload: { alert_key: record.alertKey, alert_kind: record.kind, delivery_visibility: deliveryVisibility, ...(record.payload ?? {}) },
       createdAtMs: record.createdAt.getTime(), // original creation timestamp preserved
     };
+  }
+
+  /**
+   * Review fix 5 — a delivery-pipeline failure is NEVER left without a
+   * corresponding alert: a failed channel attempt (or an unacknowledged
+   * spool mirror) raises the §12.5 delivery-failure alert row THROUGH the
+   * same store (durable, deduped per failed event + window). The recursion
+   * guard lives in the planner (delivery-failure rows never spawn further
+   * failure rows). Insert failures PROPAGATE — a silent swallow here would
+   * recreate exactly the finding this fixes; the tick-level health emit
+   * (runner) is the store-independent backstop.
+   */
+  async function raiseDeliveryFailureAlert(
+    record: D6AlertRecord,
+    channel: string,
+    detail: string,
+    now: Date,
+  ): Promise<void> {
+    const insert = planDeliveryFailureAlert({
+      failedEventKey: record.spoolEventId ?? record.alertKey,
+      failedKind: record.kind,
+      failedAlertKey: record.alertKey,
+      channel,
+      detail,
+      createdAtMs: now.getTime(),
+    });
+    if (insert !== null) {
+      await deps.store.insertAlert(insert);
+    }
   }
 
   /** One transport attempt; applies the §12.8 transitions around it. */
@@ -1293,7 +1544,8 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
       };
     }
     const url = channel === "primary" ? (deps.sink.primaryWebhookUrl as string) : (deps.sink.secondaryWebhookUrl as string);
-    const res = await postJson(url, deliveryPayload(record, attemptKind, deps.sink.independenceRef), `${channel}-webhook`);
+    const q = await qualification();
+    const res = await postJson(url, deliveryPayload(record, attemptKind, deps.sink.independenceRef, q.deliveryVisibility), `${channel}-webhook`);
     if (res.ok) {
       // Machine acknowledgment: terminal success. A REPLAY attempt that is
       // acknowledged lands in `recovered-replayed` (never plain
@@ -1311,14 +1563,22 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
       if (ack.applied) {
         // Destination-side duplicate evidence, when a probe exists, is the
         // ONLY input allowed to raise duplicate_delivery_count (F28 v1.6).
+        let duplicateEvidenceNote = "";
         if (deps.destinationDuplicateEvidence && attemptKind === "replay") {
           try {
             const dup = await deps.destinationDuplicateEvidence(record.spoolEventId ?? record.alertKey);
             if (dup === true) {
               await deps.store.incrementDuplicateDeliveryCount(record.alertId);
+            } else if (dup === null || dup === false) {
+              duplicateEvidenceNote = dup === null
+                ? " (duplicate-evidence probe returned UNKNOWN — receipt disclosed as potential, F28)"
+                : "";
             }
-          } catch {
-            // Evidence probe failure is never interpreted as duplicate proof.
+          } catch (e) {
+            // Review fix 5: a probe failure is never interpreted as duplicate
+            // proof, but it is also never silent — the outcome detail
+            // discloses it (observable in the returned outcome).
+            duplicateEvidenceNote = ` (duplicate-evidence probe FAILED: ${e instanceof Error ? e.message : String(e)} — receipt disclosed as potential, F28)`;
           }
         }
         return {
@@ -1328,7 +1588,7 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
           state: ack.newState,
           attemptKind,
           ackKind: "http-2xx",
-          detail: res.detail,
+          detail: `${res.detail}${duplicateEvidenceNote}`,
         };
       }
       return {
@@ -1349,6 +1609,12 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
       at: now,
       deliveryChannel: channel,
     });
+    if (fail.applied) {
+      // §12.5 row "Alert delivery failure" (review fix 3 + fix 5): the failed
+      // attempt raises the durable delivery-failure alert row — never a
+      // silent empty result. Failures to INSERT propagate (never swallowed).
+      await raiseDeliveryFailureAlert(record, channel, res.detail, now);
+    }
     return {
       alertId: record.alertId,
       alertKey: record.alertKey,
@@ -1360,38 +1626,30 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
     };
   }
 
-  return {
-    qualification(): Promise<D6EventDeliveryQualification> {
-      return qualification();
-    },
-
-    async processNewAlerts(now) {
-      const q = await qualification();
-      const outcomes: D6AlertDeliveryOutcome[] = [];
-      const created = (await deps.store.listUndeliveredAlerts()).filter((r) => r.deliveryState === "created");
-      for (const record of created) {
-        // created → persisted: the committed d6_alerts row IS the store-path
-        // acknowledged durable write (§12.8 state table). A QUALIFIED spool
-        // mirror is additive (mechanism 3); an unqualified spool is never
-        // claimed (D6-OD-25 outstanding).
-        if (spool.qualified) {
-          try {
-            const sp = await spool.append(alertToHealthEvent(record));
-            if (!sp.persisted) {
-              // Acknowledged-write semantics: the spool write was NOT
-              // acknowledged — the spool mirror is disclosed as absent, the
-              // store-path row still persists honestly.
-              outcomes.push({
-                alertId: record.alertId,
-                alertKey: record.alertKey,
-                eventId: record.spoolEventId ?? record.alertKey,
-                state: "created",
-                attemptKind: null,
-                ackKind: null,
-                detail: "qualified spool present but the append was NOT acknowledged — spool mirror absent (disclosed), store-path row durable",
-              });
-            }
-          } catch (e) {
+  /**
+   * Persist + first-attempt new rows (extracted so the escalation scan can
+   * drive freshly inserted re-notify rows through the SAME pipeline in the
+   * same pass — review fix 1).
+   */
+  async function processNewAlertsFn(now: Date): Promise<D6AlertDeliveryOutcome[]> {
+    const q = await qualification();
+    const outcomes: D6AlertDeliveryOutcome[] = [];
+    const created = (await deps.store.listUndeliveredAlerts()).filter((r) => r.deliveryState === "created");
+    for (const record of created) {
+      // created → persisted: the committed d6_alerts row IS the store-path
+      // acknowledged durable write (§12.8 state table). A QUALIFIED spool
+      // mirror is additive (mechanism 3); an unqualified spool is never
+      // claimed (D6-OD-25 outstanding).
+      if (spool.qualified) {
+        try {
+          const sp = await spool.append(alertToHealthEvent(record, q.deliveryVisibility));
+          if (!sp.persisted) {
+            // Acknowledged-write semantics: the spool write was NOT
+            // acknowledged — the spool mirror is disclosed as absent, the
+            // store-path row still persists honestly. Review fix 5: the
+            // failure also raises the DURABLE delivery-failure alert row
+            // (never an empty, unrecorded result).
+            await raiseDeliveryFailureAlert(record, "spool", "qualified spool present but the append was NOT acknowledged — spool mirror absent", now);
             outcomes.push({
               alertId: record.alertId,
               alertKey: record.alertKey,
@@ -1399,20 +1657,12 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
               state: "created",
               attemptKind: null,
               ackKind: null,
-              detail: `spool append error: ${e instanceof Error ? e.message : String(e)} (disclosed; store-path row durable)`,
+              detail: "qualified spool present but the append was NOT acknowledged — spool mirror absent (disclosed; durable delivery-failure alert raised), store-path row durable",
             });
           }
-        }
-        const persisted = await deps.store.applyDeliveryTransition(record.alertId, {
-          to: "persisted",
-          attemptKind: null,
-          actor: "delivery-engine:store-path",
-          note: spool.qualified
-            ? "durable store row acknowledged (store path) + qualified-spool mirror attempted"
-            : "durable store row acknowledged (store path); durable external spool UNQUALIFIED (D6-OD-25 outstanding) — store-path persistence only",
-          at: now,
-        });
-        if (!persisted.applied) {
+        } catch (e) {
+          const detail = `spool append error: ${e instanceof Error ? e.message : String(e)} (disclosed; store-path row durable)`;
+          await raiseDeliveryFailureAlert(record, "spool", detail, now);
           outcomes.push({
             alertId: record.alertId,
             alertKey: record.alertKey,
@@ -1420,34 +1670,153 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
             state: "created",
             attemptKind: null,
             ackKind: null,
-            detail: `persist transition not applied: ${persisted.rejection}`,
-          });
-          continue;
-        }
-        // First attempt only while a primary channel exists; otherwise the
-        // event stays `persisted` awaiting configuration (nothing initiated,
-        // nothing delivered — the honest degraded posture).
-        if (q.primaryConfigured) {
-          const res = await attemptOnChannel({ ...record, deliveryState: "persisted" }, "initial", "primary", now, "persisted");
-          outcomes.push(res);
-        } else {
-          outcomes.push({
-            alertId: record.alertId,
-            alertKey: record.alertKey,
-            eventId: record.spoolEventId ?? record.alertKey,
-            state: "persisted",
-            attemptKind: null,
-            ackKind: null,
-            detail: "persisted (store path); no delivery channel configured — nothing initiated, nothing delivered (disclosed)",
+            detail: `${detail}; durable delivery-failure alert raised`,
           });
         }
       }
-      return outcomes;
+      const persisted = await deps.store.applyDeliveryTransition(record.alertId, {
+        to: "persisted",
+        attemptKind: null,
+        actor: "delivery-engine:store-path",
+        note: spool.qualified
+          ? "durable store row acknowledged (store path) + qualified-spool mirror attempted"
+          : "durable store row acknowledged (store path); durable external spool UNQUALIFIED (D6-OD-25 outstanding) — store-path persistence only",
+        at: now,
+      });
+      if (!persisted.applied) {
+        outcomes.push({
+          alertId: record.alertId,
+          alertKey: record.alertKey,
+          eventId: record.spoolEventId ?? record.alertKey,
+          state: "created",
+          attemptKind: null,
+          ackKind: null,
+          detail: `persist transition not applied: ${persisted.rejection}`,
+        });
+        continue;
+      }
+      // First attempt only while a primary channel exists; otherwise the
+      // event stays `persisted` awaiting configuration (nothing initiated,
+      // nothing delivered — the honest degraded posture).
+      if (q.primaryConfigured) {
+        const res = await attemptOnChannel({ ...record, deliveryState: "persisted" }, "initial", "primary", now, "persisted");
+        outcomes.push(res);
+      } else {
+        outcomes.push({
+          alertId: record.alertId,
+          alertKey: record.alertKey,
+          eventId: record.spoolEventId ?? record.alertKey,
+          state: "persisted",
+          attemptKind: null,
+          ackKind: null,
+          detail: "persisted (store path); no delivery channel configured — nothing initiated, nothing delivered (disclosed)",
+        });
+      }
+    }
+    return outcomes;
+  }
+
+  /**
+   * §12.8 mechanism 5(b) recovery summary (review fix 4): written
+   * AUTOMATICALLY when the delivery path recovers — a replay acknowledgment
+   * (mechanism 5a) in processPendingDeliveriesFn triggers this with
+   * store-derived counts (countByDeliveryState — one GROUP BY, no parallel
+   * bookkeeping). Deduped per UTC-hour window by the recovery-summary alert
+   * key; the summary row itself enters the pipeline (mechanism 5d).
+   */
+  async function maybeWriteRecoverySummaryFn(now: Date, replayed: D6AlertDeliveryOutcome[]): Promise<void> {
+    const windowId = d6AlertWindowId(now.getTime());
+    let counts: Record<string, number> = {};
+    let countsErrorDetail: string | null = null;
+    try {
+      counts = await deps.store.countByDeliveryState();
+    } catch (e) {
+      // The summary must never silently vanish because its counts failed:
+      // it is still written, with the count-collection failure recorded IN
+      // the summary (auditable limitation, not a silent drop).
+      countsErrorDetail = e instanceof Error ? e.message : String(e);
+    }
+    const delayedStates = ["created", "persisted", "failed", "retrying", "escalated"];
+    const summary: Record<string, unknown> = {
+      window_id: windowId,
+      generated_at: now.toISOString(),
+      trigger: "delivery-path recovery — replay acknowledgment (§12.8 mechanism 5b)",
+      replayed_events: replayed.map((r) => ({ alert_key: r.alertKey, event_id: r.eventId, state: r.state, detail: r.detail })),
+      counts_by_delivery_state: counts,
+      events_delayed: delayedStates.reduce((acc, s) => acc + (counts[s] ?? 0), 0),
+      undeliverable_count: counts["permanently-undeliverable"] ?? 0,
+      counts_collection_error: countsErrorDetail,
+    };
+    await writeRecoverySummaryFn({ windowId, summary, now });
+  }
+
+  async function writeRecoverySummaryFn(input: { windowId: string; summary: Record<string, unknown>; now: Date }): Promise<D6AlertDeliveryOutcome> {
+    const alert = {
+      alertKey: recoverySummaryAlertKey(input.windowId),
+      priority: D6_ALERT_PRIORITIES["recovery-summary"],
+      kind: "recovery-summary",
+      wallet: null,
+      runId: null,
+      clsId: null,
+      message: `retrospective delivery summary for recovery window ${input.windowId} (§12.8 mechanism 5b)`,
+      payload: input.summary,
+      createdAt: input.now,
+    };
+    const inserted = await deps.store.insertAlert(alert);
+    const record = await deps.store.getAlertById(inserted.alertId);
+    const outcomes: D6AlertDeliveryOutcome[] = [];
+    if (record) {
+      // The summary itself is an operator-facing event: it enters the same
+      // pipeline (mechanism 5d "recovery notices through the restored path").
+      await deps.store.applyDeliveryTransition(record.alertId, {
+        to: "persisted",
+        attemptKind: null,
+        actor: "delivery-engine:recovery",
+        note: "recovery summary persisted (store path)",
+        at: input.now,
+      });
+      const q = await qualification();
+      if (q.primaryConfigured) {
+        outcomes.push(await attemptOnChannel({ ...record, deliveryState: "persisted" }, "initial", "primary", input.now, "persisted"));
+      } else {
+        outcomes.push({
+          alertId: record.alertId,
+          alertKey: record.alertKey,
+          eventId: record.spoolEventId ?? record.alertKey,
+          state: "persisted",
+          attemptKind: null,
+          ackKind: null,
+          detail: "recovery summary persisted; no delivery path configured (disclosed)",
+        });
+      }
+    }
+    return outcomes[0] ?? {
+      alertId: inserted.alertId,
+      alertKey: inserted.eventId,
+      eventId: inserted.eventId,
+      state: "created",
+      attemptKind: null,
+      ackKind: null,
+      detail: "recovery summary deduplicated (already present)",
+    };
+  }
+
+  return {
+    qualification(): Promise<D6EventDeliveryQualification> {
+      return qualification();
+    },
+
+    processNewAlerts(now: Date): Promise<D6AlertDeliveryOutcome[]> {
+      return processNewAlertsFn(now);
     },
 
     async processPendingDeliveries(now) {
       const q = await qualification();
       const outcomes: D6AlertDeliveryOutcome[] = [];
+      // §12.8 mechanism 5(a) successes — each one triggers the mechanism 5(b)
+      // retrospective summary (review fix 4: writeRecoverySummary is WIRED to
+      // real recovery events, not orphaned).
+      const replayed: D6AlertDeliveryOutcome[] = [];
       const pending = (await deps.store.listUndeliveredAlerts()).filter(
         (r) => r.deliveryState === "failed" || r.deliveryState === "retrying" || r.deliveryState === "escalated",
       );
@@ -1562,6 +1931,7 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
           if (q.primaryConfigured) {
             const res = await attemptOnChannel(record, "replay", "primary", now, "escalated");
             outcomes.push(res);
+            if (res.state === "recovered-replayed") replayed.push(res);
             if (res.state === "failed" && q.secondaryQualified) {
               await deps.store.applyDeliveryTransition(record.alertId, {
                 to: "escalated",
@@ -1572,9 +1942,16 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
               });
               const fo = await attemptOnChannel(record, "replay", "secondary", now, "escalated");
               outcomes.push(fo);
+              if (fo.state === "recovered-replayed") replayed.push(fo);
             }
           }
         }
+      }
+      // §12.8 mechanism 5(b) (review fix 4): on ANY replay success — the
+      // delivery path has demonstrably recovered — write the retrospective
+      // recovery summary (deduped per UTC-hour window, store-derived counts).
+      if (replayed.length > 0) {
+        await maybeWriteRecoverySummaryFn(now, replayed);
       }
       return outcomes;
     },
@@ -1582,91 +1959,114 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
     async runEscalationScan(now) {
       const results: Array<{ alertKey: string; renotifyEventId: string; notified: boolean; detail: string }> = [];
       const candidates = await deps.store.listCriticalUnacknowledged(now, D6_CRITICAL_ACK_TIMEOUT_MS);
+      const renotifyKeys: string[] = [];
       for (const record of candidates) {
-        const renotifyEventId = uuid();
-        await deps.store.markAlertEscalated(record.alertId, now, renotifyEventId);
-        // Re-notify through the primary path (mechanism 1) as a FRESH
-        // escalation event — the original event's delivery machine stays
-        // untouched (terminal states are immutable; escalation is the §12.5
-        // human-ack regime, not a delivery state).
-        if (deps.sink.primaryWebhookUrl) {
-          const res = await postJson(
-            deps.sink.primaryWebhookUrl,
-            {
-              event_id: renotifyEventId,
-              alert_key: record.alertKey,
-              kind: record.kind,
-              priority: "critical",
-              message: `ESCALATION (unacknowledged ${Math.round(D6_CRITICAL_ACK_TIMEOUT_MS / 60_000)} min): ${record.message}`,
-              payload: { ...(record.payload ?? {}), escalation_renotify_of: record.spoolEventId },
-              created_at: now.toISOString(),
-              attempt_kind: "initial",
-              channel_independence_ref: deps.sink.independenceRef,
-              component: "d6-alert-escalation",
+        // Review fix 1 — the re-notification is a REAL persisted event, not a
+        // fire-and-forget POST: it is inserted as its own d6_alerts row FIRST
+        // (deduped per original alert), then the original alert is marked
+        // escalated. Insert-first ordering means a failure here loses
+        // NOTHING — the next scan re-picks the un-escalated original and the
+        // dedup key keeps the row single. The row then enters the SAME
+        // pipeline as every event (spool mirror, persisted, retries,
+        // failover, replay) with a full event_state_history audit trail, so
+        // a FAILED escalation notification remains recoverable and never
+        // disappears after the alert is marked escalated.
+        const renotifyKey = escalationRenotifyAlertKey(record.alertKey);
+        const renotify = await deps.store.insertAlert({
+          alertKey: renotifyKey,
+          priority: "critical",
+          kind: record.kind,
+          wallet: record.wallet,
+          runId: record.runId,
+          clsId: record.clsId,
+          message: `ESCALATION (critical alert unacknowledged ${Math.round(D6_CRITICAL_ACK_TIMEOUT_MS / 60_000)} min): ${record.message}`,
+          payload: {
+            escalation_renotify_of: record.spoolEventId,
+            original_alert_key: record.alertKey,
+            escalation: {
+              rule: "critical unacknowledged (human) beyond D6-OD-7 timeout (30 min) — re-notified through the persisted delivery pipeline",
+              escalated_at: now.toISOString(),
             },
-            "primary-webhook-escalation",
-          );
-          results.push({ alertKey: record.alertKey, renotifyEventId, notified: res.ok, detail: res.detail });
-        } else {
-          results.push({
-            alertKey: record.alertKey,
-            renotifyEventId,
-            notified: false,
-            detail: "escalated=true recorded; no delivery path configured for re-notification (disclosed limitation)",
-          });
+          },
+          createdAt: now,
+        });
+        await deps.store.markAlertEscalated(record.alertId, now, renotify.eventId);
+        renotifyKeys.push(renotifyKey);
+        results.push({
+          alertKey: record.alertKey,
+          renotifyEventId: renotify.eventId,
+          notified: false,
+          detail: "escalation re-notification row inserted into the persisted delivery pipeline (deduped per original alert)",
+        });
+      }
+      if (renotifyKeys.length > 0) {
+        // Drive the new rows through created → persisted → first attempt NOW;
+        // from here on they follow the standard retry ladder / failover /
+        // replay path on later ticks (a failed escalation notification stays
+        // recoverable — exactly the review requirement).
+        await processNewAlertsFn(now);
+        for (let i = 0; i < results.length; i++) {
+          const row = await deps.store.getAlertByKey(renotifyKeys[i]);
+          const state = row?.deliveryState ?? "created";
+          const delivered = state === "acknowledged" || state === "recovered-replayed";
+          results[i] = {
+            ...results[i],
+            notified: delivered,
+            detail: `escalation re-notification persisted in the pipeline — delivery_state '${state}'${delivered ? " (machine acknowledgment)" : " (recoverable via retries/failover/replay)"}`,
+          };
         }
       }
       return results;
     },
 
-    async writeRecoverySummary(input) {
-      const alert = {
-        alertKey: recoverySummaryAlertKey(input.windowId),
-        priority: D6_ALERT_PRIORITIES["recovery-summary"],
-        kind: "recovery-summary",
+    writeRecoverySummary(input: { windowId: string; summary: Record<string, unknown>; now: Date }): Promise<D6AlertDeliveryOutcome> {
+      return writeRecoverySummaryFn(input);
+    },
+
+    async enforceDeliveryConfiguration(now) {
+      const q = await qualification();
+      if (q.deliveryVisibility === "full") {
+        return {
+          inserted: false,
+          deliveryVisibility: q.deliveryVisibility,
+          alertKey: null,
+          detail: "independent secondary delivery configured AND qualified — no standing configuration alert required (D6-OD-27 posture satisfied)",
+        };
+      }
+      // D6-OD-27 / §12.8 mechanism 2 (review fix 2): independent secondary
+      // delivery is missing or unqualified ⇒ the required STANDING CRITICAL
+      // configuration alert. Deduped per scope (one standing row); its
+      // payload persists the delivery-visibility posture (which the watchlist
+      // data API exposes). D6-OD-27 acceptance is UNRECORDED ⇒ the standing
+      // alert is re-attempted at every delivery until corrected (the row
+      // stays in the pipeline's retry/failover/replay machine).
+      const alertKey = deliveryConfigurationAlertKey(D6_DELIVERY_VISIBILITY_ALERT_SCOPE);
+      const inserted = await deps.store.insertAlert({
+        alertKey,
+        priority: D6_ALERT_PRIORITIES.configuration,
+        kind: "configuration",
         wallet: null,
         runId: null,
         clsId: null,
-        message: `retrospective delivery summary for recovery window ${input.windowId} (§12.8 mechanism 5b)`,
-        payload: input.summary,
-        createdAt: input.now,
-      };
-      const inserted = await deps.store.insertAlert(alert);
-      const record = await deps.store.getAlertById(inserted.alertId);
-      const outcomes: D6AlertDeliveryOutcome[] = [];
-      if (record) {
-        // The summary itself is an operator-facing event: it enters the same
-        // pipeline (mechanism 5d "recovery notices through the restored path").
-        await deps.store.applyDeliveryTransition(record.alertId, {
-          to: "persisted",
-          attemptKind: null,
-          actor: "delivery-engine:recovery",
-          note: "recovery summary persisted (store path)",
-          at: input.now,
-        });
-        const q = await qualification();
-        if (q.primaryConfigured) {
-          outcomes.push(await attemptOnChannel({ ...record, deliveryState: "persisted" }, "initial", "primary", input.now, "persisted"));
-        } else {
-          outcomes.push({
-            alertId: record.alertId,
-            alertKey: record.alertKey,
-            eventId: record.spoolEventId ?? record.alertKey,
-            state: "persisted",
-            attemptKind: null,
-            ackKind: null,
-            detail: "recovery summary persisted; no delivery path configured (disclosed)",
-          });
-        }
-      }
-      return outcomes[0] ?? {
-        alertId: inserted.alertId,
-        alertKey: inserted.eventId,
-        eventId: inserted.eventId,
-        state: "created",
-        attemptKind: null,
-        ackKind: null,
-        detail: "recovery summary deduplicated (already present)",
+        message: `STANDING CRITICAL CONFIGURATION ALERT: independent secondary event delivery is ${q.secondaryConfigured ? "configured but NOT qualified" : "MISSING"} — delivery_visibility '${q.deliveryVisibility}'; a primary-path outage has NO concurrent operator visibility; this alert is re-attempted at every delivery until corrected (§12.8 mechanism 2; D6-OD-27 — single-path acceptance NOT recorded)`,
+        payload: {
+          delivery_visibility: q.deliveryVisibility,
+          primary_configured: q.primaryConfigured,
+          secondary_configured: q.secondaryConfigured,
+          secondary_qualified: q.secondaryQualified,
+          qualification_reason: q.qualification && !q.qualification.qualified ? q.qualification.reason : null,
+          od27_single_path_accepted: false,
+          disclosures: q.disclosures,
+        },
+        createdAt: now,
+      });
+      return {
+        inserted: inserted.inserted,
+        deliveryVisibility: q.deliveryVisibility,
+        alertKey,
+        detail: inserted.inserted
+          ? `standing critical configuration alert generated (delivery_visibility '${q.deliveryVisibility}', D6-OD-27)`
+          : "standing critical configuration alert already present (deduped per scope) — posture re-recorded on the existing row",
       };
     },
 
@@ -1740,6 +2140,10 @@ export function createD6AlertPipeline(deps: { store: D6AlertStore; delivery: D6A
       return deps.store.insertAlert(input);
     },
     async processTick(now) {
+      // D6-OD-27 standing configuration alert FIRST (review fix 2): the
+      // delivery-visibility posture is enforced on every pass, and the
+      // standing row itself is then driven by the same pass below.
+      await deps.delivery.enforceDeliveryConfiguration(now);
       const created = await deps.delivery.processNewAlerts(now);
       const pending = await deps.delivery.processPendingDeliveries(now);
       const escalations = await deps.delivery.runEscalationScan(now);

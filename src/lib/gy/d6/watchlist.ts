@@ -72,12 +72,33 @@ export interface D6WatchlistRunSummary {
   artifactStatus: string | null;
 }
 
+export interface D6WatchlistDeliveryVisibility {
+  /** The persisted delivery-visibility posture ('degraded' / 'unavailable' / 'full'). */
+  status: string;
+  /** The standing configuration alert row carrying the posture (§13.2 d6_alerts). */
+  alertId: string;
+  /** When the posture was recorded. */
+  since: string;
+  primaryConfigured: boolean;
+  secondaryConfigured: boolean;
+  secondaryQualified: boolean;
+  /** D6-OD-27 single-path acceptance — always false while unrecorded. */
+  od27SinglePathAccepted: boolean;
+}
+
 export interface D6WatchlistSnapshot {
   status: "available" | "empty";
   latestRun: D6WatchlistRunSummary | null;
   wallets: D6WatchlistEntry[];
   alerts: D6WatchlistAlert[];
   recentTransitions: D6WatchlistTransition[];
+  /**
+   * D6-4 (review fix 2): the persisted delivery-visibility status, read from
+   * the standing critical configuration alert row (D6-OD-27) — exposed so
+   * consumers see the delivery posture, not just per-alert states. null when
+   * no standing posture row exists (full visibility or none recorded yet).
+   */
+  deliveryVisibility: D6WatchlistDeliveryVisibility | null;
   generatedAt: string;
   limits: { wallets: number; alerts: number; transitions: number };
 }
@@ -191,12 +212,36 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
           }
         : null;
 
+      // D6-4 (review fix 2): the persisted delivery-visibility posture from
+      // the standing critical configuration alert (D6-OD-27). READ-ONLY —
+      // the row is written by the delivery engine's posture enforcement.
+      const visibilityRows = await sql`
+        SELECT alert_id, payload, created_at
+        FROM d6_alerts
+        WHERE alert_key = ${"configuration:delivery-visibility"}
+        ORDER BY created_at DESC
+        LIMIT 1`;
+      let deliveryVisibility: D6WatchlistDeliveryVisibility | null = null;
+      if (visibilityRows[0]) {
+        const p = (visibilityRows[0].payload ?? {}) as Record<string, unknown>;
+        deliveryVisibility = {
+          status: (p.delivery_visibility as string | undefined) ?? "unknown",
+          alertId: String(visibilityRows[0].alert_id),
+          since: new Date(visibilityRows[0].created_at as Date).toISOString(),
+          primaryConfigured: Boolean(p.primary_configured),
+          secondaryConfigured: Boolean(p.secondary_configured),
+          secondaryQualified: Boolean(p.secondary_qualified),
+          od27SinglePathAccepted: Boolean(p.od27_single_path_accepted),
+        };
+      }
+
       return {
         status: wallets.length === 0 && alerts.length === 0 && latestRun === null ? "empty" : "available",
         latestRun,
         wallets,
         alerts,
         recentTransitions,
+        deliveryVisibility,
         generatedAt: new Date().toISOString(),
         limits: { wallets: walletsLimit, alerts: alertsLimit, transitions: transitionsLimit },
       };

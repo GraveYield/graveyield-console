@@ -14,7 +14,7 @@
 import { describe, test, expect, afterAll, beforeEach } from "bun:test";
 
 import { createD6Store, type D6Store, type D6AlertInsert } from "../d6/store";
-import { createD6AlertStore, createD6AlertDelivery, createD6AlertPipeline, deliveryConfigurationAlertKey, type D6AlertStore } from "../d6/alerts";
+import { createD6AlertStore, createD6AlertDelivery, createD6AlertPipeline, d6AlertWindowId, deliveryConfigurationAlertKey, type D6AlertStore } from "../d6/alerts";
 import { createD6WatchlistReader } from "../d6/watchlist";
 import { loadD6ObservationConfig, D6_GENESIS_HASH_TABLE } from "../d6/config";
 import { loadD6RunnerConfig } from "../d6/runner";
@@ -319,6 +319,132 @@ describeIf("d6 alerts — PostgreSQL integration (§13.2 d6_alerts)", () => {
     expect(dup.inserted).toBe(false);
     expect(dup.alertId).toBe(ins.alertId);
   });
+
+  // ------------------------------------------------------------------
+  // Review fixes 1–5 — PostgreSQL regression battery
+  // ------------------------------------------------------------------
+
+  test("review fix 1 (PG): escalation re-notification is its own durable pipeline row with audit history; the SQL scan EXCLUDES renotify rows", async () => {
+    await alerts.insertAlert(alertFixture("claimed:PG:1", { createdAt: new Date(1_000) }));
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const results = await engine.runEscalationScan(new Date(1_000 + 31 * 60_000));
+    expect(results).toHaveLength(1);
+    expect(results[0].notified).toBe(true);
+    const original = await alerts.getAlertByKey("claimed:PG:1");
+    expect(original!.escalated).toBe(true);
+    const renotify = await alerts.getAlertByKey("escalation-notify:claimed:PG:1");
+    expect(renotify).not.toBeNull();
+    expect(renotify!.priority).toBe("critical");
+    expect(renotify!.deliveryState).toBe("acknowledged");
+    expect(renotify!.eventStateHistory.length).toBeGreaterThanOrEqual(3);
+    expect(renotify!.payload).toMatchObject({ original_alert_key: "claimed:PG:1" });
+    // SQL-level exclusion: a critical unacknowledged renotify row is never a scan candidate.
+    const again = await engine.runEscalationScan(new Date(1_000 + 2 * 31 * 60_000));
+    expect(again).toHaveLength(0);
+    await engine.close();
+  });
+
+  test("review fix 1 (PG): a FAILED escalation re-notification stays recoverable (retry ladder) with full audit history", async () => {
+    await alerts.insertAlert(alertFixture("claimed:PG:2", { createdAt: new Date(2_000) }));
+    let fail = true;
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: (() => Promise.resolve(new Response(null, { status: fail ? 500 : 200 }))) as unknown as typeof fetch,
+    });
+    const scanAt = new Date(2_000 + 31 * 60_000);
+    const results = await engine.runEscalationScan(scanAt);
+    expect(results).toHaveLength(1);
+    expect(results[0].notified).toBe(false);
+    expect(results[0].detail).toContain("delivery_state 'failed'");
+    const renotify = await alerts.getAlertByKey("escalation-notify:claimed:PG:2");
+    expect(renotify!.deliveryState).toBe("failed");
+    // Recovery through the standard path.
+    fail = false;
+    await engine.processPendingDeliveries(new Date(scanAt.getTime() + 61_000));
+    await engine.processPendingDeliveries(new Date(scanAt.getTime() + 62_000));
+    expect((await alerts.getAlertByKey("escalation-notify:claimed:PG:2"))!.deliveryState).toBe("acknowledged");
+    await engine.close();
+  });
+
+  test("review fix 2 (PG): standing critical configuration alert persisted; the watchlist snapshot EXPOSES the delivery-visibility status", async () => {
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const first = await engine.enforceDeliveryConfiguration(new Date(5_000));
+    expect(first.inserted).toBe(true);
+    expect(first.deliveryVisibility).toBe("degraded");
+    // The pipeline pass drives the standing row through the machine.
+    await engine.processNewAlerts(new Date(5_100));
+    const standing = await alerts.getAlertByKey("configuration:delivery-visibility");
+    expect(standing!.priority).toBe("critical");
+    expect(standing!.deliveryState).toBe("acknowledged");
+    // The watchlist reader EXPOSES the persisted posture.
+    const reader = createD6WatchlistReader(store.sql);
+    const snapshot = await reader.snapshot();
+    expect(snapshot.deliveryVisibility).not.toBeNull();
+    expect(snapshot.deliveryVisibility!.status).toBe("degraded");
+    expect(snapshot.deliveryVisibility!.primaryConfigured).toBe(true);
+    expect(snapshot.deliveryVisibility!.secondaryConfigured).toBe(false);
+    expect(snapshot.deliveryVisibility!.secondaryQualified).toBe(false);
+    expect(snapshot.deliveryVisibility!.od27SinglePathAccepted).toBe(false);
+    await reader.close();
+    // Dedup per scope: a second enforcement does not create a second row.
+    const second = await engine.enforceDeliveryConfiguration(new Date(6_000));
+    expect(second.inserted).toBe(false);
+    await engine.close();
+  });
+
+  test("review fix 3/5 (PG): a failed delivery attempt raises the durable delivery-failure alert row (simulated 500)", async () => {
+    const ins = await alerts.insertAlert(alertFixture("claimed:PG:3", { kind: "provisional-signal", priority: "warning", createdAt: new Date(7_000) }));
+    const eventId = (await alerts.getAlertById(ins.alertId))!.spoolEventId!;
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(500),
+    });
+    await engine.processNewAlerts(new Date(7_100));
+    const failRow = await alerts.getAlertByKey(`delivery-failure:${eventId}:${d6AlertWindowId(7_100)}`);
+    expect(failRow).not.toBeNull();
+    expect(failRow!.kind).toBe("delivery-failure");
+    expect(failRow!.priority).toBe("high");
+    expect(failRow!.payload).toMatchObject({ failed_alert_key: "claimed:PG:3", channel: "primary" });
+    expect((await alerts.getAlertById(ins.alertId))!.deliveryState).toBe("failed");
+    await engine.close();
+  });
+
+  test("review fix 4 (PG): a replay success AUTOMATICALLY writes the store-derived recovery summary (mechanism 5b)", async () => {
+    const ins = await alerts.insertAlert(alertFixture("claimed:PG:4", { kind: "provisional-signal", priority: "warning", createdAt: new Date(8_000) }));
+    let fail = true;
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: (() => Promise.resolve(new Response(null, { status: fail ? 500 : 200 }))) as unknown as typeof fetch,
+      maxInRunRetries: 0,
+      maxSpoolRetries: 0,
+    });
+    await engine.processNewAlerts(new Date(8_100));
+    await engine.processPendingDeliveries(new Date(8_200));
+    await engine.processPendingDeliveries(new Date(8_300));
+    expect((await alerts.getAlertById(ins.alertId))!.deliveryState).toBe("escalated");
+    fail = false;
+    const outcomes = await engine.processPendingDeliveries(new Date(9_000));
+    expect((await alerts.getAlertById(ins.alertId))!.deliveryState).toBe("recovered-replayed");
+    expect(outcomes.some((o) => o.state === "recovered-replayed")).toBe(true);
+    const summary = await alerts.getAlertByKey(`recovery-summary:${d6AlertWindowId(9_000)}`);
+    expect(summary).not.toBeNull();
+    const payload = summary!.payload as Record<string, unknown>;
+    expect(payload.trigger).toBe("delivery-path recovery — replay acknowledgment (§12.8 mechanism 5b)");
+    expect(payload.undeliverable_count).toBe(0);
+    expect(payload.replayed_events).toEqual([expect.objectContaining({ alert_key: "claimed:PG:4", state: "recovered-replayed" })]);
+    await engine.close();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -427,9 +553,14 @@ describeIf("d6 alerts — runner integration: the tick drives the pipeline (§18
       expect(halt!.deliveryState).toBe("persisted");
       expect(halt!.deliveredAt).toBeNull();
       expect(halt!.deliveryAttempts).toBe(0);
-      // No spurious wallet alerts for a halted run.
-      const all = await rstore.sql`SELECT count(*)::int AS n FROM d6_alerts`;
-      expect(all[0].n).toBe(1);
+      // No spurious WALLET alerts for a halted run. Exactly one additional
+      // row is expected and REQUIRED (review fix 2 / D6-OD-27): the standing
+      // critical configuration alert — this sink has no secondary channel at
+      // all, so delivery-visibility enforcement must have raised it.
+      const all = await rstore.sql`SELECT kind, alert_key FROM d6_alerts`;
+      expect(all.length).toBe(2);
+      expect(all.filter((r) => r.kind !== "configuration").length).toBe(1);
+      expect(all.filter((r) => r.alert_key === "configuration:delivery-visibility").length).toBe(1);
     } finally {
       await rstore.close().catch(() => {});
     }
@@ -488,9 +619,160 @@ describeIf("d6 alerts — runner integration: the tick drives the pipeline (§18
       });
       if (result.outcome !== "completed") console.log("DETAIL2:", result.detail);
       expect(result.outcome).toBe("completed");
-      const all = await rstore.sql`SELECT count(*)::int AS n FROM d6_alerts`;
-      // First clean run: streak 1 < 3, absence without disagreement ⇒ no alert rows.
-      expect(all[0].n).toBe(0);
+      const all = await rstore.sql`SELECT kind, alert_key FROM d6_alerts`;
+      // First clean run: streak 1 < 3, absence without disagreement ⇒ no WALLET
+      // alert rows. The ONLY permitted row (review fix 2 / D6-OD-27) is the
+      // standing critical configuration alert: the sink has no secondary
+      // channel, so delivery-visibility enforcement raised it — never silent.
+      expect(all.length).toBe(1);
+      expect(all[0].kind).toBe("configuration");
+      expect(all[0].alert_key).toBe("configuration:delivery-visibility");
+    } finally {
+      await rstore.close().catch(() => {});
+    }
+  });
+
+  test("review fix 3 (runner wiring): head-lag beyond the tolerance raises the §12.5 provider-freshness alert from the ACTUAL probes", async () => {
+    const url = await createPerFileTestDb("d6runnerpipe3");
+    const rstore = createD6Store(url, { maxConnections: 3 });
+    try {
+      await rstore.applyMigrations();
+      await rstore.sql`TRUNCATE d6_alerts, d6_state_transitions, d6_classifications, d6_observations, d6_monitor_runs`;
+      const ralerts = createD6AlertStore(rstore.sql);
+      const obsLoad = loadD6ObservationConfig({
+        GY_D6_CLUSTER: "devnet",
+        GY_D6_GRAVEVAULT_PROGRAM_ID: GV,
+        GY_D6_POOL_ADDRESS: POOL,
+        GY_D6_LP_MINT: MINT,
+        GY_D6_RPC_PRIMARY_URL: "https://primary.example/rpc",
+      });
+      if (!obsLoad.ok) throw new Error("fixture config failed");
+      const runnerLoad = loadD6RunnerConfig(
+        { GY_D6_DATABASE_URL: url, GY_D6_COORDINATION_MODE: "local-only", GY_D6_CAPACITY_MAX_INVENTORY: "10" },
+        obsLoad,
+        "test-version",
+      );
+      if (!runnerLoad.ok) throw new Error("runner config fixture failed: " + runnerLoad.errors.join("; "));
+      const pipeline = createD6AlertPipeline({
+        store: ralerts,
+        delivery: createD6AlertDelivery({
+          sink: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+          store: ralerts,
+        }),
+      });
+      // Both providers agree on genesis; the secondary's head lags 100 slots
+      // behind the primary (> the 32-slot tolerance) — a MEASURED freshness
+      // suspicion, raised as a real §12.5 alert row (per provider, window).
+      const laggingRpc: D6Rpc = {
+        ...absenceRpc(),
+        async getSlotFinalized() {
+          return 3_999_900;
+        },
+      };
+      const result = await runD6Tick({
+        kind: "scheduled",
+        tickMs: 1_700_000_000_000,
+        scope: "inventory-v1",
+        providers: [
+          { role: "primary", rpc: absenceRpc(), providerId: "https://primary.example/rpc" },
+          { role: "secondary", rpc: laggingRpc, providerId: "https://secondary.example/rpc" },
+        ],
+        inventoryProvider: {
+          async load() {
+            return { status: "approved", inventoryId: "inv-1", version: 1, membership: "current", scopeMatch: true };
+          },
+          wallets: () => [wallet(1)],
+          poolAddress: POOL,
+        },
+        store: rstore,
+        config: runnerLoad.config,
+        health: createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } }),
+        coordination: createLocalOnlyCoordination(),
+        alertPipeline: pipeline,
+        clock: () => 1_700_000_000_000,
+        sleep: async () => {},
+        instanceId: "pipe-test",
+      });
+      expect(result.outcome).toBe("completed");
+      const freshness = await ralerts.getAlertByKey(`provider-freshness:https://secondary.example/rpc:${d6AlertWindowId(1_700_000_000_000)}`);
+      expect(freshness).not.toBeNull();
+      expect(freshness!.kind).toBe("provider-freshness-suspect");
+      expect(freshness!.priority).toBe("high");
+      expect(freshness!.payload).toMatchObject({ provider_id: "https://secondary.example/rpc", head_lag_slots: 100 });
+      // The standing configuration alert (review fix 2) is also present: no
+      // delivery channels configured in this fixture ⇒ degraded posture.
+      expect(await ralerts.getAlertByKey("configuration:delivery-visibility")).not.toBeNull();
+    } finally {
+      await rstore.close().catch(() => {});
+    }
+  });
+
+  test("review fix 3 (runner wiring): a genesis MISMATCH raises the §12.5 provider-identity alert from the ACTUAL probe", async () => {
+    const url = await createPerFileTestDb("d6runnerpipe4");
+    const rstore = createD6Store(url, { maxConnections: 3 });
+    try {
+      await rstore.applyMigrations();
+      await rstore.sql`TRUNCATE d6_alerts, d6_state_transitions, d6_classifications, d6_observations, d6_monitor_runs`;
+      const ralerts = createD6AlertStore(rstore.sql);
+      const obsLoad = loadD6ObservationConfig({
+        GY_D6_CLUSTER: "devnet",
+        GY_D6_GRAVEVAULT_PROGRAM_ID: GV,
+        GY_D6_POOL_ADDRESS: POOL,
+        GY_D6_LP_MINT: MINT,
+        GY_D6_RPC_PRIMARY_URL: "https://primary.example/rpc",
+      });
+      if (!obsLoad.ok) throw new Error("fixture config failed");
+      const runnerLoad = loadD6RunnerConfig(
+        { GY_D6_DATABASE_URL: url, GY_D6_COORDINATION_MODE: "local-only", GY_D6_CAPACITY_MAX_INVENTORY: "10" },
+        obsLoad,
+        "test-version",
+      );
+      if (!runnerLoad.ok) throw new Error("runner config fixture failed: " + runnerLoad.errors.join("; "));
+      const pipeline = createD6AlertPipeline({
+        store: ralerts,
+        delivery: createD6AlertDelivery({
+          sink: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+          store: ralerts,
+        }),
+      });
+      // The secondary reports a DIFFERENT genesis hash — identity not verified.
+      const rogueRpc: D6Rpc = {
+        ...absenceRpc(),
+        async getGenesisHash() {
+          return "RogueGenesisHashNotTheExpectedDevnetHash11";
+        },
+      };
+      const result = await runD6Tick({
+        kind: "scheduled",
+        tickMs: 1_700_000_000_000,
+        scope: "inventory-v1",
+        providers: [
+          { role: "primary", rpc: absenceRpc(), providerId: "https://primary.example/rpc" },
+          { role: "secondary", rpc: rogueRpc, providerId: "https://rogue.example/rpc" },
+        ],
+        inventoryProvider: {
+          async load() {
+            return { status: "approved", inventoryId: "inv-1", version: 1, membership: "current", scopeMatch: true };
+          },
+          wallets: () => [wallet(1)],
+          poolAddress: POOL,
+        },
+        store: rstore,
+        config: runnerLoad.config,
+        health: createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } }),
+        coordination: createLocalOnlyCoordination(),
+        alertPipeline: pipeline,
+        clock: () => 1_700_000_000_000,
+        sleep: async () => {},
+        instanceId: "pipe-test",
+      });
+      const identity = await ralerts.getAlertByKey("provider-identity:https://rogue.example/rpc");
+      expect(identity).not.toBeNull();
+      expect(identity!.kind).toBe("provider-identity-failure");
+      expect(identity!.priority).toBe("high"); // not verified — critical only on an identity CHANGE
+      expect(identity!.payload).toMatchObject({ changed: false, provider_id: "https://rogue.example/rpc" });
+      // The alert row is a durable pipeline row (persisted by the tick's pass).
+      expect(identity!.deliveryState).toBe("persisted");
     } finally {
       await rstore.close().catch(() => {});
     }

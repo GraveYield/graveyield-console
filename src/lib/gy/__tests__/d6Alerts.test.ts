@@ -25,14 +25,20 @@ import {
   d6AlertWindowId,
   d6UtcDay,
   deliveryConfigurationAlertKey,
+  deliveryFailureAlertKey,
   deliveryStatusForState,
+  escalationRenotifyAlertKey,
   evaluateDeliveryTransition,
   isCanonicalDeliveryState,
   isTerminalDeliveryState,
   latencyBudgetAlertKey,
   monitoringHaltedAlertKey,
+  planDeliveryFailureAlert,
   planD5GatedAlert,
+  planLatencyBudgetAlert,
   planMonitoringHaltedAlert,
+  planProviderFreshnessAlert,
+  planProviderIdentityAlert,
   planWalletAlerts,
   providerFreshnessAlertKey,
   providerIdentityAlertKey,
@@ -389,5 +395,99 @@ describe("d6 alerts — human acknowledgment authentication primitive", () => {
     expect(timingSafeTokenMatch("", token)).toBe(false);
     expect(timingSafeTokenMatch(null, token)).toBe(false);
     expect(timingSafeTokenMatch(undefined, token)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fix 3 — the §12.5 alert types connected to runtime monitoring paths
+// (planner units: the runner/engine wiring has its own integration tests)
+// ---------------------------------------------------------------------------
+
+describe("d6 alerts — runtime-path planners (review fix 3)", () => {
+  const T = 1_700_000_000_000;
+
+  test("delivery-failure alert: high, deduped per (failed event, window); RECURSION GUARD returns null for delivery-failure rows", () => {
+    const a = planDeliveryFailureAlert({
+      failedEventKey: "evt-123",
+      failedKind: "claimed-detection",
+      failedAlertKey: "claimed:w1:5",
+      channel: "primary",
+      detail: "primary-webhook responded 500",
+      createdAtMs: T,
+    });
+    expect(a).not.toBeNull();
+    expect(a!.kind).toBe("delivery-failure");
+    expect(a!.priority).toBe("high");
+    expect(a!.alertKey).toBe(deliveryFailureAlertKey("evt-123", T));
+    expect(a!.payload).toMatchObject({ failed_alert_key: "claimed:w1:5", channel: "primary" });
+    // The guard: a delivery-failure row's own failures never spawn further rows.
+    const recursive = planDeliveryFailureAlert({
+      failedEventKey: "evt-124",
+      failedKind: "delivery-failure",
+      failedAlertKey: "delivery-failure:evt-123:2023-11-14T15",
+      channel: "primary",
+      detail: "primary-webhook responded 500",
+      createdAtMs: T,
+    });
+    expect(recursive).toBeNull();
+  });
+
+  test("provider-freshness alert: high, deduped per (provider, window), planned from the ACTUAL probe outcome", () => {
+    const a = planProviderFreshnessAlert({
+      providerId: "https://primary.example/rpc",
+      role: "primary",
+      headLag: 100,
+      toleranceSlots: 32,
+      createdAtMs: T,
+    });
+    expect(a.kind).toBe("provider-freshness-suspect");
+    expect(a.priority).toBe("high");
+    expect(a.alertKey).toBe(providerFreshnessAlertKey("https://primary.example/rpc", T));
+    expect(a.payload).toMatchObject({ head_lag_slots: 100, tolerance_slots: 32, provider_id: "https://primary.example/rpc" });
+  });
+
+  test("provider-identity alert: high when not verified, CRITICAL on identity CHANGE, standing per provider", () => {
+    const suspect = planProviderIdentityAlert({
+      providerId: "https://secondary.example/rpc",
+      role: "secondary",
+      changed: false,
+      detail: "genesis check mismatch",
+      createdAtMs: T,
+    });
+    expect(suspect.kind).toBe("provider-identity-failure");
+    expect(suspect.priority).toBe("high");
+    expect(suspect.alertKey).toBe(providerIdentityAlertKey("https://secondary.example/rpc"));
+    const changed = planProviderIdentityAlert({
+      providerId: "https://secondary.example/rpc",
+      role: "secondary",
+      changed: true,
+      detail: "genesis hash changed between runs",
+      createdAtMs: T,
+    });
+    expect(changed.priority).toBe("critical");
+    expect(changed.alertKey).toBe(providerIdentityAlertKey("https://secondary.example/rpc"));
+    expect(changed.payload).toMatchObject({ changed: true, operator_re_enable_required: true });
+  });
+
+  test("latency-budget alert: warning, deduped per (wallet, day), measured M1 disclosed as raw/provisional (F26)", () => {
+    const a = planLatencyBudgetAlert({
+      wallet: "w1",
+      runId: "run-1",
+      measuredMs: 500_000,
+      budgetMs: 420_000,
+      createdAtMs: T,
+    });
+    expect(a.kind).toBe("latency-budget-exceeded");
+    expect(a.priority).toBe("warning");
+    expect(a.alertKey).toBe(latencyBudgetAlertKey("w1", T));
+    expect(a.wallet).toBe("w1");
+    expect(a.payload).toMatchObject({ interval: "M1", measured_ms: 500_000, budget_ms: 420_000, outcome: "measured-raw-provisional" });
+    expect(a.message).toContain("provisional");
+    expect(a.message).toContain("validator-offset");
+  });
+
+  test("escalation re-notify key namespace is distinct and prefixed for the store-level scan exclusion (review fix 1)", () => {
+    expect(escalationRenotifyAlertKey("claimed:w1:5")).toBe("escalation-notify:claimed:w1:5");
+    expect(escalationRenotifyAlertKey("claimed:w1:5")).not.toBe("claimed:w1:5");
   });
 });

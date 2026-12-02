@@ -17,6 +17,7 @@ import { describe, test, expect } from "bun:test";
 import {
   D6_CRITICAL_ACK_TIMEOUT_MS,
   createD6AlertDelivery,
+  d6AlertWindowId,
   validateEventDeliveryIndependence,
   type D6AlertRecord,
   type D6AlertStore,
@@ -140,6 +141,9 @@ function memoryAlertStore(): D6AlertStore & { rows: Map<bigint, D6AlertRecord> }
       const cutoff = now.getTime() - timeoutMs;
       return [...rows.values()]
         .filter((r) => r.priority === "critical" && !r.escalated && r.acknowledgedBy === null && r.createdAt.getTime() <= cutoff)
+        // Review fix 1: escalation re-notification rows never spawn their own
+        // escalation chain (same exclusion as the SQL store).
+        .filter((r) => !r.alertKey.startsWith("escalation-notify:"))
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
         .slice(0, limit);
     },
@@ -159,6 +163,14 @@ function memoryAlertStore(): D6AlertStore & { rows: Map<bigint, D6AlertRecord> }
     },
     async measureWalletStreaks() {
       return { unverified: { count: 0, reason: null }, disagreement: 0 };
+    },
+    async countByDeliveryState() {
+      const counts: Record<string, number> = {};
+      for (const r of rows.values()) {
+        const state = r.deliveryState ?? "created";
+        counts[state] = (counts[state] ?? 0) + 1;
+      }
+      return counts;
     },
     async close() {},
   };
@@ -227,11 +239,11 @@ function nowAt(ms: number): Date {
   return new Date(ms);
 }
 
-async function insertOne(store: D6AlertStore, alertKey: string, createdAtMs = 1_000, priority: "info" | "warning" | "high" | "critical" = "high"): Promise<bigint> {
+async function insertOne(store: D6AlertStore, alertKey: string, createdAtMs = 1_000, priority: "info" | "warning" | "high" | "critical" = "high", kind: string = "delivery-failure"): Promise<bigint> {
   const res = await store.insertAlert({
     alertKey,
     priority,
-    kind: "delivery-failure",
+    kind,
     wallet: null,
     runId: null,
     clsId: null,
@@ -668,14 +680,21 @@ describe("d6 alert delivery — §12.5 escalation scan (D6-A-15.14)", () => {
     expect(results).toHaveLength(0);
   });
 
-  test("no channel configured: escalation is still recorded (escalated=true) with the re-notification limitation disclosed", async () => {
+  test("no channel configured: escalation is still recorded (escalated=true) and the re-notification row is PERSISTED in the pipeline as a recoverable store-path row", async () => {
     const store = memoryAlertStore();
     const engine = createD6AlertDelivery({ sink: sinkConfig(), store });
     await insertOne(store, "k-nochan", 1_000, "critical");
     const results = await engine.runEscalationScan(nowAt(1_000 + D6_CRITICAL_ACK_TIMEOUT_MS + 1));
     expect(results).toHaveLength(1);
     expect(results[0].notified).toBe(false);
-    expect(results[0].detail).toContain("no delivery path configured");
+    expect(results[0].detail).toContain("delivery_state 'persisted'");
+    expect((await store.getAlertByKey("k-nochan"))!.escalated).toBe(true);
+    // Review fix 1: the re-notification is its own durable pipeline row.
+    const renotify = await store.getAlertByKey("escalation-notify:k-nochan");
+    expect(renotify).not.toBeNull();
+    expect(renotify!.priority).toBe("critical");
+    expect(renotify!.deliveryState).toBe("persisted");
+    expect(renotify!.payload).toMatchObject({ escalation_renotify_of: expect.any(String), original_alert_key: "k-nochan" });
     expect((await store.getAlertByKey("k-nochan"))!.escalated).toBe(true);
   });
 
@@ -710,6 +729,279 @@ describe("d6 alert delivery — §12.5 escalation scan (D6-A-15.14)", () => {
     expect(record).not.toBeNull();
     expect(record!.kind).toBe("recovery-summary");
     expect(record!.payload).toMatchObject({ window: "win-1", eventsDelayed: 1, undeliverableCount: 0 });
+    await engine.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fixes 1–5 — regression battery (simulated transports only)
+// ---------------------------------------------------------------------------
+
+describe("d6 alert delivery — review fix 1: escalation notifications through the persisted pipeline", () => {
+  test("a FAILED escalation re-notification is durable, auditable, and RECOVERABLE — it does not disappear after escalated=true", async () => {
+    const store = memoryAlertStore();
+    let failPrimary = true;
+    const { impl } = fetchStub(() => ({ status: failPrimary ? 500 : 200 }));
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: impl,
+    });
+    await insertOne(store, "claimed:w1:7", 1_000, "critical");
+    const scanAt = nowAt(1_000 + D6_CRITICAL_ACK_TIMEOUT_MS + 1);
+    const results = await engine.runEscalationScan(scanAt);
+    expect(results).toHaveLength(1);
+    // The original alert's §12.5 escalation flag is recorded.
+    expect((await store.getAlertByKey("claimed:w1:7"))!.escalated).toBe(true);
+    // The re-notification is its own PERSISTED pipeline row with audit history.
+    const renotify = await store.getAlertByKey("escalation-notify:claimed:w1:7");
+    expect(renotify).not.toBeNull();
+    expect(renotify!.deliveryState).toBe("failed"); // first attempt failed (simulated 500)
+    expect(renotify!.deliveryAttempts).toBe(1);
+    expect(renotify!.eventStateHistory.length).toBeGreaterThanOrEqual(3); // persisted→attempted→failed
+    expect(renotify!.payload).toMatchObject({ original_alert_key: "claimed:w1:7" });
+    // Recovery: the primary becomes healthy; the standard retry path delivers.
+    // Pass 1 schedules the retry (failed → retrying); pass 2 attempts it.
+    failPrimary = false;
+    await engine.processPendingDeliveries(nowAt(scanAt.getTime() + 61_000));
+    const retried = await engine.processPendingDeliveries(nowAt(scanAt.getTime() + 62_000));
+    const recovered = await store.getAlertByKey("escalation-notify:claimed:w1:7");
+    expect(recovered!.deliveryState).toBe("acknowledged");
+    expect(recovered!.deliveredAt).not.toBeNull();
+    expect(retried.some((o) => o.alertKey === "escalation-notify:claimed:w1:7" && o.state === "acknowledged")).toBe(true);
+    await engine.close();
+  });
+
+  test("escalation re-notification rows NEVER spawn their own escalation chain (store-level scan exclusion)", async () => {
+    const store = memoryAlertStore();
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: fetchStub(() => ({ status: 200 })).impl,
+    });
+    await insertOne(store, "claimed:w2:1", 1_000, "critical");
+    const first = await engine.runEscalationScan(nowAt(1_000 + D6_CRITICAL_ACK_TIMEOUT_MS + 1));
+    expect(first).toHaveLength(1);
+    // The renotify row is critical, human-unacknowledged, past the timeout —
+    // yet the scan must NOT re-escalate it (exclusion by key prefix).
+    const second = await engine.runEscalationScan(nowAt(1_000 + 2 * D6_CRITICAL_ACK_TIMEOUT_MS));
+    expect(second).toHaveLength(0);
+    const renotifyRows = [...store.rows.values()].filter((r) => r.alertKey.startsWith("escalation-notify:"));
+    expect(renotifyRows).toHaveLength(1);
+    await engine.close();
+  });
+});
+
+describe("d6 alert delivery — review fix 2: standing critical configuration alert + delivery-visibility exposure (D6-OD-27)", () => {
+  test("missing secondary ⇒ standing critical configuration alert with the persisted delivery-visibility posture; deduped per scope", async () => {
+    const store = memoryAlertStore();
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: fetchStub(() => ({ status: 200 })).impl,
+    });
+    const first = await engine.enforceDeliveryConfiguration(nowAt(1_000));
+    expect(first.inserted).toBe(true);
+    expect(first.deliveryVisibility).toBe("degraded");
+    expect(first.alertKey).toBe("configuration:delivery-visibility");
+    const row = await store.getAlertByKey("configuration:delivery-visibility");
+    expect(row).not.toBeNull();
+    expect(row!.priority).toBe("critical");
+    expect(row!.kind).toBe("configuration");
+    expect(row!.payload).toMatchObject({
+      delivery_visibility: "degraded",
+      primary_configured: true,
+      secondary_configured: false,
+      secondary_qualified: false,
+      od27_single_path_accepted: false,
+    });
+    // The standing row is pipeline-delivered like every event: the pipeline
+    // pass persists it (store path) and re-attempts it on every pass.
+    expect(row!.deliveryState).toBe("created"); // enforce alone only inserts; the pipeline pass drives the machine
+    await engine.processNewAlerts(nowAt(1_500));
+    expect((await store.getAlertByKey("configuration:delivery-visibility"))!.deliveryState).toBe("acknowledged");
+    // Second pass dedups — ONE standing row, posture re-recorded on it.
+    const second = await engine.enforceDeliveryConfiguration(nowAt(2_000));
+    expect(second.inserted).toBe(false);
+    const all = [...store.rows.values()].filter((r) => r.alertKey === "configuration:delivery-visibility");
+    expect(all).toHaveLength(1);
+    await engine.close();
+  });
+
+  test("qualified independent secondary ⇒ NO standing configuration alert (posture satisfied)", async () => {
+    const store = memoryAlertStore();
+    const record: D6IndependenceRecord = {
+      primary: {
+        organization: "org-a",
+        administrativeControl: "admin-a",
+        upstreamInfrastructure: "upstream-a",
+        upstreamDisclosure: "disclosed",
+        sharedDependencies: [],
+      },
+      secondary: {
+        organization: "org-b",
+        administrativeControl: "admin-b",
+        upstreamInfrastructure: "upstream-b",
+        upstreamDisclosure: "disclosed",
+        sharedDependencies: [],
+      },
+    };
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({
+        primaryWebhookUrl: "https://a.example/hook",
+        secondaryWebhookUrl: "https://b.example/hook",
+        independenceRef: "owner-ref",
+      }),
+      store,
+      independenceResolver: async () => record,
+      fetchImpl: fetchStub(() => ({ status: 200 })).impl,
+    });
+    const res = await engine.enforceDeliveryConfiguration(nowAt(1_000));
+    expect(res.inserted).toBe(false);
+    expect(res.alertKey).toBeNull();
+    expect(await store.getAlertByKey("configuration:delivery-visibility")).toBeNull();
+    await engine.close();
+  });
+
+  test("delivery_visibility is stamped on EVERY delivered event payload (§12.8 mechanism 2)", async () => {
+    const store = memoryAlertStore();
+    const { calls, impl } = fetchStub(() => ({ status: 200 }));
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: impl,
+    });
+    await engine.enforceDeliveryConfiguration(nowAt(1_000));
+    await insertOne(store, "k-vis", 1_000, "high");
+    await engine.processNewAlerts(nowAt(1_100));
+    expect(calls.length).toBeGreaterThanOrEqual(2); // configuration alert + k-vis
+    for (const c of calls) {
+      expect(c.body.delivery_visibility).toBe("degraded");
+    }
+    await engine.close();
+  });
+
+  test("the pipeline pass enforces the configuration posture FIRST (processTick wiring)", async () => {
+    const store = memoryAlertStore();
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: fetchStub(() => ({ status: 200 })).impl,
+    });
+    const created = await engine.processNewAlerts(nowAt(1_000)); // no rows — but posture not yet enforced
+    expect(created).toHaveLength(0);
+    expect(await store.getAlertByKey("configuration:delivery-visibility")).toBeNull();
+    // processNewAlerts alone does not enforce; the pipeline's processTick does.
+    const { createD6AlertPipeline } = await import("../d6/alerts");
+    const pipeline = createD6AlertPipeline({ store, delivery: engine });
+    await pipeline.processTick(nowAt(2_000));
+    expect(await store.getAlertByKey("configuration:delivery-visibility")).not.toBeNull();
+    await engine.close();
+  });
+});
+
+describe("d6 alert delivery — review fix 3/5: delivery failures raise DURABLE delivery-failure alerts (never silent)", () => {
+  test("a failed channel attempt raises the high-priority delivery-failure alert row through the same store", async () => {
+    const store = memoryAlertStore();
+    const { impl } = fetchStub(() => ({ status: 500 }));
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: impl,
+    });
+    // kind claimed-detection: a NON-delivery-failure event so the recursion
+    // guard (which intentionally skips delivery-failure rows) does not apply.
+    const target = await insertOne(store, "k-fail", 1_000, "high", "claimed-detection");
+    const targetEventId = (await store.getAlertById(target))!.spoolEventId!;
+    await engine.processNewAlerts(nowAt(1_100));
+    const failRow = await store.getAlertByKey(`delivery-failure:${targetEventId}:${d6AlertWindowId(1_100)}`);
+    expect(failRow).not.toBeNull();
+    expect(failRow!.kind).toBe("delivery-failure");
+    expect(failRow!.priority).toBe("high");
+    expect(failRow!.payload).toMatchObject({ failed_alert_key: "k-fail", channel: "primary" });
+    await engine.close();
+  });
+
+  test("RECURSION GUARD: a failing delivery-failure row does NOT spawn further failure rows", async () => {
+    const store = memoryAlertStore();
+    const { impl } = fetchStub(() => ({ status: 500 }));
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: impl,
+    });
+    // Insert a delivery-failure alert directly; its delivery failure must not recurse.
+    await insertOne(store, "delivery-failure:evt-9:win", 1_000, "high");
+    await engine.processNewAlerts(nowAt(1_100));
+    const failureRows = [...store.rows.values()].filter((r) => r.kind === "delivery-failure");
+    expect(failureRows).toHaveLength(1); // only the original row — no self-spawned child
+    await engine.close();
+  });
+
+  test("an unacknowledged QUALIFIED-spool append raises the durable delivery-failure alert (review fix 5)", async () => {
+    const store = memoryAlertStore();
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig(),
+      store,
+      spool: simulatedSpool({ qualified: true, appendFails: true }),
+    });
+    const target = await insertOne(store, "k-spool", 1_000, "high", "claimed-detection");
+    const targetEventId = (await store.getAlertById(target))!.spoolEventId!;
+    await engine.processNewAlerts(nowAt(1_100));
+    const failRow = await store.getAlertByKey(`delivery-failure:${targetEventId}:${d6AlertWindowId(1_100)}`);
+    expect(failRow).not.toBeNull();
+    expect(failRow!.payload).toMatchObject({ channel: "spool" });
+    await engine.close();
+  });
+});
+
+describe("d6 alert delivery — review fix 4: recovery summary WIRED to real recovery events (§12.8 mechanism 5b)", () => {
+  test("a replay acknowledgment AUTOMATICALLY writes the store-derived retrospective summary (deduped per window)", async () => {
+    const store = memoryAlertStore();
+    let failPrimary = true;
+    const { impl } = fetchStub(() => ({ status: failPrimary ? 500 : 200 }));
+    const engine = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: impl,
+      maxInRunRetries: 0,
+      maxSpoolRetries: 0,
+    });
+    await insertOne(store, "k-recover", 1_000, "high");
+    // Drive to escalated: first attempt fails; pass 1 schedules (failed →
+    // retrying); pass 2 exhausts the (zeroed) budget → escalated.
+    await engine.processNewAlerts(nowAt(1_100));
+    await engine.processPendingDeliveries(nowAt(1_200));
+    await engine.processPendingDeliveries(nowAt(1_250));
+    expect((await store.getAlertByKey("k-recover"))!.deliveryState).toBe("escalated");
+    // Recovery: the primary becomes healthy; the replay succeeds.
+    failPrimary = false;
+    const outcomes = await engine.processPendingDeliveries(nowAt(1_300));
+    expect((await store.getAlertByKey("k-recover"))!.deliveryState).toBe("recovered-replayed");
+    expect(outcomes.some((o) => o.state === "recovered-replayed")).toBe(true);
+    // The mechanism 5(b) summary was written AUTOMATICALLY for the UTC-hour window.
+    const summary = await store.getAlertByKey(`recovery-summary:${d6AlertWindowId(1_300)}`);
+    expect(summary).not.toBeNull();
+    expect(summary!.kind).toBe("recovery-summary");
+    expect(summary!.payload).toMatchObject({
+      window_id: d6AlertWindowId(1_300),
+      trigger: "delivery-path recovery — replay acknowledgment (§12.8 mechanism 5b)",
+      undeliverable_count: 0,
+    });
+    expect((summary!.payload as Record<string, unknown>).replayed_events).toEqual([
+      expect.objectContaining({ alert_key: "k-recover", state: "recovered-replayed" }),
+    ]);
+    expect((summary!.payload as Record<string, unknown>).counts_by_delivery_state).toEqual(
+      expect.objectContaining({ "recovered-replayed": 1 }),
+    );
+    // The summary row itself entered the pipeline (delivered through the restored path).
+    expect(summary!.deliveryState).toBe("acknowledged");
+    // Deduped per window: a second replay in the SAME window writes no second summary.
+    await insertOne(store, "k-recover-2", 1_400, "high");
+    await engine.processNewAlerts(nowAt(1_500));
+    await engine.processPendingDeliveries(nowAt(1_600));
+    const summaries = [...store.rows.values()].filter((r) => r.kind === "recovery-summary");
+    expect(summaries).toHaveLength(1);
     await engine.close();
   });
 });
