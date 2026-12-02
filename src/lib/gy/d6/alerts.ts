@@ -883,7 +883,17 @@ export interface D6AlertStore {
   /** §12.5 escalation scan input: critical alerts with NO human acknowledgment past the D6-OD-7 timeout. Escalation re-notification rows (D6_ESCALATION_RENOTIFY_PREFIX) are EXCLUDED — the renotify is the delivery artifact of the ORIGINAL alert's escalation regime; it never spawns an escalation chain of its own (review fix 1). */
   listCriticalUnacknowledged(now: Date, timeoutMs: number, limit?: number): Promise<D6AlertRecord[]>;
   /** Marks the §12.5 escalated flag (alert escalation — distinct from the delivery state). */
-  markAlertEscalated(alertId: bigint, at: Date, renotifyEventId: string): Promise<void>;
+  markAlertEscalated(alertId: bigint, at: Date, renotifyEventId: string, rule?: string): Promise<void>;
+  /**
+   * D6-OD-27 lifecycle (review round 3): update a STANDING alert's message and
+   * payload — the posture record — in place. Used ONLY by the standing
+   * configuration alert's lifecycle: the delivery machine columns, the
+   * escalated flag, and the human acknowledgment columns are NEVER touched
+   * (those belong to the §12.8 machine and the §12.5 human path alone). The
+   * caller records the posture transition INSIDE the payload (posture_history),
+   * so the update itself is auditable without inventing a second history surface.
+   */
+  updateAlertPosture(alertKey: string, input: { message: string; payload: Record<string, unknown>; at: Date }): Promise<{ updated: boolean }>;
   /**
    * F28 v1.6: raises duplicate_delivery_count — the ONLY path to that
    * counter, callable only with DESTINATION-SIDE duplicate evidence. A
@@ -1093,7 +1103,7 @@ export function createD6AlertStore(sql: Sql, options: D6AlertStoreOptions = {}):
       return rows.map((r) => rowToAlertRecord(r as unknown as Record<string, unknown>));
     },
 
-    async markAlertEscalated(alertId, at, renotifyEventId) {
+    async markAlertEscalated(alertId, at, renotifyEventId, rule) {
       await sql`
         UPDATE d6_alerts SET
           escalated = TRUE,
@@ -1101,10 +1111,24 @@ export function createD6AlertStore(sql: Sql, options: D6AlertStoreOptions = {}):
             escalation: {
               escalated_at: at.toISOString(),
               renotify_event_id: renotifyEventId,
-              rule: "critical unacknowledged (human) beyond D6-OD-7 timeout (30 min) — re-notified and escalated",
+              rule: rule ?? "critical unacknowledged (human) beyond D6-OD-7 timeout (30 min) — re-notified and escalated",
             },
           } as unknown as Record<string, unknown>)}::jsonb
         WHERE alert_id = ${String(alertId)} AND escalated = FALSE`;
+    },
+
+    async updateAlertPosture(alertKey, input) {
+      // Message + payload ONLY: the §12.8 delivery machine columns, the
+      // escalated flag, and the human acknowledgment columns are untouched
+      // (D6-A-18.9/18.10 preserved — a posture update is never a machine
+      // transition and never an acknowledgment).
+      const rows = await sql`
+        UPDATE d6_alerts SET
+          message = ${input.message},
+          payload = ${jsonParam(input.payload)}::jsonb
+        WHERE alert_key = ${alertKey}
+        RETURNING alert_id`;
+      return { updated: rows.length > 0 };
     },
 
     async incrementDuplicateDeliveryCount(alertId) {
@@ -1372,15 +1396,26 @@ export interface D6AlertDeliveryEngine {
    */
   runEscalationScan(now: Date): Promise<Array<{ alertKey: string; renotifyEventId: string; notified: boolean; detail: string }>>;
   /**
-   * D6-OD-27 / §12.8 mechanism 2 (review fix 2): enforce the delivery
-   * configuration posture — whenever independent secondary delivery is
-   * missing or unqualified, generate the required STANDING CRITICAL
-   * configuration alert (deduped per scope, payload carries the
-   * delivery_visibility posture and the D6-OD-27 state) and expose the
-   * current delivery visibility. The standing row is pipeline-delivered
-   * like every event: re-attempted at every delivery opportunity (retries,
-   * failover, replay) until corrected — the §12.8 "escalated at every
-   * delivery until corrected" posture with D6-OD-27 acceptance unrecorded.
+   * D6-OD-27 / §12.8 mechanism 2 (review fix 2; lifecycle review round 3):
+   * enforce the delivery configuration posture — whenever independent
+   * secondary delivery is missing or unqualified, generate the required
+   * STANDING CRITICAL configuration alert (deduped per scope) and keep the
+   * persisted posture CURRENT:
+   *   - the standing row is escalated FROM BIRTH and, once its delivery
+   *     machine has quieted in a terminal state (machine 2xx — never a human
+   *     ack, D6-A-15.14), RE-ESCALATED at EVERY delivery pass with a fresh
+   *     persisted artifact until the condition is corrected or a human
+   *     acknowledges the standing row (§12.5);
+   *   - when the visibility CHANGES (degraded → unavailable after the primary
+   *     destination disappeared; a resolved condition recurring), the row is
+   *     updated IN PLACE (message + payload, posture_history audit) so no
+   *     reader — the watchlist data API in particular — presents stale
+   *     configuration as current;
+   *   - when the condition is corrected (degraded → full), the standing row
+   *     is RESOLVED in its payload (retained as the posture record, no longer
+   *     escalating).
+   * Owner acceptance of single-path operation is NEVER inferred: absent an
+   * explicit owner record the escalated posture persists.
    */
   enforceDeliveryConfiguration(now: Date): Promise<{
     inserted: boolean;
@@ -1813,6 +1848,26 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
     async processPendingDeliveries(now) {
       const q = await qualification();
       const outcomes: D6AlertDeliveryOutcome[] = [];
+      // D6-OD-27 lifecycle (review round 3, defect 3): alerts persisted while
+      // NO primary destination existed ("nothing initiated, nothing
+      // delivered" — the honest posture at persist time) must NOT stay
+      // stranded in 'persisted' forever: once a valid primary IS configured
+      // (the owner supplies D6-OD-24 configuration — possibly only after a
+      // restart, since the sink is fixed per engine instance), they become
+      // ELIGIBLE for delivery and receive their initial attempt on the first
+      // pass that sees a configured primary. deliveryAttempts === 0 keeps
+      // rows that reached 'persisted' BETWEEN attempts (failed→persisted,
+      // attempts > 0) on the retry ladder's own path — this recovery is for
+      // rows that never got an attempt at all.
+      if (q.primaryConfigured) {
+        const stranded = (await deps.store.listUndeliveredAlerts()).filter(
+          (r) => (r.deliveryState ?? "created") === "persisted" && r.deliveryAttempts === 0,
+        );
+        for (const record of stranded) {
+          const res = await attemptOnChannel({ ...record, deliveryState: "persisted" }, "initial", "primary", now, "persisted");
+          outcomes.push(res);
+        }
+      }
       // §12.8 mechanism 5(a) successes — each one triggers the mechanism 5(b)
       // retrospective summary (review fix 4: writeRecoverySummary is WIRED to
       // real recovery events, not orphaned).
@@ -2025,48 +2080,177 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
 
     async enforceDeliveryConfiguration(now) {
       const q = await qualification();
+      const alertKey = deliveryConfigurationAlertKey(D6_DELIVERY_VISIBILITY_ALERT_SCOPE);
+      const existing = await deps.store.getAlertByKey(alertKey);
+      const nowIso = now.toISOString();
+
+      // ── Condition CORRECTED (degraded → full): resolve the standing row ──
+      // (review round 3, defect 1). The standing row is the PERSISTED posture
+      // record the watchlist exposes — when delivery visibility becomes
+      // 'full' the stale degraded posture must never be presented as current.
+      // The row is retained (audit) but marked resolved IN its payload; the
+      // payload's delivery_visibility becomes 'full' so every reader sees the
+      // CURRENT posture, never a stale one.
       if (q.deliveryVisibility === "full") {
+        if (existing !== null && (existing.payload as Record<string, unknown> | null)?.resolved !== true) {
+          const prev = (existing.payload ?? {}) as Record<string, unknown>;
+          const history = Array.isArray(prev.posture_history) ? (prev.posture_history as Array<Record<string, unknown>>) : [];
+          await deps.store.updateAlertPosture(alertKey, {
+            message: `RESOLVED: standing D6-OD-27 configuration alert — independent secondary delivery is configured AND qualified; delivery_visibility 'full' as of ${nowIso} (was '${String(prev.delivery_visibility ?? "unknown")}'); the standing row is retained as the posture record and no longer escalates`,
+            payload: {
+              ...prev,
+              delivery_visibility: "full",
+              resolved: true,
+              resolved_at: nowIso,
+              resolution_detail: "independent secondary delivery configured AND qualified — standing configuration alert resolved (D6-OD-27 posture satisfied)",
+              od27_single_path_accepted: false,
+              posture_history: [...history, { at: nowIso, event: "resolved", from_visibility: prev.delivery_visibility ?? null, to_visibility: "full" }],
+            },
+            at: now,
+          });
+          return {
+            inserted: false,
+            deliveryVisibility: q.deliveryVisibility,
+            alertKey,
+            detail: "standing configuration alert RESOLVED (degraded → full; D6-OD-27 posture satisfied) — persisted posture updated, watchlist shows the CURRENT visibility",
+          };
+        }
         return {
           inserted: false,
           deliveryVisibility: q.deliveryVisibility,
-          alertKey: null,
-          detail: "independent secondary delivery configured AND qualified — no standing configuration alert required (D6-OD-27 posture satisfied)",
+          alertKey: existing !== null ? alertKey : null,
+          detail: existing !== null
+            ? "posture 'full'; standing configuration alert already resolved (D6-OD-27 posture satisfied)"
+            : "independent secondary delivery configured AND qualified — no standing configuration alert required (D6-OD-27 posture satisfied)",
         };
       }
-      // D6-OD-27 / §12.8 mechanism 2 (review fix 2): independent secondary
-      // delivery is missing or unqualified ⇒ the required STANDING CRITICAL
-      // configuration alert. Deduped per scope (one standing row); its
-      // payload persists the delivery-visibility posture (which the watchlist
-      // data API exposes). D6-OD-27 acceptance is UNRECORDED ⇒ the standing
-      // alert is re-attempted at every delivery until corrected (the row
-      // stays in the pipeline's retry/failover/replay machine).
-      const alertKey = deliveryConfigurationAlertKey(D6_DELIVERY_VISIBILITY_ALERT_SCOPE);
-      const inserted = await deps.store.insertAlert({
-        alertKey,
-        priority: D6_ALERT_PRIORITIES.configuration,
-        kind: "configuration",
-        wallet: null,
-        runId: null,
-        clsId: null,
-        message: `STANDING CRITICAL CONFIGURATION ALERT: independent secondary event delivery is ${q.secondaryConfigured ? "configured but NOT qualified" : "MISSING"} — delivery_visibility '${q.deliveryVisibility}'; a primary-path outage has NO concurrent operator visibility; this alert is re-attempted at every delivery until corrected (§12.8 mechanism 2; D6-OD-27 — single-path acceptance NOT recorded)`,
-        payload: {
-          delivery_visibility: q.deliveryVisibility,
-          primary_configured: q.primaryConfigured,
-          secondary_configured: q.secondaryConfigured,
-          secondary_qualified: q.secondaryQualified,
-          qualification_reason: q.qualification && !q.qualification.qualified ? q.qualification.reason : null,
-          od27_single_path_accepted: false,
-          disclosures: q.disclosures,
-        },
-        createdAt: now,
-      });
+
+      // ── Condition PERSISTS (independent secondary missing or unqualified) ──
+      const message = `STANDING CRITICAL CONFIGURATION ALERT: independent secondary event delivery is ${q.secondaryConfigured ? "configured but NOT qualified" : "MISSING"} — delivery_visibility '${q.deliveryVisibility}'; a primary-path outage has NO concurrent operator visibility; this alert is escalated at EVERY delivery until corrected (§12.8 mechanism 2; D6-OD-27 — single-path acceptance NOT recorded)`;
+      const basePayload: Record<string, unknown> = {
+        delivery_visibility: q.deliveryVisibility,
+        primary_configured: q.primaryConfigured,
+        secondary_configured: q.secondaryConfigured,
+        secondary_qualified: q.secondaryQualified,
+        qualification_reason: q.qualification && !q.qualification.qualified ? q.qualification.reason : null,
+        od27_single_path_accepted: false,
+        disclosures: q.disclosures,
+        resolved: false,
+      };
+      const standingRule = "standing D6-OD-27 configuration alert — escalated from birth and re-escalated at EVERY delivery until corrected (§12.8 mechanism 2); machine acknowledgment never cancels the escalation regime (D6-A-15.14); a HUMAN acknowledgment of the standing row ends the per-delivery re-escalation (§12.5)";
+
+      let standingRow = existing;
+      let insertedNew = false;
+      if (existing === null) {
+        const ins = await deps.store.insertAlert({
+          alertKey,
+          priority: D6_ALERT_PRIORITIES.configuration,
+          kind: "configuration",
+          wallet: null,
+          runId: null,
+          clsId: null,
+          message,
+          payload: { ...basePayload, posture_history: [{ at: nowIso, event: "raised", to_visibility: q.deliveryVisibility }] },
+          createdAt: now,
+        });
+        // Escalated FROM BIRTH (§12.8 mechanism 2): the standing configuration
+        // alert is an escalation of the uncorrected configuration condition —
+        // every delivery of it is an escalated delivery, not a plain notify.
+        await deps.store.markAlertEscalated(ins.alertId, now, ins.eventId, standingRule);
+        standingRow = await deps.store.getAlertByKey(alertKey);
+        insertedNew = true;
+      } else {
+        // Posture currency (review round 3, defect 1): when the delivery
+        // visibility CHANGED (e.g. degraded → unavailable after the primary
+        // destination disappeared) — or the row was previously resolved and
+        // the condition RECURRED — the standing row is updated IN PLACE so
+        // the persisted posture (message + payload, watchlist source) is
+        // always the CURRENT posture, never stale. The posture transition is
+        // recorded in payload.posture_history (auditable; machine columns
+        // untouched).
+        const prev = (existing.payload ?? {}) as Record<string, unknown>;
+        const postureChanged =
+          prev.delivery_visibility !== q.deliveryVisibility ||
+          prev.primary_configured !== q.primaryConfigured ||
+          prev.secondary_configured !== q.secondaryConfigured ||
+          prev.secondary_qualified !== q.secondaryQualified ||
+          prev.resolved === true;
+        if (postureChanged) {
+          const history = Array.isArray(prev.posture_history) ? (prev.posture_history as Array<Record<string, unknown>>) : [];
+          await deps.store.updateAlertPosture(alertKey, {
+            message,
+            payload: {
+              ...basePayload,
+              posture_history: [
+                ...history,
+                {
+                  at: nowIso,
+                  event: prev.resolved === true ? "recurred" : "posture-changed",
+                  from_visibility: prev.delivery_visibility ?? null,
+                  to_visibility: q.deliveryVisibility,
+                },
+              ],
+            },
+            at: now,
+          });
+          standingRow = await deps.store.getAlertByKey(alertKey);
+        }
+        // Escalated-regime guarantee for rows that predate this fix (or whose
+        // flag was never set): the standing row must be escalated while the
+        // condition persists and no human has acknowledged it.
+        if (standingRow !== null && !standingRow.escalated && standingRow.acknowledgedBy === null) {
+          await deps.store.markAlertEscalated(standingRow.alertId, now, standingRow.spoolEventId ?? alertKey, standingRule);
+        }
+      }
+
+      // ── Escalation REPEATS at every delivery (review round 3, defect 2) ──
+      // §12.8 mechanism 2: "escalated at every delivery until corrected".
+      // While the standing row's delivery machine has QUIETED (a terminal
+      // state — typically a machine 2xx acknowledgment, which NEVER satisfies
+      // the human-ack regime, D6-A-15.14) and the condition STILL persists
+      // with D6-OD-27 acceptance unrecorded, EVERY delivery pass re-escalates
+      // the standing alert with a FRESH persisted re-notification artifact
+      // (unique per pass — it enters the SAME pipeline with full audit
+      // history). Rows in active regimes (created/persisted/failed/retrying/
+      // escalated) are already re-attempted by the machine on this pass — no
+      // duplicate artifact. A HUMAN acknowledgment of the standing row ends
+      // the per-delivery regime (§12.5); the standing row itself remains as
+      // the posture record until the condition is corrected.
+      let reescalated = false;
+      if (standingRow !== null && standingRow.acknowledgedBy === null && isTerminalDeliveryState(standingRow.deliveryState ?? "created")) {
+        const renotifyKey = `${D6_ESCALATION_RENOTIFY_PREFIX}${alertKey}:${nowIso}`;
+        await deps.store.insertAlert({
+          alertKey: renotifyKey,
+          priority: "critical",
+          kind: "configuration",
+          wallet: null,
+          runId: null,
+          clsId: null,
+          message: `ESCALATION (repeated — standing D6-OD-27 configuration alert, delivery pass ${nowIso}): independent secondary event delivery is ${q.secondaryConfigured ? "configured but NOT qualified" : "MISSING"} — delivery_visibility '${q.deliveryVisibility}'; machine acknowledgment never cancels the escalation regime (D6-A-15.14); this repeats at EVERY delivery until the condition is corrected or a human acknowledges the original`,
+          payload: {
+            escalation_renotify_of: standingRow.spoolEventId ?? alertKey,
+            original_alert_key: alertKey,
+            delivery_visibility: q.deliveryVisibility,
+            escalation: {
+              rule: "standing configuration alert — escalated at EVERY delivery until corrected (§12.8 mechanism 2; D6-OD-27 acceptance NOT recorded)",
+              regime: "per-delivery",
+              escalated_at: nowIso,
+            },
+          },
+          createdAt: now,
+        });
+        reescalated = true;
+      }
+
       return {
-        inserted: inserted.inserted,
+        inserted: insertedNew,
         deliveryVisibility: q.deliveryVisibility,
         alertKey,
-        detail: inserted.inserted
-          ? `standing critical configuration alert generated (delivery_visibility '${q.deliveryVisibility}', D6-OD-27)`
-          : "standing critical configuration alert already present (deduped per scope) — posture re-recorded on the existing row",
+        detail: reescalated
+          ? `standing critical configuration alert RE-ESCALATED at this delivery pass (delivery_visibility '${q.deliveryVisibility}', D6-OD-27 acceptance NOT recorded) — persisted posture current`
+          : standingRow !== null
+            ? `standing critical configuration alert present (deduped per scope) — persisted posture current (delivery_visibility '${q.deliveryVisibility}')`
+            : `standing critical configuration alert generated (delivery_visibility '${q.deliveryVisibility}', D6-OD-27)`,
       };
     },
 

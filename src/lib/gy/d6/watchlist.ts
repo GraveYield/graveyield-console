@@ -84,6 +84,15 @@ export interface D6WatchlistDeliveryVisibility {
   secondaryQualified: boolean;
   /** D6-OD-27 single-path acceptance — always false while unrecorded. */
   od27SinglePathAccepted: boolean;
+  /**
+   * D6-OD-27 lifecycle (review round 3): whether the standing condition has
+   * been RESOLVED (degraded → full). The status field always reflects the
+   * CURRENT posture (the standing row is updated in place when the posture
+   * changes — stale configuration is never presented as current).
+   */
+  resolved: boolean;
+  /** When the standing condition was resolved, if it was. */
+  resolvedAt: string | null;
 }
 
 export interface D6WatchlistSnapshot {
@@ -212,9 +221,12 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
           }
         : null;
 
-      // D6-4 (review fix 2): the persisted delivery-visibility posture from
-      // the standing critical configuration alert (D6-OD-27). READ-ONLY —
-      // the row is written by the delivery engine's posture enforcement.
+      // D6-4 (review fix 2; lifecycle review round 3): the persisted
+      // delivery-visibility posture from the standing critical configuration
+      // alert (D6-OD-27). READ-ONLY — the row is written and KEPT CURRENT by
+      // the delivery engine's posture enforcement (updated in place on every
+      // posture change, resolved on degraded → full), so this snapshot never
+      // presents stale configuration as current.
       const visibilityRows = await sql`
         SELECT alert_id, payload, created_at
         FROM d6_alerts
@@ -232,6 +244,8 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
           secondaryConfigured: Boolean(p.secondary_configured),
           secondaryQualified: Boolean(p.secondary_qualified),
           od27SinglePathAccepted: Boolean(p.od27_single_path_accepted),
+          resolved: p.resolved === true,
+          resolvedAt: (p.resolved_at as string | undefined) ?? null,
         };
       }
 

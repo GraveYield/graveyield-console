@@ -445,6 +445,157 @@ describeIf("d6 alerts — PostgreSQL integration (§13.2 d6_alerts)", () => {
     expect(payload.replayed_events).toEqual([expect.objectContaining({ alert_key: "claimed:PG:4", state: "recovered-replayed" })]);
     await engine.close();
   });
+
+  test("review round 3 (PG): degraded → full RESOLVES the standing configuration alert; the watchlist exposes the CURRENT posture, never stale", async () => {
+    // Phase 1: primary configured, no secondary ⇒ degraded standing row, machine-delivered.
+    const engine1 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    await engine1.enforceDeliveryConfiguration(new Date(5_000));
+    await engine1.processNewAlerts(new Date(5_100));
+    expect((await alerts.getAlertByKey("configuration:delivery-visibility"))!.payload).toMatchObject({ delivery_visibility: "degraded", resolved: false });
+    await engine1.close();
+
+    // Phase 2: restart with an evidenced-independent secondary ⇒ 'full'.
+    const engine2 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://a.example/hook", secondaryWebhookUrl: "https://b.example/hook", independenceRef: "owner-ref", pingUrl: null, spoolRef: null },
+      independenceResolver: async () => ({
+        primary: { organization: "org-a", administrativeControl: "admin-a", upstreamInfrastructure: "upstream-a", upstreamDisclosure: "disclosed", sharedDependencies: [] },
+        secondary: { organization: "org-b", administrativeControl: "admin-b", upstreamInfrastructure: "upstream-b", upstreamDisclosure: "disclosed", sharedDependencies: [] },
+      }),
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const res = await engine2.enforceDeliveryConfiguration(new Date(6_000));
+    expect(res.deliveryVisibility).toBe("full");
+    expect(res.detail).toContain("RESOLVED");
+    const row = (await alerts.getAlertByKey("configuration:delivery-visibility"))!;
+    expect(row!.payload).toMatchObject({ delivery_visibility: "full", resolved: true, od27_single_path_accepted: false });
+    const history = (row!.payload as Record<string, unknown>).posture_history as Array<Record<string, unknown>>;
+    expect(history).toHaveLength(2);
+    expect(history[1]).toMatchObject({ event: "resolved", from_visibility: "degraded", to_visibility: "full" });
+    expect(row!.message).toContain("RESOLVED");
+    // Resolution never touches the delivery machine columns.
+    expect(row!.deliveryState).toBe("acknowledged"); // still the machine-ack from phase 1
+    // Idempotent: an already-resolved row is not resolved twice.
+    const again = await engine2.enforceDeliveryConfiguration(new Date(6_500));
+    expect(again.detail).toContain("already resolved");
+    const rowAgain = (await alerts.getAlertByKey("configuration:delivery-visibility"))!;
+    expect(((rowAgain!.payload as Record<string, unknown>).posture_history as unknown[]).length).toBe(2);
+    // The watchlist exposes the CURRENT posture ('full'), not the stale degraded one.
+    const reader = createD6WatchlistReader(store.sql);
+    const snapshot = await reader.snapshot();
+    expect(snapshot.deliveryVisibility).not.toBeNull();
+    expect(snapshot.deliveryVisibility!.status).toBe("full");
+    expect(snapshot.deliveryVisibility!.resolved).toBe(true);
+    expect(snapshot.deliveryVisibility!.resolvedAt).not.toBeNull();
+    await reader.close();
+    await engine2.close();
+  });
+
+  test("review round 3 (PG): degraded → unavailable UPDATES the standing row in place (posture currency; machine columns untouched)", async () => {
+    const engine1 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    await engine1.enforceDeliveryConfiguration(new Date(7_000));
+    await engine1.close();
+
+    // The primary destination disappears (restart without it).
+    const engine2 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+    });
+    const res = await engine2.enforceDeliveryConfiguration(new Date(8_000));
+    expect(res.deliveryVisibility).toBe("unavailable");
+    const row = (await alerts.getAlertByKey("configuration:delivery-visibility"))!;
+    expect(row!.payload).toMatchObject({ delivery_visibility: "unavailable", primary_configured: false, resolved: false });
+    const history = (row!.payload as Record<string, unknown>).posture_history as Array<Record<string, unknown>>;
+    expect(history).toHaveLength(2);
+    expect(history[1]).toMatchObject({ event: "posture-changed", from_visibility: "degraded", to_visibility: "unavailable" });
+    expect(row!.message).toContain("'unavailable'");
+    // Machine columns untouched by the posture update; escalated-from-birth intact.
+    expect(row!.deliveryState).toBe("created");
+    expect(row!.escalated).toBe(true);
+    // Still exactly ONE standing row (deduped per scope).
+    const count = await store.sql`SELECT count(*)::int AS n FROM d6_alerts WHERE alert_key = 'configuration:delivery-visibility'`;
+    expect(count[0].n).toBe(1);
+    await engine2.close();
+  });
+
+  test("review round 3 (PG): the standing alert RE-ESCALATES at every delivery pass once the machine has quieted; a human ack ends the regime", async () => {
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const pipeline = createD6AlertPipeline({ store: alerts, delivery: engine });
+    const renotifyCount = async (): Promise<number> => {
+      const rows = await store.sql`SELECT count(*)::int AS n FROM d6_alerts WHERE alert_key LIKE ${"escalation-notify:configuration:delivery-visibility:%"}`;
+      return rows[0].n as number;
+    };
+
+    // Pass 1: the standing row is born ESCALATED and machine-delivered (2xx).
+    await pipeline.processTick(new Date(9_000));
+    const standing = (await alerts.getAlertByKey("configuration:delivery-visibility"))!;
+    expect(standing!.deliveryState).toBe("acknowledged");
+    expect(standing!.escalated).toBe(true);
+    expect(await renotifyCount()).toBe(0); // the born pass delivered the row itself
+
+    // Pass 2: the condition persists, the machine has quieted — re-escalation artifact.
+    await pipeline.processTick(new Date(9_060_000));
+    expect(await renotifyCount()).toBe(1);
+    const r1 = await alerts.getAlertByKey(`escalation-notify:configuration:delivery-visibility:${new Date(9_060_000).toISOString()}`);
+    expect(r1).not.toBeNull();
+    expect(r1!.priority).toBe("critical");
+    expect(r1!.payload).toMatchObject({ original_alert_key: "configuration:delivery-visibility", escalation: { regime: "per-delivery" } });
+    expect(r1!.deliveryState).toBe("acknowledged"); // the artifact itself is delivered through the SAME pipeline
+
+    // Pass 3: repeats — one artifact per delivery pass.
+    await pipeline.processTick(new Date(9_120_000));
+    expect(await renotifyCount()).toBe(2);
+
+    // A HUMAN acknowledgment ends the per-delivery regime (§12.5); the machine
+    // ack NEVER did (D6-A-15.14).
+    await alerts.recordHumanAcknowledgment("configuration:delivery-visibility", "operator-1", new Date(9_130_000));
+    await pipeline.processTick(new Date(9_180_000));
+    expect(await renotifyCount()).toBe(2);
+    expect(await alerts.getAlertByKey("configuration:delivery-visibility")).not.toBeNull();
+    await engine.close();
+  });
+
+  test("review round 3 (PG): alerts persisted while NO primary existed become deliverable when a primary is configured — never stranded", async () => {
+    const ins = await alerts.insertAlert(alertFixture("claimed:PG:6", { createdAt: new Date(10_000) }));
+    const engine1 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+    });
+    await engine1.processNewAlerts(new Date(10_100));
+    const stranded = (await alerts.getAlertById(ins.alertId))!;
+    expect(stranded!.deliveryState).toBe("persisted");
+    expect(stranded!.deliveryAttempts).toBe(0);
+    expect(stranded!.deliveredAt).toBeNull();
+    await engine1.close();
+
+    // Owner supplies the primary (D6-OD-24) — a new engine instance: the
+    // stranded row receives its initial attempt on the first pass.
+    const engine2 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const outcomes = await engine2.processPendingDeliveries(new Date(11_000));
+    expect(outcomes.some((o) => o.alertKey === "claimed:PG:6" && o.state === "acknowledged")).toBe(true);
+    const rec = (await alerts.getAlertById(ins.alertId))!;
+    expect(rec!.deliveryState).toBe("acknowledged");
+    expect(rec!.deliveryAttempts).toBe(1);
+    expect(rec!.deliveryAttemptKind).toBe("initial");
+    expect(rec!.deliveredAt).not.toBeNull();
+    await engine2.close();
+  });
 });
 
 // ---------------------------------------------------------------------------
