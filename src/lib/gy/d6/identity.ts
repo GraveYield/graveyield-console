@@ -13,10 +13,14 @@
 //     (§9.8 — no cache, no TTL); primary mismatch aborts the run, secondary
 //     mismatch excludes the secondary from authoritative use this run.
 //   * Provider independence  = evidenced by an owner-recorded qualification
-//     reference (§10.7, D6-OD-21). Engineering NEVER invents provider
-//     organizations, endpoints, or independence claims: where the evidence
-//     is absent or unresolvable the dual-provider policy degrades to
-//     primary-only-provisional — it never quietly qualifies.
+//     reference (§10.7, D6-OD-21) carrying, per provider: the administrative-
+//     control identity, the disclosed upstream/backing infrastructure
+//     identity, the disclosed shared dependencies, and an explicit disclosure
+//     when upstream infrastructure is unknown. Engineering NEVER invents
+//     provider organizations, endpoints, or independence claims: where the
+//     evidence is absent, incomplete, or unresolvable the dual-provider
+//     policy degrades to primary-only-provisional — it never quietly
+//     qualifies.
 //
 // READ-ONLY by construction: no signer, no keypair, no write method.
 
@@ -123,8 +127,58 @@ export function deriveObservationPdas(
 // ---------------------------------------------------------------------------
 
 /**
+ * §10.7 item 4: the record must state EXPLICITLY whether the provider
+ * disclosed its upstream infrastructure — silence is not a disclosure state.
+ */
+export type D6UpstreamDisclosure = "disclosed" | "undisclosed";
+
+/**
+ * ONE provider's owner-recorded qualification evidence (§10.7 item 1,
+ * D6-OD-21). Every field is OWNER-RECORDED: engineering never invents
+ * organizations, administrative-control identities, or upstream
+ * infrastructure names. All fields are REQUIRED as disclosures — where the
+ * owner cannot disclose (upstream unknown), the record says so explicitly
+ * rather than omitting the field.
+ */
+export interface D6ProviderQualification {
+  /**
+   * (a) the operating organization — REQUIRED; must be DISTINCT across the
+   * two providers (§10.7 item 1, D6-A-11.3: two URLs or two API keys of the
+   * same operator do not qualify).
+   */
+  organization: string;
+  /**
+   * (a) the owner-recorded administrative-control identity (the account /
+   * admin plane that controls the endpoint) — REQUIRED; D6-OD-21 requires
+   * DISTINCT administrative control across the two providers.
+   */
+  administrativeControl: string;
+  /**
+   * (b) the upstream/backing infrastructure identity the provider discloses
+   * (RPC backend, hosting operator, fronting infrastructure) — REQUIRED when
+   * disclosed; null ONLY together with `upstreamDisclosure: "undisclosed"`.
+   */
+  upstreamInfrastructure: string | null;
+  /**
+   * (b / §10.7 item 4) explicit disclosure state for the upstream
+   * infrastructure: where a provider does not disclose it, the record states
+   * that fact and independence is asserted at the administrative-control
+   * level only (residual risk owned per D6-OD-21/23 — never assumed away).
+   */
+  upstreamDisclosure: D6UpstreamDisclosure;
+  /**
+   * (c) disclosed shared dependencies (same cloud region, same fronting
+   * load-balancer, same archival backend…). Empty list = none disclosed.
+   */
+  sharedDependencies: string[];
+}
+
+/**
  * The owner-recorded qualification record a resolvable
- * `GY_D6_PROVIDER_INDEPENDENCE_REF` must yield. Distinct operating
+ * `GY_D6_PROVIDER_INDEPENDENCE_REF` must yield (§10.7, D6-OD-21): per-
+ * provider administrative-control identity, disclosed upstream/backing
+ * infrastructure identity, disclosed shared dependencies, and explicit
+ * disclosure when upstream infrastructure is unknown. Distinct operating
  * organizations are REQUIRED (§10.7 item 1: two URLs or two API keys of the
  * same operator/back-end do not qualify). Where a provider does not disclose
  * its upstream infrastructure, the record states that fact and independence
@@ -132,8 +186,8 @@ export function deriveObservationPdas(
  * constraint belongs to the owner record, not to this code.
  */
 export interface D6IndependenceRecord {
-  primaryOrganization: string;
-  secondaryOrganization: string;
+  primary: D6ProviderQualification;
+  secondary: D6ProviderQualification;
 }
 
 /**
@@ -155,9 +209,41 @@ export type D6IndependenceQualification =
       reason:
         | "ref-absent" // GY_D6_PROVIDER_INDEPENDENCE_REF unset (D6-A-11.4)
         | "ref-unresolvable" // ref set but the owner record cannot be resolved
-        | "same-organization"; // D6-A-11.3: records name the same organization
+        | "record-incomplete" // required fields missing/empty or inconsistent disclosure — fail closed (§10.7)
+        | "same-organization" // D6-A-11.3: records name the same organization
+        | "same-administrative-control" // D6-OD-21: distinct administrative control required
+        | "shared-infrastructure"; // §10.7 item 1(b)/(c): knowable shared upstream or disclosed shared dependency
       detail: string;
     };
+
+function normIdentity(s: string): string {
+  return s.trim().toLowerCase();
+}
+
+/**
+ * Completeness/shape validation of ONE provider's owner-recorded evidence.
+ * Any problem ⇒ the record is incomplete ⇒ fail closed (§10.7).
+ */
+function qualificationProblems(p: D6ProviderQualification, role: D6ProviderRole): string[] {
+  const problems: string[] = [];
+  if (typeof p?.organization !== "string" || p.organization.trim() === "") {
+    problems.push(`${role}: operating organization is missing/empty`);
+  }
+  if (typeof p?.administrativeControl !== "string" || p.administrativeControl.trim() === "") {
+    problems.push(`${role}: administrative-control identity is missing/empty (D6-OD-21)`);
+  }
+  if (p?.upstreamDisclosure !== "disclosed" && p?.upstreamDisclosure !== "undisclosed") {
+    problems.push(`${role}: upstreamDisclosure must be explicitly "disclosed" or "undisclosed" (§10.7 item 4)`);
+  } else if (p.upstreamDisclosure === "disclosed" && (typeof p.upstreamInfrastructure !== "string" || p.upstreamInfrastructure.trim() === "")) {
+    problems.push(`${role}: upstream infrastructure marked disclosed but the identity is missing/empty`);
+  } else if (p.upstreamDisclosure === "undisclosed" && p.upstreamInfrastructure !== null) {
+    problems.push(`${role}: upstream infrastructure marked undisclosed but a non-null identity is present`);
+  }
+  if (!Array.isArray(p?.sharedDependencies) || p.sharedDependencies.some((d) => typeof d !== "string" || d.trim() === "")) {
+    problems.push(`${role}: sharedDependencies must be a list of non-empty disclosure strings (empty list = none disclosed)`);
+  }
+  return problems;
+}
 
 /**
  * Evaluate the §10.7 qualification. Missing or unresolvable evidence ⇒
@@ -202,13 +288,75 @@ export async function qualifyProviderIndependence(
       detail: `GY_D6_PROVIDER_INDEPENDENCE_REF "${ref}" could not be resolved to the owner-recorded qualification (fail closed, §10.7).`,
     };
   }
-  if (record.primaryOrganization === record.secondaryOrganization) {
+  // ── Completeness first (fail closed): any missing/ill-formed owner
+  // evidence means the qualification CANNOT be verified — it is never
+  // partially qualified (§10.7, D6-OD-21).
+  const incomplete = [
+    ...qualificationProblems(record.primary, "primary"),
+    ...qualificationProblems(record.secondary, "secondary"),
+  ];
+  if (incomplete.length > 0) {
+    return {
+      qualified: false,
+      ref,
+      reason: "record-incomplete",
+      detail: `provider-independence record is incomplete or ill-formed — fail closed (§10.7, D6-OD-21): ${incomplete.join("; ")}.`,
+    };
+  }
+  if (normIdentity(record.primary.organization) === normIdentity(record.secondary.organization)) {
     return {
       qualified: false,
       ref,
       reason: "same-organization",
       detail:
         "Provider-independence records name the SAME organization: two endpoints of one operator do not qualify (D6-A-11.3); dual-provider policy degrades to primary-only-provisional.",
+    };
+  }
+  // D6-OD-21: DISTINCT administrative control is required — the operating
+  // organizations differing is necessary but not sufficient.
+  if (
+    normIdentity(record.primary.administrativeControl) ===
+    normIdentity(record.secondary.administrativeControl)
+  ) {
+    return {
+      qualified: false,
+      ref,
+      reason: "same-administrative-control",
+      detail:
+        "Provider-independence records name the SAME administrative-control identity: D6-OD-21 requires distinct administrative control; dual-provider policy degrades to primary-only-provisional.",
+    };
+  }
+  // §10.7 item 1(b): distinct upstream/backing infrastructure is required
+  // WHERE KNOWABLE — if both providers disclose an upstream identity and the
+  // identities match, the two endpoints share one backend (zero fault
+  // diversity) and do not qualify.
+  if (
+    record.primary.upstreamDisclosure === "disclosed" &&
+    record.secondary.upstreamDisclosure === "disclosed" &&
+    normIdentity(record.primary.upstreamInfrastructure ?? "") ===
+      normIdentity(record.secondary.upstreamInfrastructure ?? "")
+  ) {
+    return {
+      qualified: false,
+      ref,
+      reason: "shared-infrastructure",
+      detail:
+        "Both providers disclose the SAME upstream/backing infrastructure identity — no fault diversity (§10.7 item 1b); dual-provider policy degrades to primary-only-provisional.",
+    };
+  }
+  // §10.7 item 1(c): a dependency disclosed by BOTH providers (same cloud
+  // region, same fronting load-balancer, same archival backend…) is knowable
+  // shared infrastructure — recorded, and disqualifying in the fail-closed
+  // direction (it is never silently presented as eliminated).
+  const shared = record.primary.sharedDependencies.filter((d) =>
+    record.secondary.sharedDependencies.some((s) => normIdentity(s) === normIdentity(d)),
+  );
+  if (shared.length > 0) {
+    return {
+      qualified: false,
+      ref,
+      reason: "shared-infrastructure",
+      detail: `Both providers disclose the same shared dependency(ies): ${shared.join(", ")} — knowable shared infrastructure (§10.7 item 1c); dual-provider policy degrades to primary-only-provisional.`,
     };
   }
   return { qualified: true, ref, record };

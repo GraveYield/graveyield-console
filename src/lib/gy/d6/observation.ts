@@ -665,9 +665,14 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
     // ── Evidence class for THIS row (§9.1/§9.3/§9.4/§9.8/§10.7):
     // authoritative only when identity verified same-run, freshness
     // eligible, shared batch, and (secondary) independence qualified.
+    // §9.3 (run-wide downgrade): if EITHER provider's finalized-head probe
+    // was unavailable, no cross-check was possible this run and ALL evidence
+    // in the run is provisional — including a fully-qualified row from the
+    // provider whose own probe succeeded.
     const authoritativeEligible =
       identityOk &&
       freshnessStatus === "eligible" &&
+      !anyProbeUnavailable &&
       row.sharedBatch &&
       row.responseStatus === "ok" &&
       !independenceBlocksSecondary;
@@ -680,6 +685,9 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
       } else if (freshnessStatus !== "eligible") {
         row.reasonCode = "rpc-stale-context";
         row.reasonDetail = `provider ${freshnessStatus} this run — provisional (§9.3)`;
+      } else if (anyProbeUnavailable) {
+        row.reasonCode = "rpc-unavailable";
+        row.reasonDetail = "a finalized-head probe failed for at least one provider this run — no cross-check possible, ALL evidence in this run is provisional (§9.3)";
       } else if (independenceBlocksSecondary) {
         row.reasonCode = "rpc-unavailable";
         row.reasonDetail = "provider independence not qualified — secondary is provisional-only (§10.7)";

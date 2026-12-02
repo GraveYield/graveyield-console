@@ -422,10 +422,17 @@ export function composeClassification(input: {
   // two are configured) to return agreeing record-absent at finalized in the
   // same run, each validated on its own shared-batch context, freshness
   // eligible, identity verified (§9.1, §9.8, §10.7).
+  //
+  // §9.1 F2 / D6-OD-5 (decisive): the secondary requirement is NEVER
+  // satisfied by a secondary observation being missing. Whether no secondary
+  // is configured or the secondary contributed no record-absent row this
+  // run, primary-only absence stays provisional forever — a missing
+  // secondary can never produce `confirmed-unclaimed` or
+  // `wallet-without-leaf`.
   const secondaryConfigured = secondaryRows.length > 0;
   const dualAuthoritativeAbsence =
     capableAbsent.some((r) => r.role === "primary") &&
-    (!secondaryConfigured || capableAbsent.some((r) => r.role === "secondary"));
+    capableAbsent.some((r) => r.role === "secondary");
 
   if (absentRows.length > 0 && dualAuthoritativeAbsence) {
     // Registry-absent context: absence recorded but never unclaimed
@@ -501,9 +508,11 @@ export function composeClassification(input: {
           : UNVERIFIED_DEFAULT
         : (unavailableRows[0]?.reasonCode ?? absentRows[0]?.reasonCode ?? UNVERIFIED_DEFAULT));
     result.reasonDetail =
-      unavailableRows.length > 0
-        ? `absence evidence exists but is not authoritative: ${unavailableRows.length} provider row(s) unavailable/provisional this run (${unavailableRows.map((r) => r.reasonCode ?? "provisional").join(", ")}) — no authoritative dual-provider agreement (§9.1 F2)`
-        : "absence evidence is provisional this run (freshness/identity/batch/qualification) — can never source an authoritative row (§9.1 F2)";
+      !secondaryConfigured
+        ? "record-absent evidence exists on the primary only and no secondary provider observation exists this run — single-provider absence is provisional and can never satisfy an authoritative no-claim row (§9.1 F2; D6-OD-5)"
+        : unavailableRows.length > 0
+          ? `absence evidence exists but is not authoritative: ${unavailableRows.length} provider row(s) unavailable/provisional this run (${unavailableRows.map((r) => r.reasonCode ?? "provisional").join(", ")}) — no authoritative dual-provider agreement (§9.1 F2)`
+          : "absence evidence is provisional this run (freshness/identity/batch/qualification) — can never source an authoritative row (§9.1 F2)";
     return result;
   }
 

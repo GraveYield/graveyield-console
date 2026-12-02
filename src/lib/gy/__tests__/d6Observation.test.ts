@@ -28,6 +28,8 @@ import {
   isRetiredGraveVaultProgramId,
   qualifyProviderIndependence,
   verifyProviderGenesis,
+  type D6IndependenceRecord,
+  type D6ProviderQualification,
 } from "../d6/identity";
 import { observeWalletClaimEvidence, type D6ObservationRunResult } from "../d6/observation";
 import { AccountDisc } from "../vendor/graveyield-sdk/discriminators";
@@ -168,7 +170,27 @@ function loadOk(overrides: Record<string, string | undefined> = {}) {
   return res.config;
 }
 
-const INDEPENDENCE_OK = () => ({ primaryOrganization: "Org A", secondaryOrganization: "Org B" });
+const INDEPENDENCE_OK = () => independenceRecordFixture();
+
+/** A complete, qualified owner-recorded qualification fixture (overridable). */
+function qualificationFixture(o: Partial<D6ProviderQualification> & { organization: string }): D6ProviderQualification {
+  return {
+    administrativeControl: `${o.organization} — admin plane (fixture)`,
+    upstreamInfrastructure: `${o.organization} upstream backend (fixture)`,
+    upstreamDisclosure: "disclosed",
+    sharedDependencies: [],
+    ...o,
+  };
+}
+
+function independenceRecordFixture(
+  o: Partial<D6IndependenceRecord> = {},
+): D6IndependenceRecord {
+  return {
+    primary: o.primary ?? qualificationFixture({ organization: "Org A" }),
+    secondary: o.secondary ?? qualificationFixture({ organization: "Org B" }),
+  };
+}
 
 interface ProviderSpec {
   role: "primary" | "secondary";
@@ -379,7 +401,41 @@ describe("D6-2 freshness (§9.3; D6-A-3.11/3.21)", () => {
     expect(runRes.freshness.find((f) => f.role === "primary")?.status).toBe("unavailable");
     expect(runRes.observations.find((r) => r.role === "primary")?.claimEvidence).toBe("record-unavailable");
     expect(runRes.observations.find((r) => r.role === "secondary")?.evidenceClass).toBe("provisional");
+    expect(runRes.observations.every((r) => r.evidenceClass === "provisional")).toBe(true);
     expect(runRes.requiredSignals.some((s) => s.priority === "warning")).toBe(true);
+  });
+
+  test("§9.3 run-wide downgrade: PRIMARY probe failure downgrades the fully-qualified secondary too — every observation row provisional", async () => {
+    // The secondary is otherwise FULLY qualified: verified genesis, own probe
+    // served, freshness-eligible, shared batch at finalized, independence
+    // qualified. Its rows must STILL be provisional: one failed probe means
+    // no cross-check was possible, so no evidence in this run is authoritative.
+    const primary = scriptWith({ probe: new D6RpcError("timeout", "probe timed out") });
+    const secondary = scriptWith({});
+    const runRes = await run([primary, secondary], {}, { GY_D6_PROVIDER_INDEPENDENCE_REF: "owner-ref" });
+    expect(runRes.independence?.qualified).toBe(true);
+    const sec = runRes.observations.find((r) => r.role === "secondary")!;
+    expect(sec.genesisStatus).toBe("verified");
+    expect(runRes.freshness.find((f) => f.role === "secondary")?.status).toBe("eligible");
+    expect(sec.sharedBatch).toBe(true);
+    expect(sec.claimEvidence).toBe("record-absent"); // the read itself succeeded
+    expect(runRes.observations.every((r) => r.evidenceClass === "provisional")).toBe(true);
+    expect(sec.reasonCode).toBe("rpc-unavailable");
+    expect(sec.reasonDetail).toContain("ALL evidence in this run is provisional");
+    expect(runRes.observations.find((r) => r.role === "primary")!.evidenceClass).toBe("provisional");
+  });
+
+  test("§9.3 run-wide downgrade: SECONDARY probe failure downgrades the fully-qualified primary too — every observation row provisional; positive evidence preserved", async () => {
+    const primary = scriptWith({ claimRecord: acct(encodeClaimRecord()) }); // healthy + positive evidence
+    const secondary = scriptWith({ probe: new D6RpcError("timeout", "probe timed out") });
+    const runRes = await run([primary, secondary], {}, { GY_D6_PROVIDER_INDEPENDENCE_REF: "owner-ref" });
+    expect(runRes.independence?.qualified).toBe(true);
+    const prim = runRes.observations.find((r) => r.role === "primary")!;
+    expect(prim.claimEvidence).toBe("record-present"); // positive evidence preserved in full
+    expect(runRes.observations.every((r) => r.evidenceClass === "provisional")).toBe(true);
+    expect(prim.reasonCode).toBe("rpc-unavailable");
+    expect(prim.reasonDetail).toContain("ALL evidence in this run is provisional");
+    expect(runRes.observations.find((r) => r.role === "secondary")!.evidenceClass).toBe("provisional");
   });
 });
 
@@ -575,23 +631,107 @@ describe("D6-2 provider independence qualification (§10.7; D6-A-11.3/11.4)", ()
   });
 
   test("D6-A-11.3: records naming the SAME organization do not qualify (two URLs of one operator)", async () => {
-    const q = await qualifyProviderIndependence("ref-1", () => ({
-      primaryOrganization: "Same Org",
-      secondaryOrganization: "Same Org",
-    }));
+    const q = await qualifyProviderIndependence(
+      "ref-1",
+      () =>
+        independenceRecordFixture({
+          primary: qualificationFixture({ organization: "Same Org" }),
+          secondary: qualificationFixture({ organization: "Same Org" }),
+        }),
+    );
     expect(q.qualified).toBe(false);
     if (!q.qualified) expect(q.reason).toBe("same-organization");
   });
 
-  test("an unresolvable ref fails closed; distinct organizations qualify; NO record is ever invented", async () => {
+  test("an unresolvable ref fails closed; a COMPLETE record with distinct organizations qualifies; NO evidence is ever invented", async () => {
     const unresolvable = await qualifyProviderIndependence("ref-2", () => null);
     expect(unresolvable.qualified).toBe(false);
     if (!unresolvable.qualified) expect(unresolvable.reason).toBe("ref-unresolvable");
-    const qualified = await qualifyProviderIndependence("ref-3", () => ({
-      primaryOrganization: "Org A",
-      secondaryOrganization: "Org B",
-    }));
+    const qualified = await qualifyProviderIndependence("ref-3", () => independenceRecordFixture());
     expect(qualified.qualified).toBe(true);
+  });
+
+  test("§10.7(a)/D6-OD-21: records naming the SAME administrative-control identity do not qualify even with distinct organizations", async () => {
+    const q = await qualifyProviderIndependence(
+      "ref-4",
+      () =>
+        independenceRecordFixture({
+          primary: qualificationFixture({ organization: "Org A", administrativeControl: "one-admin-plane" }),
+          secondary: qualificationFixture({ organization: "Org B", administrativeControl: "one-admin-plane" }),
+        }),
+    );
+    expect(q.qualified).toBe(false);
+    if (!q.qualified) expect(q.reason).toBe("same-administrative-control");
+  });
+
+  test("§10.7(b): both providers disclosing the SAME upstream/backing infrastructure identity do not qualify", async () => {
+    const q = await qualifyProviderIndependence(
+      "ref-5",
+      () =>
+        independenceRecordFixture({
+          primary: qualificationFixture({ organization: "Org A", upstreamInfrastructure: "shared-backend" }),
+          secondary: qualificationFixture({ organization: "Org B", upstreamInfrastructure: "shared-backend" }),
+        }),
+    );
+    expect(q.qualified).toBe(false);
+    if (!q.qualified) expect(q.reason).toBe("shared-infrastructure");
+  });
+
+  test("§10.7(c): a shared dependency disclosed by BOTH providers disqualifies (fail closed, never silently eliminated)", async () => {
+    const q = await qualifyProviderIndependence(
+      "ref-6",
+      () =>
+        independenceRecordFixture({
+          primary: qualificationFixture({ organization: "Org A", sharedDependencies: ["same fronting load-balancer"] }),
+          secondary: qualificationFixture({ organization: "Org B", sharedDependencies: ["same fronting load-balancer"] }),
+        }),
+    );
+    expect(q.qualified).toBe(false);
+    if (!q.qualified) expect(q.reason).toBe("shared-infrastructure");
+    // A dependency disclosed by only ONE provider is recorded, not shared.
+    const oneSided = await qualifyProviderIndependence(
+      "ref-6b",
+      () =>
+        independenceRecordFixture({
+          primary: qualificationFixture({ organization: "Org A", sharedDependencies: ["same cloud region"] }),
+          secondary: qualificationFixture({ organization: "Org B" }),
+        }),
+    );
+    expect(oneSided.qualified).toBe(true);
+  });
+
+  test("§10.7 item 4: undisclosed upstream infrastructure is a legal EXPLICIT disclosure — qualifies at the administrative-control level", async () => {
+    const q = await qualifyProviderIndependence(
+      "ref-7",
+      () =>
+        independenceRecordFixture({
+          primary: qualificationFixture({ organization: "Org A", upstreamDisclosure: "undisclosed", upstreamInfrastructure: null }),
+          secondary: qualificationFixture({ organization: "Org B" }),
+        }),
+    );
+    expect(q.qualified).toBe(true);
+  });
+
+  test("incomplete evidence fails closed — every required field must be present and self-consistent", async () => {
+    const cases: Array<Partial<D6ProviderQualification>> = [
+      { organization: "" }, // missing organization
+      { administrativeControl: "" }, // missing administrative-control identity
+      { upstreamDisclosure: "disclosed", upstreamInfrastructure: "" }, // disclosed but empty identity
+      { upstreamDisclosure: "undisclosed", upstreamInfrastructure: "phantom-upstream" }, // inconsistent disclosure
+      { sharedDependencies: [""] }, // ill-formed dependency list
+    ];
+    for (const overrides of cases) {
+      const q = await qualifyProviderIndependence(
+        "ref-incomplete",
+        () =>
+          independenceRecordFixture({
+            primary: qualificationFixture({ organization: "Org A", ...overrides }),
+            secondary: qualificationFixture({ organization: "Org B" }),
+          }),
+      );
+      expect(q.qualified).toBe(false);
+      if (!q.qualified) expect(q.reason).toBe("record-incomplete");
+    }
   });
 
   test("without an independence resolver the secondary is NEVER authoritative — even with a ref present", async () => {
@@ -663,6 +803,33 @@ describe("D6-2 httpRpcAdapter (read methods only; JSON-RPC contract)", () => {
     ]);
     const rpc2 = httpRpcAdapter({ url: new URL("https://rpc.invalid/"), fetchImpl: f2.impl });
     await expect(rpc2.getMultipleAccountsFinalized(["k1"], SLOT)).rejects.toBeInstanceOf(D6RpcError);
+  });
+
+  test("getAccountInfo forwards minContextSlot when supplied; omits it when not; client-side context-slot validation retained", async () => {
+    // With a supplied slot the request params MUST carry it (§9.2 fallback).
+    const f = fakeFetch([
+      { method: "getAccountInfo", body: { jsonrpc: "2.0", id: 1, result: { context: { slot: SLOT + 5 }, value: null } } },
+    ]);
+    const rpc = httpRpcAdapter({ url: new URL("https://rpc.invalid/"), fetchImpl: f.impl });
+    const res = await rpc.getAccountFinalized("k1", SLOT);
+    expect(res?.account).toBeNull();
+    expect(f.seen[0]!.params[0]).toBe("k1");
+    // The ACTUAL JSON-RPC request parameters:
+    expect(f.seen[0]!.params[1]).toMatchObject({ commitment: "finalized", encoding: "base64", minContextSlot: SLOT });
+    // Without a supplied slot the request carries no minContextSlot field.
+    const f2 = fakeFetch([
+      { method: "getAccountInfo", body: { jsonrpc: "2.0", id: 1, result: { context: { slot: SLOT - 1 }, value: null } } },
+    ]);
+    const rpc2 = httpRpcAdapter({ url: new URL("https://rpc.invalid/"), fetchImpl: f2.impl });
+    const res2 = await rpc2.getAccountFinalized("k1");
+    expect(f2.seen[0]!.params[1]).not.toHaveProperty("minContextSlot");
+    expect(res2?.contextSlot).toBe(SLOT - 1);
+    // Client-side validation retained: a response below a SUPPLIED slot is rejected.
+    const f3 = fakeFetch([
+      { method: "getAccountInfo", body: { jsonrpc: "2.0", id: 1, result: { context: { slot: SLOT - 1 }, value: null } } },
+    ]);
+    const rpc3 = httpRpcAdapter({ url: new URL("https://rpc.invalid/"), fetchImpl: f3.impl });
+    await expect(rpc3.getAccountFinalized("k1", SLOT)).rejects.toMatchObject({ kind: "stale" });
   });
 
   test("malformed / failing responses map to typed D6RpcError kinds", async () => {

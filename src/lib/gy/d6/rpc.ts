@@ -223,13 +223,15 @@ export function httpRpcAdapter(options: HttpRpcAdapterOptions): D6Rpc {
       return { contextSlot, values: result.map(decodeAccountJson) };
     },
     async getAccountFinalized(key: string, minContextSlot?: number): Promise<D6SingleResponse | null> {
-      const res = await jsonRpcPost(
-        url,
-        "getAccountInfo",
-        [key, { commitment: "finalized", encoding: "base64" }],
-        fetchImpl,
-        timeoutMs,
-      );
+      // §9.2 fallback: forward minContextSlot to the provider when supplied
+      // so the single read is anchored to the same provider's probe. The
+      // client-side context-slot validation in assertSlot still applies on
+      // every response, with or without the anchor.
+      const options: Record<string, unknown> = { commitment: "finalized", encoding: "base64" };
+      if (minContextSlot !== undefined) {
+        options.minContextSlot = minContextSlot;
+      }
+      const res = await jsonRpcPost(url, "getAccountInfo", [key, options], fetchImpl, timeoutMs);
       const { contextSlot, result } = assertSlot(res, minContextSlot);
       if (result === null || result === undefined) return { contextSlot, account: null };
       const account = decodeAccountJson(result);

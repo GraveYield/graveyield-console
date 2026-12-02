@@ -105,6 +105,20 @@ function row(overrides: Partial<D6ProviderObservation> & { role: "primary" | "se
   };
 }
 
+function independenceRecordFixture(): {
+  primary: { organization: string; administrativeControl: string; upstreamInfrastructure: string; upstreamDisclosure: "disclosed"; sharedDependencies: string[] };
+  secondary: { organization: string; administrativeControl: string; upstreamInfrastructure: string; upstreamDisclosure: "disclosed"; sharedDependencies: string[] };
+} {
+  const qual = (organization: string) => ({
+    organization,
+    administrativeControl: `${organization} — admin plane (fixture)`,
+    upstreamInfrastructure: `${organization} upstream backend (fixture)`,
+    upstreamDisclosure: "disclosed" as const,
+    sharedDependencies: [],
+  });
+  return { primary: qual("Org A"), secondary: qual("Org B") };
+}
+
 function run(observations: D6ProviderObservation[], overrides: Partial<D6ObservationRunResult> = {}): D6ObservationRunResult {
   return {
     wallet: WALLET,
@@ -112,7 +126,7 @@ function run(observations: D6ProviderObservation[], overrides: Partial<D6Observa
     freshness: observations.map((o) => ({ role: o.role, probeSlot: o.probeSlot, status: "eligible" })),
     headLag: 0,
     genesis: observations.map((o) => ({ role: o.role, status: o.genesisStatus, observed: o.genesisHash, expected: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", changedFromPrevious: o.changedFromPrevious })),
-    independence: { qualified: true, ref: "owner-ref", record: { primaryOrganization: "A", secondaryOrganization: "B" } },
+    independence: { qualified: true, ref: "owner-ref", record: independenceRecordFixture() },
     inventoryId: "inv-digest-1",
     aborted: null,
     freshnessAssurance: "relative-only",
@@ -638,7 +652,7 @@ describe("observation → composer integration (fake RPCs)", () => {
         { role: "primary", rpc: serviceRpc(424242, [serviceRecord(), serviceRegistry()]), providerId: "https://primary.example/" },
         { role: "secondary", rpc: serviceRpc(424242, [serviceRecord(), serviceRegistry()]), providerId: "https://secondary.example/" },
       ],
-      independenceResolver: () => ({ primaryOrganization: "Org A", secondaryOrganization: "Org B" }),
+      independenceResolver: () => independenceRecordFixture(),
       inventoryId: "inv-digest-1",
       clock: () => 1_700_000_000_000,
     });
@@ -657,7 +671,7 @@ describe("observation → composer integration (fake RPCs)", () => {
         { role: "primary", rpc: serviceRpc(424242, [null, serviceRegistry()]), providerId: "https://primary.example/" },
         { role: "secondary", rpc: serviceRpc(424242, [null, serviceRegistry()]), providerId: "https://secondary.example/" },
       ],
-      independenceResolver: () => ({ primaryOrganization: "Org A", secondaryOrganization: "Org B" }),
+      independenceResolver: () => independenceRecordFixture(),
       inventoryId: "inv-digest-1",
       clock: () => 1_700_000_000_000,
     });
@@ -666,5 +680,40 @@ describe("observation → composer integration (fake RPCs)", () => {
     const withoutVerification = composeClassification({ run: runRes, reconciliation: null, inventory: APPROVED, clock: () => 1_700_000_000_500 });
     expect(withoutVerification.classification).toBe("unverified");
     expect(withoutVerification.reasonCode).toBe("artifact-missing");
+  });
+
+  test("single-provider run (primary only): valid primary absence + verified artifact reconciliation ⇒ unverified/provisional — NEVER confirmed-unclaimed or wallet-without-leaf (§9.1 F2; D6-OD-5)", async () => {
+    // The ACTUAL one-provider observation path: only the primary is passed
+    // to the service (no secondary provider input at all).
+    const runRes = await observeWalletClaimEvidence({
+      config: serviceConfig(),
+      wallet: WALLET,
+      providers: [
+        { role: "primary", rpc: serviceRpc(424242, [null, serviceRegistry()]), providerId: "https://primary.example/" },
+      ],
+      inventoryId: "inv-digest-1",
+      clock: () => 1_700_000_000_000,
+    });
+    const primaryRow = runRes.observations.find((r) => r.role === "primary")!;
+    expect(runRes.observations.length).toBe(1);
+    expect(primaryRow.claimEvidence).toBe("record-absent"); // otherwise-valid primary absence
+    expect(primaryRow.evidenceClass).toBe("authoritative"); // the ROW is authoritative-capable…
+    expect(primaryRow.sharedBatch).toBe(true);
+    expect(runRes.independence).toBeNull(); // no secondary ⇒ no independence question
+
+    // …yet the COMPOSITION with verified reconciliation must stay provisional:
+    const leafPresent = composeClassification({ run: runRes, reconciliation: recon(), inventory: APPROVED, clock: () => 1_700_000_000_500 });
+    expect(leafPresent.classification).toBe("unverified");
+    expect(leafPresent.evidenceClass).toBe("provisional");
+    expect(leafPresent.classification).not.toBe("confirmed-unclaimed");
+    expect(leafPresent.reasonDetail).toContain("§9.1 F2");
+
+    // The wallet-without-leaf row (authoritative absence + verified
+    // reconciliation + leaf absent) is equally unreachable on one provider:
+    const leafAbsent = composeClassification({ run: runRes, reconciliation: recon({ leafPresent: false }), inventory: APPROVED, clock: () => 1_700_000_000_500 });
+    expect(leafAbsent.classification).toBe("unverified");
+    expect(leafAbsent.evidenceClass).toBe("provisional");
+    expect(leafAbsent.classification).not.toBe("wallet-without-leaf");
+    expect(leafAbsent.classification).not.toBe("confirmed-unclaimed");
   });
 });
