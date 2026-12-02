@@ -26,6 +26,28 @@ jobs:
   verify:
     name: typecheck + lint + test + build + audit
     runs-on: ubuntu-latest
+    # D6-3 (GY-D6-SPEC-002 v1.16-draft §18.1 PR 4): the persistence battery's
+    # integration rows (D6-A-4.*/9.*/10.* marked (i)) run against a REAL
+    # PostgreSQL. Each integration test file creates its own per-file database
+    # (bun test runs files in parallel workers; a shared database deadlocks
+    # table-level locks across files).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gy_d6_ci_seed
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Seed database for CREATE DATABASE (per-file databases derive from it).
+      GY_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gy_d6_ci_seed
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
@@ -41,6 +63,9 @@ jobs:
       # Unit battery (bun test, zero new deps): estimator integer economics
       # (FLEET-M1 vectors), six-criteria logic, display formatters. This is
       # the gate that caught the C1 ms-vs-seconds unit bug at introduction.
+      # Since D6-3 it also runs the PostgreSQL persistence/retention
+      # integration battery against the service above (skips visibly, never
+      # silently, when no database is configured).
       - name: Unit tests (bun test)
         run: bun run test
       # next build runs its own tsc pass now that the bypass flag is gone;

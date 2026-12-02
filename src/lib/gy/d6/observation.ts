@@ -232,6 +232,18 @@ export interface D6ObservationDeps {
   /** The inventory version this run observes under (injected; never invented). */
   inventoryId?: string | null;
   clock: () => number;
+  /**
+   * D6-3 §19.1 injection — shared per-attempt probes issued ONCE per
+   * run-attempt by the runner (§19.1 call pattern: 4 shared requests per
+   * attempt, not per wallet). When provided, the observation CONSUMES these
+   * instead of re-issuing; when absent (all D6-2 tests and single-wallet
+   * callers), behavior is exactly as before and probes/genesis checks are
+   * issued per call. The freshness/identity VALIDATION logic is identical on
+   * both paths.
+   */
+  precomputedGenesis?: D6GenesisCheck[];
+  precomputedFreshness?: D6ProviderFreshness[];
+  headLag?: number | null;
 }
 
 /** Provider identity = URL minus credentials (§9.4). */
@@ -403,11 +415,20 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
   }
 
   // ── §9.8 every-run genesis verification (both providers, no cache)
-  const genesisChecks: D6GenesisCheck[] = [];
-  for (const provider of deps.providers) {
-    const previous = deps.previousGenesisHashes?.[provider.role] ?? null;
-    genesisChecks.push(await verifyProviderGenesis(provider.rpc, config.expectedGenesisHash, provider.role, previous));
-  }
+  // D6-3 §19.1: when the runner supplies the shared per-attempt genesis
+  // checks, consume them; otherwise issue them here (unchanged behavior).
+  const genesisChecks: D6GenesisCheck[] = deps.precomputedGenesis
+    ? deps.precomputedGenesis
+    : await Promise.all(
+        deps.providers.map((provider) =>
+          verifyProviderGenesis(
+            provider.rpc,
+            config.expectedGenesisHash,
+            provider.role,
+            deps.previousGenesisHashes?.[provider.role] ?? null,
+          ),
+        ),
+      );
   const genesisByRole = new Map(genesisChecks.map((g) => [g.role, g]));
 
   // Primary genesis failure aborts the run (§9.8/§10.5): zero accepted
@@ -470,18 +491,26 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
   }
 
   // ── §9.3 Measurement 1 — finalized-head probes (back-to-back)
+  // D6-3 §19.1: when the runner supplies the shared per-attempt probes, the
+  // slot values and headLag are consumed as given; otherwise they are issued
+  // here (unchanged behavior).
   const probes = new Map<D6ProviderRole, number | null>();
-  for (const provider of deps.providers) {
-    try {
-      probes.set(provider.role, await provider.rpc.getSlotFinalized());
-    } catch {
-      probes.set(provider.role, null);
+  if (deps.precomputedFreshness) {
+    for (const f of deps.precomputedFreshness) probes.set(f.role, f.probeSlot);
+  } else {
+    for (const provider of deps.providers) {
+      try {
+        probes.set(provider.role, await provider.rpc.getSlotFinalized());
+      } catch {
+        probes.set(provider.role, null);
+      }
     }
   }
   const primaryProbe = probes.get("primary") ?? null;
   const secondaryProbe = probes.get("secondary") ?? null;
-  let headLag: number | null = null;
-  if (primaryProbe !== null && secondaryProbe !== null) {
+  let headLag: number | null =
+    deps.precomputedFreshness ? (deps.headLag ?? null) : null;
+  if (!deps.precomputedFreshness && primaryProbe !== null && secondaryProbe !== null) {
     headLag = Math.abs(primaryProbe - secondaryProbe);
   }
   const freshness: D6ProviderFreshness[] = [];
