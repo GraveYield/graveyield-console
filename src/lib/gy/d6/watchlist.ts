@@ -10,11 +10,56 @@
 //   * the alert history (§13.2 d6_alerts incl. the delivery/ack/escalation
 //     audit columns).
 //
-// SCOPE: data API only. The Console UI projection and inventory suppression
-// are D6-5 (§18.1 PR 6) and are deliberately NOT built here. Chain reads,
-// signers, and mutation paths do not exist in this module.
+// SCOPE: data API only. The Console UI projection itself is the D6-5
+// component (src/components/gy/watchlist.tsx). D6-5 (§14.2) extends this
+// snapshot with the two evidence dimensions SEPARATELY (governing claim
+// observation + governing reconciliation observation), the run's artifact
+// digest + D5-gate reference, and the approved inventory version record —
+// all read-only SELECTs over the same §13.2 schema. Chain reads, signers,
+// and mutation paths do not exist in this module.
 
 import type { Sql } from "postgres";
+
+/** §14.2 — the governing claim-evidence observation, exposed separately. */
+export interface D6WatchlistClaimEvidence {
+  providerId: string;
+  providerRole: string;
+  /** finalized | confirmed (§9.1) */
+  commitment: string;
+  /** authoritative | provisional (only authoritative rows source transitions) */
+  evidenceClass: string;
+  contextSlot: string | null;
+  claimedAtSlot: string | null;
+  claimedAtTs: string | null;
+  claimRecordPda: string | null;
+  claimRecordPresent: boolean | null;
+  recordAnomaly: boolean;
+  recordAnomalyDetail: string | null;
+  observedAt: string;
+}
+
+/** §14.2 — the governing artifact-reconciliation observation, exposed separately. */
+export interface D6WatchlistReconciliationEvidence {
+  providerId: string | null;
+  /** verified | missing | stale | corrupt | mismatch | d5-gated | not-evaluated */
+  artifactStatus: string | null;
+  artifactSha256: string | null;
+  leafPresent: boolean | null;
+  observedAt: string | null;
+}
+
+/** The approved inventory version record the latest run observed under (§13.2). */
+export interface D6WatchlistInventoryVersion {
+  inventoryId: string;
+  version: number;
+  commitSha: string;
+  approverLogin: string;
+  signatureVerified: boolean;
+  approvalReference: string;
+  completenessAttested: boolean;
+  walletCount: number;
+  verifiedAt: string;
+}
 
 export interface D6WatchlistEntry {
   wallet: string;
@@ -28,6 +73,10 @@ export interface D6WatchlistEntry {
   governingContextSlot: string | null;
   composedAt: string;
   runId: string;
+  /** D6-5 (§14.2): the governing claim-evidence observation. */
+  claimEvidenceObservation: D6WatchlistClaimEvidence | null;
+  /** D6-5 (§14.2): the governing artifact-reconciliation observation. */
+  reconciliationObservation: D6WatchlistReconciliationEvidence | null;
 }
 
 export interface D6WatchlistAlert {
@@ -70,6 +119,12 @@ export interface D6WatchlistRunSummary {
   inventoryId: string | null;
   inventoryStatus: string | null;
   artifactStatus: string | null;
+  /** D6-5 (§14.2): the SHA-256 of the artifact the run reconciled against. */
+  artifactSha256: string | null;
+  /** D6-5 (§14.2/§11.5): the owner-recorded D5 acceptance ref the run used. */
+  d5AcceptanceRef: string | null;
+  /** D6-5 (§9.7/F22): the run's recorded freshness assurance level. */
+  freshnessAssurance: string | null;
 }
 
 export interface D6WatchlistDeliveryVisibility {
@@ -108,6 +163,12 @@ export interface D6WatchlistSnapshot {
    * no standing posture row exists (full visibility or none recorded yet).
    */
   deliveryVisibility: D6WatchlistDeliveryVisibility | null;
+  /**
+   * D6-5 (§14.2): the approved inventory version record for the latest run's
+   * inventory_id — version, approving commit, approver, verification result.
+   * null when the run carried no verifiable approved inventory.
+   */
+  inventoryVersion: D6WatchlistInventoryVersion | null;
   generatedAt: string;
   limits: { wallets: number; alerts: number; transitions: number };
 }
@@ -134,12 +195,34 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
       // when a wallet has no authoritative composition yet, its latest
       // provisional row is served labeled provisional (never presented as
       // authoritative — §12.5's "awaiting authoritative confirmation").
+      // D6-5 (§14.2): the governing claim/reconciliation observations are
+      // joined so the UI renders the two evidence dimensions separately
+      // without a second query path.
       const clsRows = await sql`
-        SELECT DISTINCT ON (wallet)
-          wallet, classification, authoritative, claim_evidence, artifact_reconciliation,
-          reason_code, reason_detail, disagreement, governing_context_slot, composed_at, run_id
-        FROM d6_classifications
-        ORDER BY wallet, authoritative DESC, composed_at DESC
+        SELECT DISTINCT ON (c.wallet)
+          c.wallet, c.classification, c.authoritative, c.claim_evidence, c.artifact_reconciliation,
+          c.reason_code, c.reason_detail, c.disagreement, c.governing_context_slot, c.composed_at, c.run_id,
+          oc.provider_id          AS claim_provider_id,
+          oc.provider_role        AS claim_provider_role,
+          oc.commitment           AS claim_commitment,
+          oc.evidence_class       AS claim_evidence_class,
+          oc.context_slot         AS claim_context_slot,
+          oc.claimed_at_slot      AS claim_claimed_at_slot,
+          oc.claimed_at_ts        AS claim_claimed_at_ts,
+          oc.claim_record_pda     AS claim_record_pda,
+          oc.claim_record_present AS claim_record_present,
+          oc.record_anomaly       AS claim_record_anomaly,
+          oc.record_anomaly_detail AS claim_record_anomaly_detail,
+          oc.observed_at          AS claim_observed_at,
+          orv.provider_id         AS recon_provider_id,
+          orv.artifact_status     AS recon_artifact_status,
+          orv.artifact_sha256     AS recon_artifact_sha256,
+          orv.leaf_present        AS recon_leaf_present,
+          orv.observed_at         AS recon_observed_at
+        FROM d6_classifications c
+        LEFT JOIN d6_observations oc ON oc.obs_id = c.claim_obs_id
+        LEFT JOIN d6_observations orv ON orv.obs_id = c.recon_obs_id
+        ORDER BY c.wallet, c.authoritative DESC, c.composed_at DESC
         LIMIT ${walletsLimit}`;
       const wallets: D6WatchlistEntry[] = clsRows.map((r) => ({
         wallet: r.wallet as string,
@@ -156,6 +239,48 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
             : null,
         composedAt: new Date(r.composed_at as Date).toISOString(),
         runId: r.run_id as string,
+        claimEvidenceObservation:
+          r.claim_provider_id === null || r.claim_provider_id === undefined
+            ? null
+            : {
+                providerId: r.claim_provider_id as string,
+                providerRole: r.claim_provider_role as string,
+                commitment: r.claim_commitment as string,
+                evidenceClass: r.claim_evidence_class as string,
+                contextSlot:
+                  r.claim_context_slot !== null && r.claim_context_slot !== undefined
+                    ? String(r.claim_context_slot)
+                    : null,
+                claimedAtSlot:
+                  r.claim_claimed_at_slot !== null && r.claim_claimed_at_slot !== undefined
+                    ? String(r.claim_claimed_at_slot)
+                    : null,
+                claimedAtTs:
+                  r.claim_claimed_at_ts !== null && r.claim_claimed_at_ts !== undefined
+                    ? String(r.claim_claimed_at_ts)
+                    : null,
+                claimRecordPda: (r.claim_record_pda as string | null) ?? null,
+                claimRecordPresent:
+                  r.claim_record_present === null || r.claim_record_present === undefined
+                    ? null
+                    : Boolean(r.claim_record_present),
+                recordAnomaly: Boolean(r.claim_record_anomaly),
+                recordAnomalyDetail: (r.claim_record_anomaly_detail as string | null) ?? null,
+                observedAt: new Date(r.claim_observed_at as Date).toISOString(),
+              },
+        reconciliationObservation:
+          r.recon_observed_at === null || r.recon_observed_at === undefined
+            ? null
+            : {
+                providerId: (r.recon_provider_id as string | null) ?? null,
+                artifactStatus: (r.recon_artifact_status as string | null) ?? null,
+                artifactSha256: (r.recon_artifact_sha256 as string | null) ?? null,
+                leafPresent:
+                  r.recon_leaf_present === null || r.recon_leaf_present === undefined
+                    ? null
+                    : Boolean(r.recon_leaf_present),
+                observedAt: new Date(r.recon_observed_at as Date).toISOString(),
+              },
       }));
 
       const alertRows = await sql`
@@ -202,7 +327,8 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
 
       const runRows = await sql`
         SELECT run_id, run_key, run_kind, started_at, finished_at, outcome, cluster,
-               inventory_id, inventory_status, artifact_status
+               inventory_id, inventory_status, artifact_status, artifact_sha256,
+               d5_acceptance_ref, freshness_assurance
         FROM d6_monitor_runs
         ORDER BY started_at DESC
         LIMIT 1`;
@@ -218,8 +344,38 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
             inventoryId: (runRows[0].inventory_id as string | null) ?? null,
             inventoryStatus: (runRows[0].inventory_status as string | null) ?? null,
             artifactStatus: (runRows[0].artifact_status as string | null) ?? null,
+            artifactSha256: (runRows[0].artifact_sha256 as string | null) ?? null,
+            d5AcceptanceRef: (runRows[0].d5_acceptance_ref as string | null) ?? null,
+            freshnessAssurance: (runRows[0].freshness_assurance as string | null) ?? null,
           }
         : null;
+
+      // D6-5 (§14.2): the approved inventory version record for the latest
+      // run's inventory_id (§13.2 d6_inventory_versions — the verification
+      // result recorded by the owner-commit loader at load time).
+      let inventoryVersion: D6WatchlistInventoryVersion | null = null;
+      if (latestRun?.inventoryId) {
+        const invRows = await sql`
+          SELECT inventory_id, version, commit_sha, approver_login, signature_verified,
+                 approval_reference, completeness_attested, wallet_count, verified_at
+          FROM d6_inventory_versions
+          WHERE inventory_id = ${latestRun.inventoryId}
+          ORDER BY verified_at DESC
+          LIMIT 1`;
+        if (invRows[0]) {
+          inventoryVersion = {
+            inventoryId: invRows[0].inventory_id as string,
+            version: Number(invRows[0].version),
+            commitSha: invRows[0].commit_sha as string,
+            approverLogin: invRows[0].approver_login as string,
+            signatureVerified: Boolean(invRows[0].signature_verified),
+            approvalReference: invRows[0].approval_reference as string,
+            completenessAttested: Boolean(invRows[0].completeness_attested),
+            walletCount: Number(invRows[0].wallet_count),
+            verifiedAt: new Date(invRows[0].verified_at as Date).toISOString(),
+          };
+        }
+      }
 
       // D6-4 (review fix 2; lifecycle review round 3): the persisted
       // delivery-visibility posture from the standing critical configuration
@@ -256,6 +412,7 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
         alerts,
         recentTransitions,
         deliveryVisibility,
+        inventoryVersion,
         generatedAt: new Date().toISOString(),
         limits: { wallets: walletsLimit, alerts: alertsLimit, transitions: transitionsLimit },
       };

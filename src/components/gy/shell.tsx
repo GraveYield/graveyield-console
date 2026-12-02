@@ -18,19 +18,21 @@ import {
   Bot,
   HandCoins,
   FileLock2,
+  Eye,
   LogOut,
   Wallet,
 } from "lucide-react";
 import { ToneBadge } from "./widgets";
 import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive";
 
-export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "protocol";
+export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "watchlist" | "protocol";
 
 export const NAV: { id: ViewId; label: string; icon: React.ElementType; hint: string }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard, hint: "Protocol pulse" },
   { id: "graveyard", label: "Graveyard", icon: Landmark, hint: "Derelict pool explorer" },
   { id: "fleet", label: "Salvor Fleet", icon: Bot, hint: "Live fleet-state ingest" },
   { id: "claims", label: "LP Claims", icon: HandCoins, hint: "Merkle-verified claims" },
+  { id: "watchlist", label: "Salvor Watchlist", icon: Eye, hint: "D6 no-claim monitoring" },
   { id: "protocol", label: "Protocol", icon: FileLock2, hint: "Invariants · config · errors" },
 ];
 

@@ -6,6 +6,7 @@ import { Overview } from "@/components/gy/overview";
 import { Graveyard } from "@/components/gy/graveyard";
 import { Fleet } from "@/components/gy/fleet";
 import { Claims } from "@/components/gy/claims";
+import { Watchlist } from "@/components/gy/watchlist";
 import { Protocol, type IndexerHealthSummary } from "@/components/gy/protocol";
 import {
   EVENT_GENERATOR,
@@ -323,6 +324,7 @@ export default function GraveYieldConsole() {
         />
       )}
       {view === "protocol" && <Protocol snapshotHealth={snapshotHealth} />}
+      {view === "watchlist" && <Watchlist />}
     </Shell>
   );
 }

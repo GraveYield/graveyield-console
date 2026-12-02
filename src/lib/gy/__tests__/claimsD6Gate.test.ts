@@ -793,9 +793,20 @@ describe("D6-1: route composition — GET /api/gy/claims (D6-F01 regression)", (
     const { res, body } = await callRoute(HOLDERS[0]);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
+    // D6-5: the envelope gains ONE machine-readable field — the Salvor
+    // suppression state (§14.1 "reason surfaced"). Every pre-D6-5 key and
+    // convention (200-always, no-store, JSON envelope) is unchanged.
     expect(Object.keys(body).sort()).toEqual(
-      ["artifactState", "dataState", "reason", "reasonCode", "source", "checkedAtUnixMs", "ageMs", "maxAgeMs", "distribution", "onchain", "wallet"].sort(),
+      ["artifactState", "dataState", "reason", "reasonCode", "source", "checkedAtUnixMs", "ageMs", "maxAgeMs", "distribution", "onchain", "wallet", "salvorSuppression"].sort(),
     );
+    // No inventory configured → no suppression scope exists (§8.6 Case C):
+    // the state is served honestly as `missing` with nothing applied.
+    expect(body.salvorSuppression).toMatchObject({
+      status: "missing",
+      suppressionApplied: false,
+      suppressionReasonCode: null,
+      suppressionBasis: null,
+    });
     expect(body.ageMs).toBe(0);
     expect(body.checkedAtUnixMs).toBeGreaterThan(0);
     // Privacy: the per-holder entry set is never served — only the queried wallet's own row.

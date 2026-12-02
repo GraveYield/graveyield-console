@@ -198,3 +198,49 @@ Machine acknowledgment (`delivery_ack_kind = 'http-2xx'`, `delivered_at`) is rec
 ## D7. Tests
 
 `d6Alerts.test.ts` (§12.5 catalog/dedup/priorities; §17.18 machine rows D6-A-18.1/18.2/18.5/18.6/18.7-posture/18.10/18.12; terminal immutability; ack token primitive), `d6AlertDelivery.test.ts` (simulated transports: D6-A-15.1 failover logic, D6-A-15.3 independence rejection, spool unqualified/append-unacknowledged honesty, ladder exhaustion → escalated, retention conversion, replay → `recovered-replayed`, duplicate-class honesty, replay-skip of acknowledged events, §12.5 escalation incl. D6-A-15.14, recovery summary), `d6AlertsPg.test.ts` (PostgreSQL integration: alert rows + dedup, full machine path against the schema, rejected-transition audit entries, human/machine ack separation, escalation scan, streak measurement, watchlist reads, recovery summary, wallet-hook NULL-state rows), `d6WatchlistApi.test.ts` (route-level: fail-closed envelopes, both ack kinds surfaced as distinct fields, ack endpoint disabled/uniform-denial/record/404/400 paths).
+
+---
+
+# Console suppression + watchlist UI (D6-5, §18.1 PR 6)
+
+## E1. What D6-5 adds (scope)
+
+D6-5 completes the Console-side suppression and watchlist experience. ALL changes stay in `graveyield-console` (§15.1); `grave-indexer`, `salvor-bots`, and `graveyield-protocol` are untouched (§15.2–15.4). The monitoring path remains READ-ONLY by construction: no instruction builders, no signers, no transactions, no writes to the chain, no on-chain changes (enforced by the D6-2 boundary test, which still passes).
+
+**Server-side suppression (§14.1 — NOT UI-only hiding).** `GET /api/gy/claims` now loads the approved Salvor inventory BY DIGEST on every request (`src/lib/gy/d6/suppression.ts`; §7.4 fail-closed rules) and, for the queried wallet:
+
+- **Inventory-controlled wallet:** `preparedClaim` is stripped (`null`) with the exact §14.1 note — *"wallet is a governed Salvor watchlist wallet; claim preparation is disabled by P2 monitoring policy. This is a Console-side control, not on-chain enforcement."* This composes with the existing source-kind strip (both apply) and is effective REGARDLESS of `GY_CLAIMS_ACTIONABILITY_GATE`.
+- **Fail closed (D6-OD-10):** when the inventory status is undeterminable (unreadable file, digest mismatch, schema rejection), wallets matched by the LAST KNOWN-GOOD approved digest stay suppressed, with the machine reason (`inventory-undeterminable-lkg-match`) and the honest reason text surfaced; a prepared instruction is never served for an ambiguous wallet. Non-inventory wallets are unchanged (§14.1 item 5).
+- **Scope (§8.6):** with no inventory configured, NO suppression scope exists (Case C) — wallet behavior is unchanged and no suppression is claimed. Wallets never named in an approved inventory are never suppressed as watchlist wallets.
+- **A detected claim is never hidden (F1/§14.3):** suppression touches ONLY `preparedClaim`/`amountNote`; the `claimed` state and its ClaimRecord evidence render at full styling even when artifact reconciliation is unavailable/stale/corrupt/mismatched/d5-gated, plus a separate degraded-reconciliation banner naming the reason.
+- The route envelope gains exactly one machine-readable field, `salvorSuppression` (status, reason, inventory digest/version/count, last-known-good digest + stamp, checked-at stamp, `suppressionApplied`, `suppressionReasonCode`, `suppressionBasis`) — validated fail-closed client-side in `claimsTransport.ts`.
+
+**Approval boundary (§7.2):** the route loads the inventory by digest; the digest pin (`GY_D6_SUPPRESSION_INVENTORY_DIGEST`) is REQUIRED. A digest proves byte identity, never approval — an unpinned or mismatched load is never trusted. Owner-commit verification (§7.2) remains the D6-0 loader's authority for the monitor; the route-side loader additionally ports the D6-0 strict document schema (exact keys, verbatim completeness attestation, duplicate/malformed whole-document rejection, canonical digest).
+
+**Watchlist UI (§14.2/§14.3).** New `Salvor Watchlist` Console view (`src/components/gy/watchlist.tsx`, served from the D6-4 read-only data API — no new endpoints, no polling, manual refresh only):
+
+- the D6 classification per wallet, authoritative vs provisional labeled;
+- the two evidence dimensions SEPARATELY — claim evidence (state, governing slot; the governing observation's commitment/provider/class via the extended reader) and artifact reconciliation (state, digest, leaf presence, D5-gate posture from the run row);
+- inventory version + digest + approver verification record (`d6_inventory_versions`);
+- machine-readable reasons verbatim (`reasonCode`/`reasonDetail`), never paraphrased away;
+- an explicit "as of" stamp on every row and the whole view; a display-level staleness budget (15 min = 3× the D6-OD-2 5-minute cadence) that flags stale data and NEVER presents cached state as current;
+- the six display conditions never conflated (claimed / confirmed-unclaimed / unverified / unavailable / stale / not-yet-indexed — pure derivation in `src/lib/gy/d6/watchlistDisplay.ts`); a claimed row is NEVER downgraded by staleness or degraded reconciliation — it keeps full critical styling with a stale badge;
+- the §16.2 row 9 copy contract: suppression is a Console-side control, NOT on-chain enforcement, and a direct on-chain claim is still detected and alerted;
+- scope-honest wallet lookup: an unknown wallet renders `not-yet-indexed` / outside D6 observation scope (§8.6 Case C) — no classification, coverage, or suppression claim is invented for it.
+
+**Read-only reader extension:** `d6/watchlist.ts` gains read-only SELECT joins (governing claim/reconciliation observations via `claim_obs_id`/`recon_obs_id`; run `artifact_sha256`/`d5_acceptance_ref`/`freshness_assurance`; `d6_inventory_versions` lookup). No schema migration; no write path.
+
+## E2. Honest limitations (reported, not silent)
+
+- The route-side last-known-good inventory set is process-memory (per server instance), disclosed in the payload (`lastKnownGoodInventoryId`/`lastKnownGoodCheckedAtUnixMs`); a fresh instance without a first approved load has no last-known-good set. The durable monitoring record remains PostgreSQL (§13.1).
+- The route-side loader pins the digest but does not re-run the full §7.2 owner-commit verification (that is the D6-0 loader's authority for the monitor); an inventory is approved route-side only when the pinned digest matches exactly, so engineering cannot silently substitute content.
+- The D6 store does not record the stable-pointer TAG (only the artifact digest); the watchlist shows the digest + D5-gate posture, and the pointer tag remains visible on the claims view (source URI `repo@versionedTag`). Recording the tag in `d6_monitor_runs` would be a §13.2 schema change and is left for a reviewed follow-up.
+- The human-acknowledgment UI flow (operator ack against `GY_D6_OPERATOR_ACK_TOKEN`) remains a separate D6-5 follow-up: the credential is owner-supplied and unset, the ack endpoint reports itself disabled, and the watchlist view renders machine vs human acknowledgment as the distinct fields the API serves — no ack UI is shipped in this PR.
+
+## E3. Activation runbook (unchanged boundaries)
+
+`GY_CLAIMS_ACTIONABILITY_GATE` remains OFF. D6-5 deployment + passing acceptance tests is condition 1 of 4 for a future owner-authorized activation (§14.5, D6-OD-13): owner-authorized config change → verifiably approved inventory → artifact identity + D5-gate checks → non-inventory wallet. Nothing in this change turns the gate on, alters production configuration, or restores claim preparation.
+
+## E4. D6-5 tests
+
+`d6Suppression.test.ts` (loader fail-closed matrix: approved/unverifiable/rejected/missing, digest pin, attestation, duplicates, empty list; decision matrix incl. last-known-good match/non-match and Case C; view-strip composition with the gate note; copy contract), `d6Acceptance17x6.test.ts` (route-level §17.6 battery: D6-A-6.1–6.9 executed; 6.10's executable halves — copy contract + never-hidden claimed display — with the local-fork drill and the D6-4 alert halves cited to their batteries), `d6WatchlistDisplay.test.ts` (six-state display derivation, degraded-reconciliation banner, staleness/as-of discipline, snapshot notices, suppression copy). Existing coverage preserved: `claimsD6Gate.test.ts` (D6-A-6.1 intermediate state; envelope test extended for the new `salvorSuppression` field), `d6Alerts.test.ts` (claimed-detection critical alert firing regardless of reconciliation — the alert halves of 6.5/6.6/6.10), `d6ReadOnlyBoundary.test.ts` (read-only guarantees).

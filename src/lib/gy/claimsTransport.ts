@@ -126,6 +126,39 @@ export interface ClaimsTransportPayload extends ClaimsTransport {
   distribution: DistributionPublic | null;
   onchain: ClaimsOnchain | null;
   wallet: WalletClaimViewPayload | null;
+  /**
+   * D6-5 (§14.1): the machine-readable Salvor suppression state — what
+   * inventory was loaded, whether the queried wallet was suppressed, and on
+   * what basis. OPTIONAL in the type (resolver-built payloads predate the
+   * route composition) but the route ALWAYS includes it; the client
+   * validator treats undefined/null as null. Fail-closed validation below;
+   * an object that claims a state it does not carry rejects the WHOLE
+   * payload.
+   */
+  salvorSuppression?: SalvorSuppressionPayloadShape | null;
+}
+
+/**
+ * D6-5 — the suppression state object served by the claims route
+ * (mirrors d6/suppression.SalvorSuppressionPayload). Validated strictly on
+ * hydration: an object that claims a state it does not carry rejects the
+ * WHOLE payload (fail-closed, same discipline as every other half).
+ */
+export interface SalvorSuppressionPayloadShape {
+  status: "approved" | "rejected" | "missing" | "unverifiable";
+  reason: string | null;
+  inventoryId: string | null;
+  inventoryVersion: number | null;
+  walletCount: number | null;
+  lastKnownGoodInventoryId: string | null;
+  lastKnownGoodCheckedAtUnixMs: number | null;
+  checkedAtUnixMs: number;
+  suppressionApplied: boolean;
+  suppressionReasonCode:
+    | "inventory-controlled"
+    | "inventory-undeterminable-lkg-match"
+    | null;
+  suppressionBasis: "current-inventory" | "last-known-good" | null;
 }
 
 /** Honest data-state mapping — single source of truth for UI badges. */
@@ -300,8 +333,89 @@ function validateDistribution(d: unknown): DistributionPublic {
   };
 }
 
-function validateWalletClaim(w: unknown): WalletClaimViewPayload {
-  if (!isObj(w)) throw new Error("wallet must be an object");
+/**
+ * D6-5 — strict client-side validation of the route's `salvorSuppression`
+ * state. Honesty invariants: `suppressionApplied: true` REQUIRES a machine
+ * reason code and a basis; an approved inventory REQUIRES a digest; and an
+ * "applied" suppression while `status === "missing"` is dishonest (no
+ * approved inventory ⇒ no suppression scope, §8.6 Case C). Any violation
+ * rejects the WHOLE payload (fail-closed, like every other half).
+ */
+function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
+  if (!isObj(v)) throw new Error("salvorSuppression must be an object");
+  const STATUSES = ["approved", "rejected", "missing", "unverifiable"] as const;
+  if (typeof v.status !== "string" || !STATUSES.includes(v.status as "approved")) {
+    throw new Error("salvorSuppression.status invalid");
+  }
+  const status = v.status as SalvorSuppressionPayloadShape["status"];
+  const reason = v.reason === null ? null : optStr(v.reason);
+  if (reason === undefined) throw new Error("salvorSuppression.reason must be null or a string");
+  const inventoryId = v.inventoryId === null ? null : optStr(v.inventoryId);
+  if (inventoryId === undefined) throw new Error("salvorSuppression.inventoryId must be null or a string");
+  if (status === "approved" && (inventoryId === null || inventoryId.length !== 64)) {
+    throw new Error("an approved inventory must carry its canonical digest");
+  }
+  if ((status === "unverifiable" || status === "rejected") && reason === null) {
+    throw new Error(`a ${status} inventory must carry its honest reason`);
+  }
+  const inventoryVersion =
+    v.inventoryVersion === null || v.inventoryVersion === undefined ? null : optFinite(v.inventoryVersion);
+  if (inventoryVersion === undefined) throw new Error("salvorSuppression.inventoryVersion invalid");
+  const walletCount =
+    v.walletCount === null || v.walletCount === undefined ? null : optFinite(v.walletCount);
+  if (walletCount === undefined) throw new Error("salvorSuppression.walletCount invalid");
+  const lkgId = v.lastKnownGoodInventoryId === null ? null : optStr(v.lastKnownGoodInventoryId);
+  if (lkgId === undefined) throw new Error("salvorSuppression.lastKnownGoodInventoryId must be null or a string");
+  const lkgAt =
+    v.lastKnownGoodCheckedAtUnixMs === null || v.lastKnownGoodCheckedAtUnixMs === undefined
+      ? null
+      : optFinite(v.lastKnownGoodCheckedAtUnixMs);
+  if (lkgAt === undefined) throw new Error("salvorSuppression.lastKnownGoodCheckedAtUnixMs invalid");
+  const checkedAtUnixMs = optFinite(v.checkedAtUnixMs);
+  if (checkedAtUnixMs === null || checkedAtUnixMs <= 0) {
+    throw new Error("salvorSuppression.checkedAtUnixMs must be a positive unix ms");
+  }
+  if (typeof v.suppressionApplied !== "boolean") throw new Error("salvorSuppression.suppressionApplied must be a boolean");
+  const REASONS = ["inventory-controlled", "inventory-undeterminable-lkg-match"] as const;
+  const reasonCode =
+    v.suppressionReasonCode === null ? null : (v.suppressionReasonCode as SalvorSuppressionPayloadShape["suppressionReasonCode"]);
+  if (reasonCode !== null && !REASONS.includes(reasonCode)) {
+    throw new Error("salvorSuppression.suppressionReasonCode invalid");
+  }
+  const BASIS = ["current-inventory", "last-known-good"] as const;
+  const basis =
+    v.suppressionBasis === null ? null : (v.suppressionBasis as SalvorSuppressionPayloadShape["suppressionBasis"]);
+  if (basis !== null && !BASIS.includes(basis)) {
+    throw new Error("salvorSuppression.suppressionBasis invalid");
+  }
+  if (v.suppressionApplied !== (reasonCode !== null)) {
+    throw new Error("salvorSuppression honesty violation: applied ⇔ a machine reason code exists");
+  }
+  if (v.suppressionApplied !== (basis !== null)) {
+    throw new Error("salvorSuppression honesty violation: applied ⇔ a basis exists");
+  }
+  if (reasonCode === "inventory-controlled" && status !== "approved") {
+    throw new Error("inventory-controlled suppression requires an approved inventory load");
+  }
+  if (reasonCode === "inventory-undeterminable-lkg-match" && (lkgId === null || status === "missing")) {
+    throw new Error("last-known-good suppression requires a last-known-good digest and a non-missing inventory status");
+  }
+  return {
+    status,
+    reason,
+    inventoryId,
+    inventoryVersion,
+    walletCount,
+    lastKnownGoodInventoryId: lkgId,
+    lastKnownGoodCheckedAtUnixMs: lkgAt,
+    checkedAtUnixMs,
+    suppressionApplied: v.suppressionApplied,
+    suppressionReasonCode: reasonCode,
+    suppressionBasis: basis,
+  };
+}
+
+function validateWalletClaim(w: unknown): WalletClaimViewPayload {  if (!isObj(w)) throw new Error("wallet must be an object");
   if (typeof w.wallet !== "string" || w.wallet.length < 32) throw new Error("wallet.wallet invalid");
   if (typeof w.poolAddress !== "string") throw new Error("wallet.poolAddress must be a string (may be empty)");
   if (w.claimRecordPda !== null && w.claimRecordPda !== undefined && typeof w.claimRecordPda !== "string") {
@@ -501,6 +615,10 @@ function hydrateClaimsPayloadInner(json: unknown, nowMs: number): ClaimsTranspor
   // (live RPC), so they may still ride along. Either half being
   // present-but-invalid poisons the whole envelope (fail-closed — a
   // half-broken payload is not data).
+  // D6-5: the suppression state is validated in BOTH paths — it is an
+  // independent data plane too (an inventory verdict rides even when the
+  // artifact is missing/corrupt).
+  const salvorSuppression = validateOptStrict(json.salvorSuppression, validateSalvorSuppression);
   if (artifactState === "missing" || artifactState === "corrupt") {
     if (json.distribution !== null && json.distribution !== undefined) throw new Error("payload rejected by the client-side gate");
     const mcWallet = validateOptStrict(json.wallet, validateWalletClaim);
@@ -517,6 +635,7 @@ function hydrateClaimsPayloadInner(json: unknown, nowMs: number): ClaimsTranspor
       distribution: null,
       onchain: validateOptStrict(json.onchain, validateOnchain),
       wallet: mcWallet,
+      salvorSuppression,
     };
   }
 
@@ -546,6 +665,7 @@ function hydrateClaimsPayloadInner(json: unknown, nowMs: number): ClaimsTranspor
     distribution,
     onchain: validateOptStrict(json.onchain, validateOnchain),
     wallet,
+    salvorSuppression,
   };
 }
 
