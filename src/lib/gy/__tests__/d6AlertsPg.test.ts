@@ -638,6 +638,74 @@ describeIf("d6 alerts — PostgreSQL integration (§13.2 d6_alerts)", () => {
     await engine3.close();
   });
 
+  test("review round 5 (PG): an EXPLICIT owner acceptance survives degraded → full → degraded recurrence and continues to suppress the mandatory escalation regime (never inferred, never reset)", async () => {
+    const renotifyCount = async (): Promise<number> => {
+      const rows = await store.sql`SELECT count(*)::int AS n FROM d6_alerts WHERE alert_key LIKE ${"escalation-notify:configuration:delivery-visibility:%"}`;
+      return rows[0].n as number;
+    };
+
+    // Phase 1: degraded posture — the standing row is born.
+    const engine1 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    await engine1.enforceDeliveryConfiguration(new Date(18_000));
+    expect((await alerts.getAlertByKey("configuration:delivery-visibility"))!.payload).toMatchObject({ delivery_visibility: "degraded", resolved: false, od27_single_path_accepted: false });
+    await engine1.close();
+
+    // An EXPLICIT owner acceptance is recorded on the standing posture
+    // record (D6-OD-27). The test provides it explicitly — generation NEVER
+    // writes true and nothing here infers it.
+    const accepted = (await alerts.getAlertByKey("configuration:delivery-visibility"))!;
+    await alerts.updateAlertPosture("configuration:delivery-visibility", {
+      message: accepted!.message,
+      payload: { ...(accepted!.payload as Record<string, unknown>), od27_single_path_accepted: true },
+      at: new Date(18_500),
+    });
+
+    // Phase 2: degraded → full — the row is RESOLVED and the acceptance
+    // record SURVIVES recovery (round 5: the resolve branch never resets it).
+    const engine2 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://a.example/hook", secondaryWebhookUrl: "https://b.example/hook", independenceRef: "owner-ref", pingUrl: null, spoolRef: null },
+      independenceResolver: async () => ({
+        primary: { organization: "org-a", administrativeControl: "admin-a", upstreamInfrastructure: "upstream-a", upstreamDisclosure: "disclosed", sharedDependencies: [] },
+        secondary: { organization: "org-b", administrativeControl: "admin-b", upstreamInfrastructure: "upstream-b", upstreamDisclosure: "disclosed", sharedDependencies: [] },
+      }),
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const res = await engine2.enforceDeliveryConfiguration(new Date(19_000));
+    expect(res.deliveryVisibility).toBe("full");
+    expect(res.detail).toContain("RESOLVED");
+    expect((await alerts.getAlertByKey("configuration:delivery-visibility"))!.payload).toMatchObject({ delivery_visibility: "full", resolved: true, od27_single_path_accepted: true });
+    await engine2.close();
+
+    // Phase 3: the condition RECURS — the acceptance is STILL preserved and
+    // the mandatory escalation regime stays SUPPRESSED.
+    const engine3 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const recurred = await engine3.enforceDeliveryConfiguration(new Date(20_000));
+    expect(recurred.alertKey).toBe("configuration:delivery-visibility");
+    expect((await alerts.getAlertByKey("configuration:delivery-visibility"))!.payload).toMatchObject({ delivery_visibility: "degraded", resolved: false, od27_single_path_accepted: true });
+    expect(await renotifyCount()).toBe(0); // acceptance suppresses the regime
+    await engine3.close();
+
+    const engine4 = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const pipeline4 = createD6AlertPipeline({ store: alerts, delivery: engine4 });
+    await pipeline4.processTick(new Date(21_000));
+    await pipeline4.processTick(new Date(22_000));
+    expect(await renotifyCount()).toBe(0); // still suppressed after delivery passes
+    await engine4.close();
+  });
+
   test("review round 3 (PG): alerts persisted while NO primary existed become deliverable when a primary is configured — never stranded", async () => {
     const ins = await alerts.insertAlert(alertFixture("claimed:PG:6", { createdAt: new Date(10_000) }));
     const engine1 = createD6AlertDelivery({

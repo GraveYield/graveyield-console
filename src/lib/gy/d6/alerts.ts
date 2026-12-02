@@ -1420,9 +1420,10 @@ export interface D6AlertDeliveryEngine {
    * Owner acceptance of single-path operation is NEVER inferred: the only
    * accepted terminus is an explicit owner record (payload
    * `od27_single_path_accepted: true`, which generation NEVER writes — a
-   * pre-existing explicit record is preserved verbatim). Absent such a
-   * record the escalated posture persists, including past any human
-   * acknowledgment (review round 4).
+   * pre-existing explicit record is preserved verbatim through posture
+   * updates AND through the degraded → full resolution, review round 5).
+   * Absent such a record the escalated posture persists, including past any
+   * human acknowledgment (review round 4).
    */
   enforceDeliveryConfiguration(now: Date): Promise<{
     inserted: boolean;
@@ -2110,7 +2111,13 @@ export function createD6AlertDelivery(deps: D6AlertDeliveryDeps): D6AlertDeliver
               resolved: true,
               resolved_at: nowIso,
               resolution_detail: "independent secondary delivery configured AND qualified — standing configuration alert resolved (D6-OD-27 posture satisfied)",
-              od27_single_path_accepted: false,
+              // An explicit owner acceptance record is PRESERVED through
+              // recovery — resolution never resets it (review round 5: the
+              // round-3 resolve branch hard-wrote false, erasing a recorded
+              // acceptance so a later recurrence could not honor it). The
+              // flag is only ever true via an explicit owner record; it is
+              // never written true by generation and never inferred.
+              od27_single_path_accepted: prev.od27_single_path_accepted === true,
               posture_history: [...history, { at: nowIso, event: "resolved", from_visibility: prev.delivery_visibility ?? null, to_visibility: "full" }],
             },
             at: now,

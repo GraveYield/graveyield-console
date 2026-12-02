@@ -1113,6 +1113,75 @@ describe("d6 alert delivery — review round 3: D6-OD-27 standing-alert lifecycl
     await engine3.close();
   });
 
+  test("an EXPLICIT owner acceptance survives degraded → full → degraded recurrence and continues to suppress the mandatory escalation regime (never inferred, never reset)", async () => {
+    const store = memoryAlertStore();
+    const renotifyCount = () =>
+      [...store.rows.values()].filter((r) => r.alertKey.startsWith("escalation-notify:configuration:delivery-visibility:")).length;
+
+    // Phase 1: degraded posture — the standing row is born (escalated from
+    // birth, machine not yet quieted so no per-delivery artifact yet).
+    const engine1 = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      qualification: { ...degradedQual },
+    });
+    await engine1.enforceDeliveryConfiguration(nowAt(1_000));
+    expect((await store.getAlertByKey(standingKey))!.payload).toMatchObject({ delivery_visibility: "degraded", resolved: false, od27_single_path_accepted: false });
+    await engine1.close();
+
+    // An EXPLICIT owner acceptance is recorded on the standing posture
+    // record (D6-OD-27). The test provides it explicitly — generation NEVER
+    // writes true and nothing here infers it.
+    const accepted = (await store.getAlertByKey(standingKey))!;
+    await store.updateAlertPosture(standingKey, {
+      message: accepted.message,
+      payload: { ...(accepted.payload as Record<string, unknown>), od27_single_path_accepted: true },
+      at: nowAt(1_500),
+    });
+
+    // Phase 2: degraded → full — the row is RESOLVED and the acceptance
+    // record SURVIVES recovery (round 5: the resolve branch never resets it).
+    const engine2 = createD6AlertDelivery({
+      sink: sinkConfig({
+        primaryWebhookUrl: "https://p.example/hook",
+        secondaryWebhookUrl: "https://s.example/hook",
+        independenceRef: "ref-indep",
+      }),
+      store,
+      qualification: { ...fullQual },
+    });
+    const res = await engine2.enforceDeliveryConfiguration(nowAt(2_000));
+    expect(res.detail).toContain("RESOLVED");
+    expect((await store.getAlertByKey(standingKey))!.payload).toMatchObject({ delivery_visibility: "full", resolved: true, od27_single_path_accepted: true });
+    await engine2.close();
+
+    // Phase 3: the condition RECURS — the acceptance is STILL preserved and
+    // the mandatory escalation regime stays SUPPRESSED: no escalation
+    // artifacts on the recurrence pass or on any delivery pass after it.
+    const engine3 = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      qualification: { ...degradedQual },
+    });
+    const recurred = await engine3.enforceDeliveryConfiguration(nowAt(3_000));
+    expect(recurred.alertKey).toBe(standingKey);
+    expect((await store.getAlertByKey(standingKey))!.payload).toMatchObject({ delivery_visibility: "degraded", resolved: false, od27_single_path_accepted: true });
+    expect(renotifyCount()).toBe(0); // acceptance suppresses the regime
+    await engine3.close();
+
+    const engine4 = createD6AlertDelivery({
+      sink: sinkConfig({ primaryWebhookUrl: "https://p.example/hook" }),
+      store,
+      fetchImpl: fetchStub(() => ({ status: 200 })).impl,
+      qualification: { ...degradedQual },
+    });
+    const pipeline4 = createD6AlertPipeline({ store, delivery: engine4 });
+    await pipeline4.processTick(nowAt(4_000));
+    await pipeline4.processTick(nowAt(5_000));
+    expect(renotifyCount()).toBe(0); // still suppressed after delivery passes
+    await engine4.close();
+  });
+
   test("late primary configuration: alerts stranded at 'persisted' (no destination at persist time) become deliverable when a primary is configured", async () => {
     const store = memoryAlertStore();
     const engine1 = createD6AlertDelivery({ sink: sinkConfig(), store });
