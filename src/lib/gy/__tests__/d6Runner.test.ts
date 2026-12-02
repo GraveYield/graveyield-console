@@ -64,7 +64,7 @@ function observationConfig(): D6ObservationConfig {
 
 /** Stub RPC. `failFirst` makes getMultipleAccounts throw once (per provider)
  * to drive the retry ladder. All calls are counted (D6-A-16.1). */
-function stubRpc(opts: { failBatchFirst?: boolean } = {}): D6Rpc & { counts: { genesis: number; probes: number; batches: number } } {
+function stubRpc(opts: { failBatchFirst?: boolean; failEveryBatch?: boolean } = {}): D6Rpc & { counts: { genesis: number; probes: number; batches: number } } {
   let genesis = 0;
   let probes = 0;
   let batches = 0;
@@ -81,6 +81,9 @@ function stubRpc(opts: { failBatchFirst?: boolean } = {}): D6Rpc & { counts: { g
     },
     async getMultipleAccountsFinalized(_keys: string[], _minContextSlot: number) {
       batches += 1;
+      if (opts.failEveryBatch) {
+        throw new Error("simulated provider outage (every batch)");
+      }
       if (opts.failBatchFirst && !failed) {
         failed = true;
         throw new Error("simulated provider outage");
@@ -117,7 +120,8 @@ function inventoryProvider(wallets: string[], approved = true): D6InventoryProvi
 }
 
 interface RecordedRun { registration: D6RunRegistration; completion: D6RunCompletion | null; writes: D6WalletWriteInput[] }
-function fakeStore(opts: { unhealthy?: boolean } = {}): D6Store & { recorded: Map<string, RecordedRun> } {
+function fakeStore(opts: { unhealthy?: boolean; onDemandUsedToday?: number; failWallet?: string; failCompleteRun?: boolean } = {}): D6Store & { recorded: Map<string, RecordedRun> } {
+  const onDemandUsedToday = opts.onDemandUsedToday ?? 0;
   const recorded = new Map<string, RecordedRun>();
   return {
     recorded,
@@ -129,10 +133,12 @@ function fakeStore(opts: { unhealthy?: boolean } = {}): D6Store & { recorded: Ma
       return { runId: reg.runId, alreadyPresent: false };
     },
     async completeRun(runId: string, completion: D6RunCompletion) {
+      if (opts.failCompleteRun) throw new Error("simulated completeRun failure");
       for (const r of recorded.values()) if (r.registration.runId === runId) r.completion = completion;
     },
     async persistWalletEvidence(input: D6WalletWriteInput): Promise<D6WalletWriteResult> {
       if (opts.unhealthy) throw new Error("store unhealthy");
+      if (opts.failWallet === input.wallet) throw new Error(`simulated wallet-unit failure for ${input.wallet}`);
       const run = [...recorded.values()].find((r) => r.registration.runId === input.runId);
       run?.writes.push(input);
       return {
@@ -151,6 +157,9 @@ function fakeStore(opts: { unhealthy?: boolean } = {}): D6Store & { recorded: Ma
     },
     async incompleteRuns() {
       return [];
+    },
+    async onDemandRunsSince() {
+      return onDemandUsedToday;
     },
     async lastCompletedScheduledRun() {
       return null;
@@ -280,31 +289,76 @@ describe("d6 runner — lifecycle (D6-A-4.1/4.12/4.16/4.20 postures)", () => {
     expect(store.recorded.get(first.runKey)!.writes.length).toBe(1);
   });
 
-  test("D6-A-4.20 posture: store unavailable ⇒ NO DB write is attempted, an OOB store-unavailable event is emitted, and the heartbeat still fires", async () => {
+  test("correction 2 / D6-A-4.20: store unavailable ⇒ OOB store-unavailable event WITHOUT any DB write, and the read-only claim-evidence observation CONTINUES", async () => {
+    const rpc = stubRpc();
     const store = fakeStore({ unhealthy: true });
     const health = healthStub();
+    const observed: string[] = [];
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
-    const result = await runD6Tick(deps({ store, health, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) }));
+    const ws = [wallet(1), wallet(2)];
+    const result = await runD6Tick(deps({
+      store, health, config: cfg, providers: providers(rpc),
+      inventoryProvider: inventoryProvider(ws),
+      onWalletObserved: (r) => observed.push(r.wallet),
+    }));
     expect(result.status).toBe("store-unavailable");
-    expect(result.detail).toMatch(/no DB write attempted/);
-    // No run row, no wallet unit — the outage marker is never written into the
-    // unavailable store (§12.8).
+    expect(result.detail).toMatch(/read-only claim-evidence observation continued/);
+    expect(result.detail).toMatch(/NO database write attempted/);
+    // The observation CONTINUED: every inventory wallet was observed (§12.1
+    // degraded-mode table), through the coordinated RPC surface.
+    expect(observed.sort()).toEqual([...ws].sort());
+    expect(result.walletResults.map((w) => w.wallet).sort()).toEqual([...ws].sort());
+    expect(result.walletResults.every((w) => w.persisted === false)).toBeTrue();
+    expect(result.requestCounts.perWallet).toBe(2 * ws.length);
+    expect(rpc.counts.batches).toBe(2 * ws.length);
+    // NO database write is attempted: no run row, no wallet unit (the outage
+    // marker is never written into the unavailable store, §12.8).
     expect(store.recorded.size).toBe(0);
     // The OOB event went through the health emitter, not the store.
     const evt = health.events.find((e) => e.type === "event");
     expect(evt).toBeDefined();
     expect((evt as Record<string, unknown>).kind).toBe("store-unavailable");
     expect((evt as Record<string, unknown>).priority).toBe("critical");
-    // §12.8 mechanism 4: the heartbeat fired regardless of store state.
-    expect(health.pings).toBe(1);
+    // The database health state reflects the ACTUAL outage (finding 6).
+    expect(health.snapshot().database).toBe("unavailable");
+    // Correction 6: NO heartbeat on a failed tick — a failing runner stops
+    // pinging so the external dead-man's switch detects it (§12.8).
+    expect(health.pings).toBe(0);
+    expect(result.heartbeat.accepted).toBeFalse();
   });
 
-  test("D6-A-4.16 posture: the dead-man's-switch ping fires at every completed tick (liveness only)", async () => {
+  test("correction 2: on-demand during a store outage refuses — the daily cap is unverifiable without the store (fail closed)", async () => {
+    const store = fakeStore({ unhealthy: true });
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({ store, config: cfg, kind: "on_demand", scope: wallet(1), providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) }));
+    expect(result.status).toBe("store-unavailable");
+    expect(result.detail).toMatch(/daily cap is unverifiable/);
+    expect(store.recorded.size).toBe(0);
+  });
+
+  test("D6-A-4.16 posture: the dead-man's-switch ping fires ONLY after a SUCCESSFUL tick (correction 6)", async () => {
     const store = fakeStore();
     const health = healthStub();
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
-    await runD6Tick(deps({ store, health, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) }));
+    const result = await runD6Tick(deps({ store, health, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) }));
+    expect(result.outcome).toBe("completed");
     expect(health.pings).toBe(1);
+    // The heartbeat carries the completed run's identity (liveness metadata).
+    const ping = health.events.find((e) => e.type === "ping");
+    expect((ping as Record<string, unknown>).run_id).toBe(result.runId);
+    // The scheduler health state comes from the ACTUAL outcome (finding 6).
+    expect(health.snapshot().scheduler).toBe("healthy");
+    // RPC provider health from actual outcomes (finding 6).
+    const snap = health.snapshot();
+    expect(Object.keys(snap.rpcProviders).length).toBe(2);
+    expect(Object.values(snap.rpcProviders).every((v) => v === "healthy")).toBeTrue();
+  });
+
+  test("correction 6: health snapshot defaults are the honest un-proved states — never healthy", () => {
+    const snap = createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } }).snapshot();
+    expect(snap.scheduler).toBe("stale");
+    expect(snap.database).toBe("unavailable");
+    expect(snap.retention).toBe("idle");
   });
 
   test("§12.5 coverage rule: an unapproved inventory halts the run as inventory-rejected — never reduced coverage", async () => {
@@ -384,5 +438,156 @@ describe("d6 runner — configuration disclosure and fail-closed postures", () =
 
   test("run-key minute bucketing matches the §12.4 format", () => {
     expect(d6RunKey("scheduled", 1_700_000_000_000, "inv")).toBe("scheduled:28333333:inv");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Correction 1 — provider request coordination enforced THROUGH the runner
+// ---------------------------------------------------------------------------
+
+describe("d6 runner — §19.3 request coordination is enforced through the tick (correction 1)", () => {
+  test("every RPC request is admission-controlled: in-flight slots are released on completion AND on failure (no leaks through the runner)", async () => {
+    const coord = createLocalOnlyCoordination();
+    // Failure path: the provider fails every batched read → attempts fail →
+    // ladder exhausts; every reserved slot must STILL be released (positive
+    // termination evidence on the failure path).
+    const failingRpc = stubRpc({ failEveryBatch: true });
+    const store = fakeStore();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store, config: cfg, coordination: coord,
+      providers: providers(failingRpc),
+      inventoryProvider: inventoryProvider([wallet(1), wallet(2)]),
+    }));
+    expect(result.outcome).toBe("retry-exhausted");
+    // No leaked in-flight slots after a fully failed run.
+    expect(coord.countInFlight("https://primary.example/rpc")).toBe(0);
+    expect(coord.countInFlight("https://secondary.example/rpc")).toBe(0);
+    // Completion path: a healthy run also leaks nothing.
+    const coord2 = createLocalOnlyCoordination();
+    const okRpc = stubRpc();
+    await runD6Tick(deps({
+      store: fakeStore(), config: cfg, coordination: coord2,
+      providers: providers(okRpc),
+      inventoryProvider: inventoryProvider([wallet(3)]),
+    }));
+    expect(coord2.countInFlight("https://primary.example/rpc")).toBe(0);
+    await coord.close();
+    await coord2.close();
+  });
+
+  test("the provider window budget is enforced BEFORE requests are issued: requests beyond the usable runtime budget are refused (D6-A-16.22 posture)", async () => {
+    // quota 3 / factor 1.5 ⇒ usable budget 2 per 60 s window. Attempt 1's
+    // shared probes (1 genesis + 1 probe per provider) consume the entire
+    // budget; every per-wallet batched read must then be REFUSED at admission
+    // — the provider must never see request 3 in that window.
+    const env = {
+      GY_D6_DATABASE_URL: "postgresql://db/gy",
+      GY_D6_COORDINATION_MODE: "local-only",
+      GY_D6_CAPACITY_MAX_INVENTORY: "10",
+      GY_D6_PROVIDER_QUOTA_PER_SECOND: "3",
+      GY_D6_PROVIDER_SAFETY_FACTOR: "1.5",
+      GY_D6_PROVIDER_WINDOW_MS: "60000",
+    };
+    const cfg = loadD6RunnerConfig(env, { ok: true, config: observationConfig() }, "test");
+    if (!cfg.ok) throw new Error(cfg.errors.join("; "));
+    const rpc = stubRpc();
+    const store = fakeStore();
+    const result = await runD6Tick(deps({
+      store, config: cfg.config, providers: providers(rpc),
+      inventoryProvider: inventoryProvider([wallet(1)]),
+    }));
+    // The read beyond the budget was refused (retry ladder exhausts on the
+    // frozen clock — the window never frees).
+    expect(result.outcome).toBe("retry-exhausted");
+    // EXACTLY the budgeted requests hit the provider: 1 genesis + 1 probe per
+    // provider (attempt 1 only — every later request is refused at admission,
+    // including the shared probes of attempts 2–5).
+    expect(rpc.counts.genesis).toBe(2);
+    expect(rpc.counts.probes).toBe(2);
+    expect(rpc.counts.batches).toBe(0);
+    // The refusal is recorded as honest failed-read evidence, never hidden.
+    const writes = store.recorded.get(result.runKey)?.writes ?? [];
+    expect(writes[0].observations.every((o) => o.responseStatus === "error")).toBeTrue();
+  });
+
+  test("correction 1: the on-demand daily cap (D6-OD-19/28) is enforced through the runner", async () => {
+    const store = fakeStore({ onDemandUsedToday: 60 }); // cap = 60
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store, config: cfg, kind: "on_demand", scope: wallet(1),
+      providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
+    }));
+    expect(result.status).toBe("refused-on-demand-cap");
+    expect(result.detail).toMatch(/daily cap reached \(60 ≥ 60/);
+    expect(store.recorded.size).toBe(0);
+    // Under the cap: the run proceeds.
+    const store2 = fakeStore({ onDemandUsedToday: 59 });
+    const result2 = await runD6Tick(deps({
+      store: store2, config: cfg, kind: "on_demand", scope: wallet(1),
+      providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
+    }));
+    expect(result2.outcome).toBe("completed");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Correction 5 — wallet failure isolation, run-state recording, lease cleanup
+// ---------------------------------------------------------------------------
+
+describe("d6 runner — wallet isolation and guaranteed cleanup (correction 5)", () => {
+  test("a failed wallet transaction does not abort unrelated wallets; the affected wallet and run are recorded as incomplete", async () => {
+    const ws = [wallet(1), wallet(2), wallet(3)];
+    const store = fakeStore({ failWallet: ws[1] });
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store, health, config: cfg, providers: providers(stubRpc()),
+      inventoryProvider: inventoryProvider(ws),
+    }));
+    // Unrelated wallets were persisted.
+    const run = store.recorded.get(result.runKey)!;
+    const persistedWallets = new Set(run.writes.flatMap((w) => w.observations.map((o) => o.wallet)));
+    expect(persistedWallets.has(ws[0])).toBeTrue();
+    expect(persistedWallets.has(ws[2])).toBeTrue();
+    expect(persistedWallets.has(ws[1])).toBeFalse();
+    // The affected wallet is recorded, honestly, in the tick result.
+    const failed = result.walletResults.find((w) => w.wallet === ws[1]);
+    expect(failed?.persisted).toBeFalse();
+    expect(failed?.error).toMatch(/simulated wallet-unit failure/);
+    // The run is recorded as incomplete ('aborted') with the affected wallets named.
+    expect(result.outcome).toBe("aborted");
+    expect(run.completion?.outcome).toBe("aborted");
+    expect(run.completion?.errorSummary).toMatch(new RegExp(ws[1].slice(0, 8)));
+    expect(run.completion?.errorSummary).toMatch(/run incomplete/);
+    // The failure was surfaced as a health event (never silent).
+    const evt = health.events.find((e) => e.type === "event" && (e as Record<string, unknown>).kind === "incomplete-runs");
+    expect(evt).toBeDefined();
+  });
+
+  test("an exception during the run lifecycle records the run aborted and still releases the run lease (finally-guaranteed cleanup)", async () => {
+    const coord = createLocalOnlyCoordination();
+    // Occupy nothing beforehand; after the failed tick the scheduled lease
+    // must be FREE again (a new scheduled run admits).
+    const store = fakeStore({ failCompleteRun: true });
+    // Force an exception late in the lifecycle: inventory rejection calls
+    // completeRun — make THAT throw; the catch records aborted (best effort,
+    // also failing) and the finally releases the lease.
+    const health = healthStub();
+    const cfg = runnerConfig({ capacityMaxInventory: 10 });
+    const result = await runD6Tick(deps({
+      store, health, config: cfg, coordination: coord,
+      providers: providers(stubRpc()),
+      inventoryProvider: inventoryProvider([wallet(1)], false), // inventory-missing ⇒ completeRun path
+    }));
+    expect(result.status).toBe("failed");
+    expect(result.outcome).toBe("aborted");
+    // Lease cleanup is guaranteed despite the exception path.
+    const reAdmit = await coord.admitRun({ kind: "scheduled", minuteBucket: Math.floor(1_700_000_000_000 / 60_000) + 5, instanceId: "next" }, cfg.coordination);
+    expect(reAdmit.admitted).toBeTrue();
+    // The failure was emitted out of band (run-failed).
+    const evt = health.events.find((e) => e.type === "event" && (e as Record<string, unknown>).kind === "run-failed");
+    expect(evt).toBeDefined();
+    await coord.close();
   });
 });

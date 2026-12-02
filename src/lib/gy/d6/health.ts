@@ -70,7 +70,8 @@ export type D6HealthEventKind =
   | "incomplete-runs"
   | "retention-archival-failure"
   | "configuration"
-  | "run-gap";
+  | "run-gap"
+  | "run-failed";
 
 export type D6HealthPriority = "info" | "warning" | "high" | "critical";
 
@@ -118,11 +119,23 @@ export interface D6HealthSinkConfig {
 export interface D6HealthEmitter {
   /** Emit an event through mechanisms 1–3. NEVER touches the database. */
   emit(event: D6HealthEvent): Promise<D6HealthDeliveryAttemptResult>;
-  /** Dead-man's-switch ping — completed tick liveness, regardless of store
-   * state (§12.8 mechanism 4). Returns whether the ping was ACCEPTED (2xx);
-   * acceptance proves liveness only. */
+  /** Dead-man's-switch ping — completed-tick liveness ONLY (§12.8 mechanism
+   * 4). The CALLER decides when a ping is due: pings follow SUCCESSFUL tick
+   * completion, so a failing runner stops pinging and the external monitor
+   * detects it. Acceptance proves liveness only, never delivery. */
   ping(metadata: Record<string, unknown>): Promise<{ accepted: boolean; detail: string }>;
   snapshot(): D6HealthSnapshot;
+  /**
+   * Component-state inputs (finding 6): the snapshot NEVER hardcodes healthy
+   * states — every component state comes from an observed outcome via these
+   * setters. Defaults before any observation are the honest unknown/unproved
+   * states, never "healthy".
+   */
+  setScheduler(state: D6SchedulerHealth): void;
+  setDatabase(state: D6DatabaseHealth): void;
+  setRpcProvider(providerId: string, state: D6ProviderHealth): void;
+  setIncompleteRuns(count: number, runKeys: string[]): void;
+  setRetention(state: D6RetentionHealth): void;
   close(): Promise<void>;
 }
 
@@ -195,6 +208,19 @@ export function createD6HealthEmitter(deps: D6HealthDeps): D6HealthEmitter {
         : `evt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
   const spool = deps.spool ?? unqualifiedSpool(deps.config.spoolRef);
   const retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+
+  // Component states — initialized to the honest un-proved states, NEVER to
+  // "healthy" (finding 6): scheduler 'stale' (no successful tick observed
+  // yet), database 'unavailable' (unprobed), no RPC providers observed,
+  // retention 'idle' (no job has run). Runners update these from actual
+  // outcomes after each tick.
+  const componentState = {
+    scheduler: "stale" as D6SchedulerHealth,
+    database: "unavailable" as D6DatabaseHealth,
+    rpcProviders: {} as Record<string, D6ProviderHealth>,
+    incompleteRuns: { count: 0, runKeys: [] as string[] },
+    retention: "idle" as D6RetentionHealth,
+  };
 
   // Events whose delivery did not complete: they remain recorded in-memory
   // for the process lifetime ONLY (this is NOT a durable spool — local
@@ -325,15 +351,31 @@ export function createD6HealthEmitter(deps: D6HealthDeps): D6HealthEmitter {
       return { accepted: res.ok, detail: res.detail };
     },
 
+    setScheduler(state) {
+      componentState.scheduler = state;
+    },
+    setDatabase(state) {
+      componentState.database = state;
+    },
+    setRpcProvider(providerId, state) {
+      componentState.rpcProviders[providerId] = state;
+    },
+    setIncompleteRuns(count, runKeys) {
+      componentState.incompleteRuns = { count, runKeys };
+    },
+    setRetention(state) {
+      componentState.retention = state;
+    },
+
     snapshot(): D6HealthSnapshot {
       const now = clock();
       return {
-        scheduler: "healthy", // the fact this snapshot executes proves a live process; staleness is judged by the external monitor
-        database: "healthy", // caller updates on probe results (setDatabaseUnavailable in runner)
-        rpcProviders: {},
-        incompleteRuns: { count: 0, runKeys: [] },
+        scheduler: componentState.scheduler,
+        database: componentState.database,
+        rpcProviders: { ...componentState.rpcProviders },
+        incompleteRuns: { ...componentState.incompleteRuns },
         coordination: deps.coordinationHealth?.() ?? "unqualified",
-        retention: "idle",
+        retention: componentState.retention,
         deliveryVisibility:
           deps.config.primaryWebhookUrl && deps.config.secondaryWebhookUrl && deps.config.independenceRef
             ? "full"

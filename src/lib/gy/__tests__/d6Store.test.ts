@@ -103,6 +103,7 @@ function makeCls(over: Partial<D6ClassificationInsert> & { runId: string; wallet
     reasonDetail: null,
     claimObsIndex: 0,
     reconObsIndex: null,
+    governingAttemptNo: 1,
     disagreement: false,
     disagreementDetail: null,
     governingContextSlot: 1000n,
@@ -562,6 +563,81 @@ describeIf("d6 store — PostgreSQL persistence (D6-A-4.*, D6-A-9.*)", () => {
     const tr = await store.sql`SELECT new_classification, detection_latency_seconds FROM d6_state_transitions WHERE wallet = ${w}`;
     expect(tr[0].new_classification).toBe("claimed");
     expect(tr[0].detection_latency_seconds).toBe(0); // 500 ms composed ⇒ 0 floor… computed end−start
+  });
+
+  test("correction 3: a failed provisional attempt 1 does NOT invalidate a successful authoritative attempt 2 — the transition is admitted (real writer)", async () => {
+    const w = walletFromSeed(13);
+    const runId1 = "1a666666-6666-4666-9666-666666666666";
+    const runId2 = "1a777777-7777-4777-9777-777777777777";
+    await registerTestRun("scheduled:13a:t", runId1);
+    await registerTestRun("scheduled:13b:t", runId2);
+    // Run 1: authoritative confirmed-unclaimed at slot 2000.
+    await store.persistWalletEvidence({
+      runId: runId1,
+      wallet: w,
+      purpose: "scheduled",
+      observations: [makeObs({ runId: runId1, wallet: w, contextSlot: 2000n })],
+      classification: makeCls({ runId: runId1, wallet: w, governingContextSlot: 2000n, governingAttemptNo: 1 }),
+      transition: { wallet: w, poolAddress: "pool", cluster: "devnet", inventoryId: "inv-1", newClassification: "confirmed-unclaimed", newReasonCode: null, claimedRecordSlot: null, claimedAtTsSec: null, composedAtMs: 1_700_000_000_000, recordedFrom: "scheduled" },
+    });
+    // Run 2: attempt 1 FAILS (provisional, NULL context) and attempt 2 succeeds
+    // authoritatively at slot 2100. ALL attempt rows persist (audit), but the
+    // transition eligibility is evaluated against the GOVERNING attempt only.
+    const result = await store.persistWalletEvidence({
+      runId: runId2,
+      wallet: w,
+      purpose: "scheduled",
+      observations: [
+        makeObs({ runId: runId2, wallet: w, attemptNo: 1, evidenceClass: "provisional", responseStatus: "error", errorCode: "rpc-timeout", contextSlot: null }),
+        makeObs({ runId: runId2, wallet: w, attemptNo: 2, contextSlot: 2100n }),
+      ],
+      classification: makeCls({ runId: runId2, wallet: w, classification: "wallet-without-leaf", governingContextSlot: 2100n, governingAttemptNo: 2, claimObsIndex: 1 }),
+      transition: { wallet: w, poolAddress: "pool", cluster: "devnet", inventoryId: "inv-1", newClassification: "wallet-without-leaf", newReasonCode: null, claimedRecordSlot: null, claimedAtTsSec: null, composedAtMs: 1_700_000_100_000, recordedFrom: "scheduled" },
+    });
+    // ALL attempt evidence persists for audit (D6-A-4.3).
+    const obsCount = await store.sql`SELECT count(*)::int AS n FROM d6_observations WHERE run_id = ${runId2}`;
+    expect(obsCount[0].n).toBe(2);
+    // The successful authoritative retry DOES source the transition.
+    expect(result.transitionInserted).toBeTrue();
+    expect(result.transitionRefusal).toBeNull();
+    const trs = await store.sql`SELECT new_classification FROM d6_state_transitions WHERE wallet = ${w} ORDER BY transition_id`;
+    expect(trs.map((t) => t.new_classification)).toEqual(["confirmed-unclaimed", "wallet-without-leaf"]);
+  });
+
+  test("correction 4: positive ClaimRecord evidence at a LOWER slot — claim_obs_id references the record-present row, never the higher-slot absence row", async () => {
+    const w = walletFromSeed(14);
+    const runId = "1a888888-8888-4888-9888-888888888888";
+    await registerTestRun("scheduled:14:t", runId);
+    // Primary: record-PRESENT at slot 100 (lower). Secondary: record-ABSENT at
+    // slot 200 (higher). The classification stands on the positive evidence
+    // (§9.4/F19/F25), so claim_obs_id must reference the PRIMARY row.
+    await store.persistWalletEvidence({
+      runId,
+      wallet: w,
+      purpose: "scheduled",
+      observations: [
+        makeObs({ runId, wallet: w, providerRole: "primary", providerId: "https://a", contextSlot: 100n, claimRecordPresent: true, claimRecordPda: "Pda111111111111111111111111111111111111111", claimRecordData: { amountLamports: "0", anomalies: [] }, claimedAtSlot: 42n, claimedAtTs: 1_700_000_000n }),
+        makeObs({ runId, wallet: w, providerRole: "secondary", providerId: "https://b", contextSlot: 200n, claimRecordPresent: false, evidenceClass: "provisional" }),
+      ],
+      classification: makeCls({ runId, wallet: w, classification: "claimed", claimEvidence: "record-present", governingContextSlot: 200n, governingAttemptNo: 1, claimObsIndex: 0, reconObsIndex: 1 }),
+      transition: { wallet: w, poolAddress: "pool", cluster: "devnet", inventoryId: "inv-1", newClassification: "claimed", newReasonCode: null, claimedRecordSlot: 42n, claimedAtTsSec: 1_700_000_000n, composedAtMs: 1_700_000_000_500, recordedFrom: "scheduled" },
+    });
+    // claim_obs_id → the observation that actually CONTAINS the ClaimRecord.
+    const cls = await store.sql`
+      SELECT c.claim_obs_id, c.recon_obs_id, o1.claim_record_present AS claim_row_has_record, o1.context_slot AS claim_slot,
+             o2.claim_record_present AS recon_row_has_record, o2.context_slot AS recon_slot
+      FROM d6_classifications c
+      LEFT JOIN d6_observations o1 ON o1.obs_id = c.claim_obs_id
+      LEFT JOIN d6_observations o2 ON o2.obs_id = c.recon_obs_id
+      WHERE c.run_id = ${runId}`;
+    expect(cls[0].claim_row_has_record).toBeTrue(); // the record-present row
+    expect(cls[0].claim_slot).toBe("100"); // the LOWER slot — not slot-selected
+    // The counter-evidence row is preserved separately (recon governor +
+    // per-row disagreement/context facts), never erased.
+    expect(cls[0].recon_row_has_record).toBeFalse();
+    expect(cls[0].recon_slot).toBe("200");
+    const rows = await store.sql`SELECT provider_role, context_slot, claim_record_present, evidence_class FROM d6_observations WHERE run_id = ${runId} ORDER BY context_slot`;
+    expect(rows.length).toBe(2); // both rows persist in full
   });
 
   test("retention log is append-only and never deleted (F21)", async () => {

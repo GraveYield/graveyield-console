@@ -150,6 +150,13 @@ export interface D6ClassificationInsert {
    */
   claimObsIndex: number | null;
   reconObsIndex: number | null;
+  /**
+   * The attempt whose observations ACTUALLY support this classification
+   * (finding 3): transition eligibility is evaluated against the governing
+   * attempt's rows only — a failed/provisional EARLIER attempt is preserved
+   * as honest audit evidence but never poisons a later authoritative retry.
+   */
+  governingAttemptNo: number | null;
   disagreement: boolean;
   disagreementDetail: Record<string, unknown> | null;
   governingContextSlot: bigint | null;
@@ -280,10 +287,21 @@ function transitionRefusal(
   // authoritative transition; D6-A-9.4: stale rows never feed composition;
   // a composition with NO governing slot against an accepted slot likewise
   // cannot order itself.
-  const feedingInvalid = input.observations.some(
-    (o, i) =>
-      o.contextSlot === null || o.evidenceClass === "provisional" || staleMarks[i],
-  );
+  //
+  // Finding 3: eligibility is evaluated against the observations that
+  // ACTUALLY support the final classification — the governing attempt's
+  // rows. A failed or provisional EARLIER attempt is preserved as honest
+  // audit evidence but does NOT invalidate a later successful authoritative
+  // retry (which re-satisfied every authoritative requirement, F2).
+  const govRows =
+    cls.governingAttemptNo === null
+      ? []
+      : input.observations.filter((o) => o.attemptNo === cls.governingAttemptNo);
+  if (govRows.length === 0) return "stale-or-null-context";
+  const feedingInvalid = govRows.some((o) => {
+    const idx = input.observations.indexOf(o);
+    return o.contextSlot === null || o.evidenceClass === "provisional" || staleMarks[idx];
+  });
   if (feedingInvalid || (pre.acceptedContextSlot !== null && governing === null)) {
     return "stale-or-null-context";
   }
@@ -332,6 +350,8 @@ export interface D6Store {
   walletPreState(wallet: string): Promise<D6WalletPreState>;
   /** §12.3 restart recovery: run-row gap analysis inputs. */
   incompleteRuns(olderThanMs: number, now: Date): Promise<Array<{ runId: string; runKey: string; startedAt: Date }>>;
+  /** D6-OD-19/28 on-demand daily cap: on-demand runs started since `dayStart` (store-backed → cross-instance). */
+  onDemandRunsSince(dayStart: Date): Promise<number>;
   lastCompletedScheduledRun(): Promise<{ finishedAt: Date; outcome: string } | null>;
   /** Store-unavailable detection probe (§12.8 hierarchy row 1). */
   ping(): Promise<void>;
@@ -627,6 +647,13 @@ export function createD6Store(url: string, options: D6StoreOptions = {}): D6Stor
         WHERE outcome = 'running' AND started_at < ${new Date(now.getTime() - olderThanMs)}
         ORDER BY started_at`;
       return rows.map((r) => ({ runId: r.run_id, runKey: r.run_key, startedAt: r.started_at }));
+    },
+
+    async onDemandRunsSince(dayStart): Promise<number> {
+      const rows = await sql`
+        SELECT count(*)::text AS n FROM d6_monitor_runs
+        WHERE run_kind = 'on_demand' AND started_at >= ${dayStart}`;
+      return rows[0] ? Number(rows[0].n) : 0;
     },
 
     async lastCompletedScheduledRun() {

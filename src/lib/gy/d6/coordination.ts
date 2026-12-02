@@ -70,10 +70,14 @@ export interface D6CoordinationPoint {
   releaseRun(leaseId: string, generation: number): Promise<void>;
   /**
    * Atomic reserve-before-issue of a per-provider REQUEST (both dimensions,
-   * F27-B v1.8). Returns a reservation with a generation number; fails closed
-   * when the coordination point is unavailable.
+   * F27-B v1.8). The caller MUST supply the enforced limits: the in-flight
+   * per-provider cap and the window budget (usable runtime budget = recorded
+   * quota ÷ approved safety factor, F27-A). The request is REFUSED — before
+   * any bytes hit the wire — when either limit is exhausted (fail closed,
+   * D6-A-16.22). Fails closed entirely when the coordination point is
+   * unavailable.
    */
-  reserveRequest(providerId: string, instanceId: string): Promise<RequestReservation>;
+  reserveRequest(providerId: string, instanceId: string, limits: RequestLimits): Promise<RequestReserveResult>;
   /**
    * Release Dimension A (in-flight) — REQUIREMENT: the caller supplies
    * positive client-side termination evidence (a locally confirmed terminal
@@ -85,12 +89,27 @@ export interface D6CoordinationPoint {
   renewLease(reservation: RequestReservation): Promise<{ renewed: boolean; generation: number }>;
   /** Window-debit read side (Dimension B): debits inside the current window. */
   countWindowDebits(providerId: string, nowMs: number, windowMs: number): number;
+  /** In-flight read side (Dimension A): currently held per-provider slots. */
+  countInFlight(providerId: string): number;
   /** Recovery scan: expired leases whose operations have NO termination evidence. */
   recoverExpired(nowMs: number): Promise<RecoveryEntry[]>;
   /** Health surface: coordination point availability. */
   health(): Promise<"qualified" | "local-only" | "unavailable">;
   close(): Promise<void>;
 }
+
+/** Enforced limits a caller must bind to every request reservation. */
+export interface RequestLimits {
+  /** Per-provider in-flight slot cap (§19.3 instantaneous bound). */
+  maxInFlight: number;
+  /** Usable runtime budget per window (quota ÷ approved factor, F27-A); null = OD-31 outstanding ⇒ daily-envelope-only, per-second check disabled and flagged. */
+  windowBudget: number | null;
+  windowMs: number;
+}
+
+export type RequestReserveResult =
+  | { reserved: true; reservation: RequestReservation }
+  | { reserved: false; reason: "in-flight-cap" | "window-budget" };
 
 export interface RequestReservation {
   reservationId: string;
@@ -138,6 +157,7 @@ interface InFlightReservation extends RequestReservation {
   instanceId: string;
   /** Positive client-side termination evidence, when recorded (F27-B v1.10). */
   termination: { kind: "completed" | "failed"; detail: string; atMs: number; generation: number } | null;
+  inFlight: boolean; // Dimension A slot held until release with termination evidence
 }
 
 export function createLocalOnlyCoordination(clock: () => number = Date.now): D6CoordinationPoint {
@@ -184,8 +204,24 @@ export function createLocalOnlyCoordination(clock: () => number = Date.now): D6C
       runLeases.delete(leaseId);
     },
 
-    async reserveRequest(providerId, instanceId): Promise<RequestReservation> {
+    async reserveRequest(providerId, instanceId, limits): Promise<RequestReserveResult> {
       const now = clock();
+      // Dimension A: the in-flight per-provider cap is enforced BEFORE any
+      // byte is issued (D6-A-16.22 — no request admitted beyond the limits).
+      const heldNow = [...inFlight.values()].filter(
+        (r) => r.providerId === providerId && r.inFlight,
+      ).length;
+      if (heldNow >= limits.maxInFlight) return { reserved: false, reason: "in-flight-cap" };
+      // Dimension B: window budget (usable runtime budget, F27-A). null =
+      // OD-31 outstanding ⇒ per-second check disabled (daily-envelope-only
+      // safe default; the disabled state is disclosed at configuration load).
+      if (limits.windowBudget !== null) {
+        const debits = (windowDebits.get(providerId) ?? []).filter(
+          (d) => now - d.atMs < limits.windowMs,
+        );
+        windowDebits.set(providerId, debits);
+        if (debits.length >= limits.windowBudget) return { reserved: false, reason: "window-budget" };
+      }
       const id = nextId("res");
       const reservation: InFlightReservation = {
         reservationId: id,
@@ -196,12 +232,13 @@ export function createLocalOnlyCoordination(clock: () => number = Date.now): D6C
         windowDebit: { atMs: now },
         instanceId,
         termination: null,
+        inFlight: true,
       };
       inFlight.set(id, reservation);
       const debits = windowDebits.get(providerId) ?? [];
       debits.push({ atMs: now });
       windowDebits.set(providerId, debits);
-      return reservation;
+      return { reserved: true, reservation };
     },
 
     async releaseInFlight(reservation, evidence): Promise<void> {
@@ -213,7 +250,8 @@ export function createLocalOnlyCoordination(clock: () => number = Date.now): D6C
       // refused (fencing).
       if (res.generation !== reservation.generation) return;
       res.termination = { ...evidence, atMs: clock(), generation: res.generation };
-      inFlight.delete(reservation.reservationId);
+      res.inFlight = false; // Dimension A released; the record (with its
+      // termination evidence) is retained for the audit/recovery trail.
       // Dimension B: the window debit REMAINS consumed until the window
       // expires — no refund here, ever.
     },
@@ -254,6 +292,10 @@ export function createLocalOnlyCoordination(clock: () => number = Date.now): D6C
     countWindowDebits(providerId: string, nowMs: number, windowMs: number): number {
       const debits = windowDebits.get(providerId) ?? [];
       return debits.filter((d) => nowMs - d.atMs < windowMs).length;
+    },
+
+    countInFlight(providerId: string): number {
+      return [...inFlight.values()].filter((r) => r.providerId === providerId && r.inFlight).length;
     },
 
     async close(): Promise<void> {

@@ -41,7 +41,6 @@
 // (D6-A-10.5).
 
 import { createHash } from "node:crypto";
-import { randomUUID } from "node:crypto";
 import postgres, { type Sql } from "postgres";
 
 // ---------------------------------------------------------------------------
@@ -114,30 +113,109 @@ export function unqualifiedArchiveDestination(reason: string): ArchiveDestinatio
 // Redaction screening BEFORE publication (owner-attached safeguard 1+2)
 // ---------------------------------------------------------------------------
 
+/**
+ * Confidential-material patterns. URL-embedded credentials and token-shaped
+ * values are FLAGGED wherever they appear (they should already have been
+ * removed by the class-specific redaction below — a flag after redaction
+ * means the redaction failed and the batch is refused, fail closed).
+ * Hex-key material is flagged ONLY in fields that are NOT digest-shaped:
+ * legitimate SHA-256 digests (artifact_sha256, content digests, manifest
+ * hashes) are exactly 64 hex characters and are legitimate archive content.
+ */
 const SECRET_PATTERNS: Array<[string, RegExp]> = [
   ["postgresql credentials in URL", /postgres(?:ql)?:\/\/[^\/\s:]+:[^@\/\s]+@/i],
   ["URL-embedded credentials", /[a-z][a-z0-9+.-]*:\/\/[^\/\s:]+:[^@\/\s]+@/i],
-  ["base58 private-key material (Solana JSON keypair)", /\[\s*\"?\d{1,3}\"?\s*,\s*\"?\d{1,3}\"?[\s\S]{200,}\]/],
-  ["hex private key (64+ hex chars)", /\b[0-9a-f]{64,}\b/i],
   ["bearer/token-shaped values", /\b(sk_|ghp_|github_pat_|Bearer\s)[A-Za-z0-9_\-]{8,}/],
 ];
 
+/** Keys whose 64+-hex values are legitimate digests, never private keys. */
+const DIGEST_KEY_PATTERN = /(sha|digest|hash|checksum|manifest|ref|archive)/i;
+
+/** Fields where the §13.4 class-specific redaction applies before publication. */
+const REDACTION_FIELDS = new Set([
+  "error_summary",
+  "error_detail",
+  "errorDetail",
+  "reason_detail",
+  "reasonDetail",
+  "detail",
+  "message",
+]);
+
+const REDACTIONS: Array<[RegExp, string]> = [
+  [/postgres(?:ql)?:\/\/[^\/\s:]+:[^@\/\s]+@[^\/\s\"]*/gi, "[redacted:credentials]"],
+  [/[a-z][a-z0-9+.-]*:\/\/[^\/\s:]+:[^@\/\s]+@[^\/\s\"]*/gi, "[redacted:credentials]"],
+  [/\b(sk_|ghp_|github_pat_)[A-Za-z0-9_\-]{8,}/g, "[redacted:token]"],
+];
+
 /**
- * Screen serialized archive lines BEFORE publication. Any match fails the
- * batch (fail closed — the affected rows stay pinned and the failure is
- * logged); nothing is silently redacted-and-published, because deciding what
- * redaction preserves evidentiary meaning is a per-class decision that
- * belongs to the owner-approved evidence-class definitions. The ARCHIVE
- * CONTAINS NO SECRETS by construction, not by after-the-fact removal.
+ * §13.4 / ODR §3.3 class-specific redaction, applied BEFORE serialization:
+ * within the designated free-text fields of each row, credential-bearing
+ * values are replaced with explicit redaction markers. Digest fields are
+ * NEVER touched (they are legitimate evidence identity). Redaction is
+ * field-scoped by evidence class — the screening below remains the
+ * fail-closed backstop for anything outside the redacted classes.
+ */
+export function redactArchiveRow(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (typeof value === "string" && REDACTION_FIELDS.has(key)) {
+      let v = value;
+      for (const [re, marker] of REDACTIONS) v = v.replace(re, marker);
+      out[key] = v;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Screen serialized archive lines BEFORE publication (fail-closed backstop
+ * behind the class-specific redaction). Each line is parsed and walked so a
+ * value's FIELD NAME protects it: a 64-hex string in a digest-shaped field
+ * (sha256, content digest, manifest hash) is legitimate evidence identity;
+ * the same string in any other field is private-key material and refuses the
+ * batch. Credential URLs and token-shaped values are flagged wherever they
+ * appear. Nothing is silently removed here — a flagged batch is refused
+ * whole and its rows stay pinned.
  */
 export function screenForSecrets(batch: ArchiveBatch): { ok: boolean; findings: string[] } {
   const text = new TextDecoder().decode(batch.bytes);
   const findings: string[] = [];
-  for (const [name, re] of SECRET_PATTERNS) {
-    const m = text.match(re);
-    if (m) findings.push(name);
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  for (const line of lines) {
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      findings.push("unparseable archive line (refusing rather than publishing unverifiable bytes)");
+      continue;
+    }
+    walk(row, null, findings);
   }
   return { ok: findings.length === 0, findings };
+}
+
+function walk(node: unknown, key: string | null, findings: string[]): void {
+  if (Array.isArray(node)) {
+    for (const v of node) walk(v, key, findings);
+    return;
+  }
+  if (node !== null && typeof node === "object") {
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) walk(v, k, findings);
+    return;
+  }
+  if (typeof node !== "string") return;
+  const value = node;
+  for (const [name, re] of SECRET_PATTERNS) {
+    if (re.test(value)) findings.push(`${name}${key ? ` (field ${key})` : ""}`);
+  }
+  // Hex private-key material — EXCEPT in digest-shaped fields (finding 8:
+  // legitimate SHA-256 digests are exactly 64 hex characters).
+  if (key !== null && !DIGEST_KEY_PATTERN.test(key) && /\b[0-9a-f]{64,}\b/i.test(value)) {
+    findings.push(`hex private-key material (field ${key})`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +400,19 @@ export function defaultRetentionQueries(sql: Sql) {
   };
 }
 
+/**
+ * Finding 7 — stable batch identity: a deterministic UUID derived from the
+ * entity and its sorted row ids (SHA-256 → UUID layout). The same set of
+ * rows maps to the same batch identity in every cycle, in every process, so
+ * the `d6_retention_log` resume check (archive+verify recorded ⇒ skip
+ * re-publish, proceed to delete) actually matches after an interruption.
+ */
+export function deterministicBatchId(entity: D6RetentionEntity, ids: string[]): string {
+  const digest = createHash("sha256").update(`${entity}:${[...ids].sort().join(",")}`).digest("hex");
+  const h = digest.slice(0, 32);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 // ---------------------------------------------------------------------------
 // The retention executor
 // ---------------------------------------------------------------------------
@@ -421,7 +512,13 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
       for (const { entity, batchIds } of plan) {
         for (const ids of batchIds) {
           if (ids.length === 0) continue;
-          const batchId = randomUUID();
+          // Finding 7: the batch identity is STABLE — a deterministic
+          // function of the entity and its row ids, not a fresh UUID per
+          // attempt. An interrupted archive/verify/delete cycle therefore
+          // RESUMES under the same identity on the next cycle (the resume
+          // check matches) instead of republishing the same evidence as a
+          // new batch.
+          const batchId = deterministicBatchId(entity, ids);
           results.push(await this.processBatch(batchId, entity, ids));
         }
       }
@@ -459,10 +556,15 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           if (!config.archive.qualified) {
             throw new Error("archive destination unqualified (owner Arweave configuration outstanding, D6-OD-8/9) — rows stay pinned");
           }
-          const rows = await this.exportRows(entity, deletable);
-          if (rows.length !== deletable.length) {
-            throw new Error(`export row count mismatch for ${entity}: expected ${deletable.length}, got ${rows.length}`);
+          const rawRows = await this.exportRows(entity, deletable);
+          if (rawRows.length !== deletable.length) {
+            throw new Error(`export row count mismatch for ${entity}: expected ${deletable.length}, got ${rawRows.length}`);
           }
+          // §13.4/ODR §3.3: class-specific redaction BEFORE serialization —
+          // designated free-text fields are scrubbed of credential material;
+          // digest fields are never touched. The screening below remains the
+          // fail-closed backstop.
+          const rows = rawRows.map(redactArchiveRow);
           const batch = buildArchiveBatch(entity, rows, batchId, clock());
           // Owner-attached safeguard: screen BEFORE publication.
           const screen = screenForSecrets(batch);
@@ -498,9 +600,12 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           archiveRef = null; // recovered from a previous cycle's verified log
         }
 
-        // DELETE — one transaction per batch, in dependency order enforced by
-        // the plan; ON DELETE RESTRICT aborts the batch on any missed
-        // reference (fail-safe, D6-A-10.3/4.11).
+        // DELETE + AUDIT — ONE transaction (finding 7): the deletion record
+        // commits atomically with the deletion, so there is no window in
+        // which rows are gone but the audit log does not say so. ON DELETE
+        // RESTRICT aborts the batch on any missed reference (fail-safe,
+        // D6-A-10.3/4.11); a failure in the audit insert rolls the deletion
+        // back too.
         await sql.begin(async (tx) => {
           const placeholders = deletable.map((_, i) => `$${i + 1}`).join(",");
           const idParams = [...deletable];
@@ -515,9 +620,13 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           } else {
             await tx.unsafe(`DELETE FROM d6_monitor_runs WHERE run_id::text IN (${placeholders})`, idParams);
           }
+          await tx.unsafe(
+            `INSERT INTO d6_retention_log (batch_id, action, entity, row_count, archive_ref, error_detail, logged_at)
+             VALUES ($1::uuid, 'delete', $2, $3, $4, NULL, $5)`,
+            [batchId, entity, deletable.length, archiveRef, new Date(clock())],
+          );
         });
         result.deleted = deletable.length;
-        await logAction(batchId, "delete", entity, deletable.length, archiveRef, null);
         return result;
       } catch (e) {
         const detail = e instanceof Error ? e.message : String(e);

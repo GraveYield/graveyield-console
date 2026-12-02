@@ -15,6 +15,8 @@ import {
   buildArchiveBatch,
   createD6RetentionExecutor,
   defaultRetentionQueries,
+  deterministicBatchId,
+  redactArchiveRow,
   planRetentionCycle,
   screenForSecrets,
   unqualifiedArchiveDestination,
@@ -101,21 +103,42 @@ describe("d6 retention — NDJSON archive manifest integrity (§13.4)", () => {
   });
 });
 
-describe("d6 retention — owner-attached safeguard: no secrets in the public archive (ODR §3.3)", () => {
-  test("screening FAILS a batch containing credential material — nothing is published", () => {
-    const batch = buildArchiveBatch("d6_monitor_runs", [
-      { run_id: "r1", error_summary: "connection failed for postgresql://user:sup3rsecret@db.example/gy" },
-    ], "batch-2", 1_000);
-    const screen = screenForSecrets(batch);
-    expect(screen.ok).toBeFalse();
-    expect(screen.findings.join("; ")).toMatch(/credential/);
+describe("d6 retention — owner-attached safeguards: redaction + screening (ODR §3.3, correction 8)", () => {
+  test("legitimate SHA-256 digest fields are NEVER flagged as private-key material", () => {
+    const batch = buildArchiveBatch("d6_observations", [
+      { obs_id: 1, artifact_sha256: "a".repeat(64), manifest_digest: "b".repeat(64), archive_ref: "c".repeat(64) },
+    ], "batch-digests", 1_000);
+    expect(screenForSecrets(batch).ok).toBeTrue();
   });
 
-  test("screening fails token-shaped material (provider keys, GitHub PATs)", () => {
+  test("the same 64-hex string OUTSIDE a digest-shaped field is still flagged (fail closed)", () => {
+    const batch = buildArchiveBatch("d6_monitor_runs", [
+      { run_id: "r1", note: "d".repeat(64) },
+    ], "batch-hex", 1_000);
+    const screen = screenForSecrets(batch);
+    expect(screen.ok).toBeFalse();
+    expect(screen.findings.join("; ")).toMatch(/hex private-key material/);
+  });
+
+  test("class-specific redaction scrubs designated free-text fields BEFORE publication — the batch then passes screening", () => {
+    const secret = "postgresql://user:sup3rsecret@db.example/gy";
+    const rows = [{ run_id: "r1", error_summary: `connection failed for ${secret}`, outcome: "aborted" }];
+    const redacted = rows.map(redactArchiveRow);
+    // The secret is GONE from the redacted field; a marker stands in its place.
+    expect(JSON.stringify(redacted)).not.toContain("sup3rsecret");
+    expect(redacted[0].error_summary).toContain("[redacted:credentials]");
+    expect(redacted[0].outcome).toBe("aborted"); // untouched fields unchanged
+    const batch = buildArchiveBatch("d6_monitor_runs", redacted, "batch-redact", 1_000);
+    expect(screenForSecrets(batch).ok).toBeTrue();
+  });
+
+  test("material OUTSIDE the redaction-class fields is never silently redacted — screening refuses the batch", () => {
     const batch = buildArchiveBatch("d6_monitor_runs", [
       { run_id: "r2", trigger_context: { note: "github_pat_11ABCDEFghijklmnopqrstuv1234" } },
     ], "batch-3", 1_000);
-    expect(screenForSecrets(batch).ok).toBeFalse();
+    const screen = screenForSecrets(batch);
+    expect(screen.ok).toBeFalse();
+    expect(screen.findings.join("; ")).toMatch(/token-shaped/);
   });
 
   test("clean evidence batches pass screening", () => {
@@ -374,6 +397,86 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       new TextDecoder().decode(b).split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>),
     );
     expect(archived.some((l) => String(l.transition_id) === trId)).toBeTrue();
+  });
+
+  test("correction 7: interruption AFTER archive+verify, BEFORE delete — recovery on the next cycle under the STABLE batch identity republishes nothing", async () => {
+    const wallet = "Wallet777777777777777777777777777777777777777";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const archive = memoryArchive();
+    const q = defaultRetentionQueries(store.sql);
+    const batchId = deterministicBatchId("d6_state_transitions", [trId]);
+    // Simulate the interruption: archive + verify were recorded, then the
+    // process died before the delete transaction.
+    await store.sql`INSERT INTO d6_retention_log (batch_id, action, entity, row_count, archive_ref, error_detail, logged_at)
+                    VALUES (${batchId}, 'archive', 'd6_state_transitions', 1, NULL, NULL, now())`;
+    await store.sql`INSERT INTO d6_retention_log (batch_id, action, entity, row_count, archive_ref, error_detail, logged_at)
+                    VALUES (${batchId}, 'verify', 'd6_state_transitions', 1, 'memory://interrupted#abc', NULL, now())`;
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+    });
+    const results = await exec.runCycle();
+    const transitionResult = results.find((r) => r.entity === "d6_state_transitions");
+    // The interrupted batch is RESUMED (not republished as a new batch):
+    expect(transitionResult?.deleted).toBe(1);
+    // The transitions batch was NEVER re-published (the verified archive from
+    // before the interruption was reused). The WITHIN-CYCLE cascade still
+    // legitimately archives the descendants the deletion unpinned
+    // (classifications → observations → runs = 3 batches).
+    expect(archive.refs.has(batchId)).toBeFalse();
+    expect(archive.refs.size).toBe(3);
+    // The audit trail shows the pre-interruption archive/verify plus the
+    // resumed delete under the SAME stable batch id.
+    const log = await store.sql`SELECT action FROM d6_retention_log WHERE batch_id = ${batchId} ORDER BY log_id`;
+    expect(log.map((r) => r.action)).toEqual(["archive", "verify", "delete"]);
+    const gone = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(gone[0].n).toBe(0);
+  });
+
+  test("correction 7: the deletion audit record is ATOMIC with the deletion — an audit-insert failure rolls the deletion back (rows survive)", async () => {
+    const wallet = "Wallet888888888888888888888888888888888888888";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const q = defaultRetentionQueries(store.sql);
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: memoryArchive() },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+    });
+    // A trigger makes the audit INSERT fail — since the audit and the delete
+    // are ONE transaction, the deletion must roll back with it.
+    await store.sql`
+      CREATE OR REPLACE FUNCTION fail_delete_audit() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.action = 'delete' THEN
+          RAISE EXCEPTION 'simulated audit-recording failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql`;
+    await store.sql`
+      CREATE TRIGGER fail_delete_audit_trigger BEFORE INSERT ON d6_retention_log
+      FOR EACH ROW EXECUTE FUNCTION fail_delete_audit()`;
+    const results = await exec.runCycle();
+    const transitionResult = results.find((r) => r.entity === "d6_state_transitions");
+    expect(transitionResult?.deleted).toBe(0);
+    expect(transitionResult?.failure).toMatch(/simulated audit-recording failure/);
+    // The rows SURVIVE — deletion without its audit record never commits.
+    const still = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(still[0].n).toBe(1);
+    // Remove the trigger: the next cycle completes archive → verify → delete.
+    await store.sql`DROP TRIGGER fail_delete_audit_trigger ON d6_retention_log`;
+    const second = await exec.runCycle();
+    expect(second.find((r) => r.entity === "d6_state_transitions")?.deleted).toBe(1);
+    const gone = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(gone[0].n).toBe(0);
+    // And the audit record exists exactly once for the deletion.
+    const delLog = await store.sql`SELECT count(*)::int AS n FROM d6_retention_log WHERE action = 'delete' AND entity = 'd6_state_transitions'`;
+    expect(delLog[0].n).toBe(1);
   });
 });
 

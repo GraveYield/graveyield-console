@@ -73,7 +73,9 @@ import {
   createLocalOnlyCoordination,
   type D6CoordinationConfig,
   type D6CoordinationPoint,
+  type RequestLimits,
 } from "./coordination";
+import { D6RpcError, type D6Rpc } from "./rpc";
 import {
   createD6HealthEmitter,
   probeStoreAvailability,
@@ -118,6 +120,8 @@ export interface D6RunnerConfig {
   maxConcurrentScheduledRuns: number;
   maxConcurrentOnDemandRuns: number;
   maxWalletConcurrency: number;
+  /** §19.3 instantaneous per-provider in-flight bound (D6-OD-28/31). */
+  maxConcurrentProviderRequests: number;
   /** §19.1 capacity-planning input N (OD-28 — owner supply OUTSTANDING). */
   capacityMaxInventory: number | null;
   coordination: D6CoordinationConfig;
@@ -140,6 +144,8 @@ export const D6_RUNNER_APPROVED_DEFAULTS = {
   maxConcurrentScheduledRuns: 1,
   maxConcurrentOnDemandRuns: 2,
   maxWalletConcurrency: 4,
+  /** §19.3 instantaneous per-provider in-flight bound (D6-OD-28/31 approved default: 12). */
+  maxConcurrentProviderRequests: 12,
 } as const;
 
 export function loadD6RunnerConfig(
@@ -226,6 +232,7 @@ export function loadD6RunnerConfig(
       maxConcurrentScheduledRuns: D6_RUNNER_APPROVED_DEFAULTS.maxConcurrentScheduledRuns,
       maxConcurrentOnDemandRuns: D6_RUNNER_APPROVED_DEFAULTS.maxConcurrentOnDemandRuns,
       maxWalletConcurrency: D6_RUNNER_APPROVED_DEFAULTS.maxWalletConcurrency,
+      maxConcurrentProviderRequests: D6_RUNNER_APPROVED_DEFAULTS.maxConcurrentProviderRequests,
       capacityMaxInventory,
       coordination,
       health,
@@ -351,6 +358,7 @@ function classificationInsertFromResult(
   runId: string,
   composed: D6ClassificationResult,
   governingObsIndex: { claim: number | null; recon: number | null },
+  governingAttemptNo: number,
 ): D6ClassificationInsert {
   return {
     runId,
@@ -363,6 +371,7 @@ function classificationInsertFromResult(
     reasonDetail: composed.reasonDetail,
     claimObsIndex: governingObsIndex.claim,
     reconObsIndex: governingObsIndex.recon,
+    governingAttemptNo,
     disagreement: composed.disagreement,
     disagreementDetail: composed.disagreementDetail ? { detail: composed.disagreementDetail } : null,
     governingContextSlot: composed.governingContextSlot === null ? null : BigInt(composed.governingContextSlot),
@@ -490,14 +499,24 @@ export type D6TickStatus =
   | "skipped-duplicate-run-key"
   | "refused-capacity-unresolved"
   | "refused-coordination"
-  | "store-unavailable";
+  | "refused-on-demand-cap"
+  | "store-unavailable"
+  | "failed";
 
 export interface D6TickResult {
   status: D6TickStatus;
   runId: string | null;
   runKey: string;
   outcome: D6RunOutcome | "not-started" | "skipped";
-  walletResults: Array<{ wallet: string; classification: string; authoritative: boolean }>;
+  walletResults: Array<{
+    wallet: string;
+    classification: string;
+    authoritative: boolean;
+    /** Whether the wallet unit was PERSISTED (false on read-only observation
+     * during a store outage, or when the wallet transaction failed — finding 5). */
+    persisted: boolean;
+    error: string | null;
+  }>;
   detail: string;
   /** Per-attempt request counts (D6-A-16.1 instrumentation): shared probes +
    * genesis checks, and per-wallet batched reads. */
@@ -520,8 +539,13 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
   const { config } = deps;
   const purpose: "scheduled" | "on_demand" = deps.kind === "scheduled" ? "scheduled" : "on_demand";
 
-  // §12.8 mechanism 4: heartbeat at tick execution REGARDLESS of what follows.
-  const heartbeat = await deps.health.ping({ kind: deps.kind, scope: deps.scope, tick_ms: deps.tickMs });
+  // Finding 6 (§12.8 mechanism 4): the dead-man's-switch ping is sent ONLY
+  // after a tick completes successfully — a failing runner stops pinging,
+  // which is exactly what the external liveness monitor exists to detect.
+  const heartbeatNotSent: D6TickResult["heartbeat"] = {
+    accepted: false,
+    detail: "not sent — tick has not completed successfully (pings follow successful completion only)",
+  };
 
   const runKey = d6RunKey(deps.kind, deps.tickMs, deps.scope);
   const base: D6TickResult = {
@@ -532,10 +556,34 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
     walletResults: [],
     detail: "",
     requestCounts: { shared: 0, perWallet: 0 },
-    heartbeat,
+    heartbeat: heartbeatNotSent,
     disclosures: config.disclosures,
     coordinationVisibility: config.coordination.mode === "local-only" ? "local-only" : "external",
   };
+
+  // ── Provider request coordination (§19.3/F27-B): EVERY RPC request —
+  // genesis checks, freshness probes, and per-wallet batched reads — is
+  // issued through the admission-controlled RPC wrapper, which enforces the
+  // per-provider in-flight cap and the window budget BEFORE any byte is
+  // issued and releases the in-flight slot on completion or failure with
+  // positive termination evidence (finding 1).
+  const requestLimits: RequestLimits = {
+    maxInFlight: config.maxConcurrentProviderRequests,
+    windowBudget: config.coordination.providerWindowBudget
+      ? Math.floor(config.coordination.providerWindowBudget.quotaPerSecond / config.coordination.providerWindowBudget.safetyFactor)
+      : null,
+    windowMs: config.coordination.providerWindowBudget?.windowMs ?? 1_000,
+  };
+  const providers = deps.providers.map((p) => ({
+    ...p,
+    rpc: admissionControlledRpc(p.rpc, p.providerId, {
+      coordination: deps.coordination,
+      instanceId,
+      limits: requestLimits,
+      clock,
+      sleep,
+    }),
+  }));
 
   // ── Coordination admission (§19.3; fail-closed posture, OD-33) ──────────
   let admission: Awaited<ReturnType<D6CoordinationPoint["admitRun"]>>;
@@ -567,62 +615,491 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
     };
   }
 
-  // ── Capacity basis (§19.1/OD-28; fail closed when unresolved) ───────────
-  if (config.capacityMaxInventory === null) {
-    await deps.coordination.releaseRun(admission.leaseId, admission.generation);
-    return {
-      ...base,
-      status: "refused-capacity-unresolved",
-      outcome: "not-started",
-      detail: "capacity input N unrecorded (OD-28) — §19.1 envelope unassessable; scheduled enablement fails closed (D6-A-16.13)",
-    };
-  }
+  // Finding 5 — guaranteed run-lease cleanup: EVERY path after admission
+  // releases the lease exactly once, via finally (an exception during any
+  // stage of the tick cannot leak the lease).
+  try {
+    // ── Capacity basis (§19.1/OD-28; fail closed when unresolved) ─────────
+    if (config.capacityMaxInventory === null) {
+      return {
+        ...base,
+        status: "refused-capacity-unresolved",
+        outcome: "not-started",
+        detail: "capacity input N unrecorded (OD-28) — §19.1 envelope unassessable; scheduled enablement fails closed (D6-A-16.13)",
+      };
+    }
 
-  // ── Store availability (§12.8 hierarchy row 1) ──────────────────────────
-  const availability = await probeStoreAvailability(() => deps.store.ping(), 5_000, clock);
-  if (!availability.available) {
-    const event = {
-      eventId: uuid(),
-      kind: "store-unavailable" as const,
-      priority: "critical" as const,
-      message: `D6 store unavailable: ${availability.detail} — classification suspended (no state without persistence, §13.3); claim-evidence observation continues read-only; this event was emitted WITHOUT any database write (§12.8)`,
-      payload: { runKey, detail: availability.detail },
-      createdAtMs: clock(),
-    };
-    const delivery = await deps.health.emit(event);
-    await deps.coordination.releaseRun(admission.leaseId, admission.generation);
-    return {
-      ...base,
-      status: "store-unavailable",
-      outcome: "not-started",
-      detail: `store unavailable (OOB event ${event.eventId} delivery state: ${delivery.state}) — no DB write attempted (§12.8/D6-A-4.20)`,
-    };
-  }
+    // ── Store availability (§12.8 hierarchy row 1) ────────────────────────
+    const availability = await probeStoreAvailability(() => deps.store.ping(), 5_000, clock);
+    if (!availability.available) {
+      deps.health.setDatabase("unavailable");
+      // On-demand without a store: the daily cap (D6-OD-19/28) is verified
+      // from the store — unverifiable here ⇒ fail closed (never degrade).
+      if (deps.kind === "on_demand") {
+        return {
+          ...base,
+          status: "store-unavailable",
+          outcome: "not-started",
+          detail: "store unavailable AND the on-demand daily cap is unverifiable without it — on-demand refuses (fail closed, D6-OD-19)",
+        };
+      }
+      // Finding 2 (§12.1 degraded-mode table): the store-unavailable event
+      // goes out of band WITHOUT any database write, and the claim-evidence
+      // observation CONTINUES READ-ONLY — classification is suspended (no
+      // state without persistence, §13.3), observation is not.
+      const event = {
+        eventId: uuid(),
+        kind: "store-unavailable" as const,
+        priority: "critical" as const,
+        message: `D6 store unavailable: ${availability.detail} — classification suspended (no state without persistence, §13.3); claim-evidence observation continues READ-ONLY; this event was emitted WITHOUT any database write (§12.8)`,
+        payload: { runKey, detail: availability.detail },
+        createdAtMs: clock(),
+      };
+      const delivery = await deps.health.emit(event);
+      const readOnly = await observeReadOnly(deps, providers, clock);
+      return {
+        ...base,
+        status: "store-unavailable",
+        outcome: "not-started",
+        walletResults: readOnly.walletResults,
+        requestCounts: { shared: readOnly.sharedCount, perWallet: readOnly.perWalletCount },
+        detail: `store unavailable (OOB event ${event.eventId} delivery state: ${delivery.state}) — read-only claim-evidence observation continued for ${readOnly.walletResults.length} wallet(s); NO database write attempted (§12.8/D6-A-4.20)`,
+      };
+    }
+    deps.health.setDatabase("healthy");
 
-  // ── Run registration (idempotent per run_key, D6-A-4.1) ─────────────────
-  const reg = await deps.store.registerRun({
-    runId: uuid(),
-    runKind: deps.kind,
-    runKey,
-    triggerContext:
-      deps.kind === "on_demand" ? { scope: deps.scope, instanceId } : { instanceId },
-    startedAt: new Date(deps.tickMs),
-    softwareVersion: config.softwareVersion,
-    cluster: config.observation.cluster,
-    genesisHash: config.observation.expectedGenesisHash,
-  });
-  if (reg.alreadyPresent) {
-    await deps.coordination.releaseRun(admission.leaseId, admission.generation);
-    return {
-      ...base,
-      runId: reg.runId,
-      status: "skipped-duplicate-run-key",
-      outcome: "skipped",
-      detail: "run_key already registered — second worker no-ops on the unique constraint (D6-A-4.1)",
-    };
-  }
+    // ── On-demand daily cap (D6-OD-19/28; store-backed, cross-instance) ───
+    if (deps.kind === "on_demand") {
+      const dayStart = new Date(Math.floor(deps.tickMs / 86_400_000) * 86_400_000);
+      const used = await deps.store.onDemandRunsSince(dayStart);
+      if (used >= config.onDemandDailyCap) {
+        return {
+          ...base,
+          status: "refused-on-demand-cap",
+          outcome: "not-started",
+          detail: `on-demand daily cap reached (${used} ≥ ${config.onDemandDailyCap}, D6-OD-19/28) — request refused, never silently degraded`,
+        };
+      }
+    }
 
-  // ── Inventory load (fail closed; never invented) ────────────────────────
+    // ── Run registration (idempotent per run_key, D6-A-4.1) ────────────────
+    const reg = await deps.store.registerRun({
+      runId: uuid(),
+      runKind: deps.kind,
+      runKey,
+      triggerContext:
+        deps.kind === "on_demand" ? { scope: deps.scope, instanceId } : { instanceId },
+      startedAt: new Date(deps.tickMs),
+      softwareVersion: config.softwareVersion,
+      cluster: config.observation.cluster,
+      genesisHash: config.observation.expectedGenesisHash,
+    });
+    if (reg.alreadyPresent) {
+      return {
+        ...base,
+        runId: reg.runId,
+        status: "skipped-duplicate-run-key",
+        outcome: "skipped",
+        detail: "run_key already registered — second worker no-ops on the unique constraint (D6-A-4.1)",
+      };
+    }
+
+    try {
+      // ── Inventory load (fail closed; never invented) ──────────────────────
+      let inventoryFact: D6InventoryFact;
+      try {
+        inventoryFact = deps.inventoryProvider
+          ? await deps.inventoryProvider.load()
+          : { status: "missing", inventoryId: null, version: null, membership: "unknown", scopeMatch: false };
+      } catch {
+        inventoryFact = { status: "missing", inventoryId: null, version: null, membership: "unknown", scopeMatch: false };
+      }
+
+      const outcomeBase = {
+        inventoryId: inventoryFact.inventoryId,
+        inventoryStatus: inventoryFact.status,
+        d5AcceptanceRef: config.observation.d5AcceptanceRef ?? null,
+        providerIndependenceRef: config.observation.providerIndependenceRef ?? null,
+        freshnessAssurance: "relative-only" as const,
+      };
+
+      if (inventoryFact.status !== "approved") {
+        // Coverage rule (§12.5): monitoring does not silently continue at reduced
+        // coverage — it halts and records the outcome.
+        await deps.store.completeRun(reg.runId, {
+          ...outcomeBase,
+          outcome: "inventory-rejected",
+          finishedAt: new Date(clock()),
+          errorSummary: `inventory ${inventoryFact.status} — monitoring scope unverifiable this run (fail closed, §7.4)`,
+        });
+        return {
+          ...base,
+          runId: reg.runId,
+          outcome: "inventory-rejected",
+          detail: `inventory ${inventoryFact.status} — run halted, never silently reduced coverage (§12.5)`,
+        };
+      }
+
+      // Scheduled monitoring observes exactly the inventory scope (D6-OD-20);
+      // on-demand observes exactly the triggering wallet.
+      const wallets: string[] = deps.kind === "scheduled" ? (deps.inventoryProvider?.wallets() ?? []) : [deps.scope];
+
+      // ── Observation → composition → ONE persistence transaction per wallet ──
+      // §12.2's ladder is PER RUN: attempt 1 observes every wallet; the wallets
+      // whose reads failed are re-attempted (serialized, in canonical order) on
+      // the ladder schedule. §19.1: shared probes are re-issued on EVERY attempt
+      // — once per attempt, NOT per wallet — so the call pattern stays exactly
+      // `A × (4 + 2·N_remaining)`.
+      const walletResults: D6TickResult["walletResults"] = [];
+      let anyExhausted = false;
+      let sharedCount = 0;
+      let perWalletCount = 0;
+      let lastFreshness: Record<string, unknown> | null = null;
+
+      // Per-wallet accumulated state across attempts (§13.2: multiple
+      // observations per wallet per run; the wallet unit persists ONCE, in one
+      // transaction, after the ladder resolves).
+      const rowsByWallet = new Map<string, D6ObservationInsert[]>();
+      const governingByWallet = new Map<string, { result: D6ObservationRunResult; attempt: number }>();
+      const lastResultByWallet = new Map<string, D6ObservationRunResult>();
+      const walletsPending = new Set(wallets);
+      let attempt = 0;
+
+      while (walletsPending.size > 0 && attempt < config.maxAttempts) {
+        attempt += 1;
+        // §9.3/§9.8/§12.2: freshness probes and genesis checks re-issued on every
+        // attempt, SHARED across the run (4 per attempt) — through the
+        // coordinated RPC surface.
+        const shared = await issueSharedProbes(providers, config.observation.expectedGenesisHash);
+        sharedCount += shared.genesis.length + shared.freshness.length;
+        lastFreshness = { freshness: shared.freshness, headLag: shared.headLag };
+
+        for (const wallet of walletsPending) {
+          const result = await observeWalletClaimEvidence({
+            config: config.observation,
+            wallet,
+            providers,
+            previousGenesisHashes: {},
+            inventoryId: inventoryFact.inventoryId,
+            clock,
+            precomputedGenesis: shared.genesis,
+            precomputedFreshness: shared.freshness,
+            headLag: shared.headLag,
+          });
+          perWalletCount += deps.providers.length;
+          deps.onWalletObserved?.(result);
+          lastResultByWallet.set(wallet, result);
+
+          if (!rowsByWallet.has(wallet)) rowsByWallet.set(wallet, []);
+          rowsByWallet.get(wallet)!.push(
+            ...observationRowsFromProviderResult(
+              reg.runId,
+              purpose,
+              result,
+              attempt,
+              null,
+              null,
+              config.observation.gravevaultProgramId,
+              config.observation.expectedAmmProgramId ?? null,
+              inventoryFact.status,
+            ),
+          );
+
+          const succeeded = result.observations.every((o) => o.responseStatus === "ok");
+          if (succeeded) {
+            governingByWallet.set(wallet, { result, attempt });
+            walletsPending.delete(wallet);
+          }
+        }
+
+        if (walletsPending.size === 0) break;
+        const delay = retryDelayMs(attempt);
+        if (delay === null) {
+          // D6-A-4.14: ladder exhausted — affected wallets stay unverified; the
+          // failed attempts are still recorded (their rows are honest evidence).
+          anyExhausted = true;
+          break;
+        }
+        await sleep(delay);
+      }
+
+      // RPC provider health from the ACTUAL last-attempt outcomes (finding 6).
+      updateProviderHealthFromRows(deps.health, rowsByWallet);
+
+      // Finding 5 — wallet-failure isolation: a failed wallet transaction
+      // records the affected wallet and continues the unrelated wallets
+      // (§13.3: "a failure in one wallet's transaction is isolated and does
+      // not affect the processing of other wallets — the runner continues
+      // with the remaining wallets"). The run is completed honestly as
+      // incomplete for the affected wallets.
+      const failedWallets: Array<{ wallet: string; error: string }> = [];
+
+      for (const wallet of wallets) {
+        // Composition: from the governing (successful) attempt when one exists;
+        // otherwise from the LAST attempt's rows (a failed read is honest
+        // evidence — never upgraded by repetition, F2).
+        const governing = governingByWallet.get(wallet) ?? null;
+        const composedSource = governing ? governing.result : (lastResultByWallet.get(wallet) ?? null);
+        let composed: D6ClassificationResult | null = null;
+        if (composedSource !== null) {
+          const reconciliation = deps.reconcileWallet ? await deps.reconcileWallet(wallet) : null;
+          composed = composeClassification({
+            run: composedSource,
+            reconciliation,
+            inventory: inventoryFact,
+            clock,
+          });
+          COMPOSED_SOURCE.set(composed, composedSource);
+        }
+
+        const governingAttempt = governing
+          ? governing.attempt
+          : (rowsByWallet.get(wallet)!.at(-1)?.attemptNo ?? attempt);
+        // Finding 4: when the classification is based on POSITIVE ClaimRecord
+        // evidence, claim_obs_id references an observation that CONTAINS the
+        // ClaimRecord — never an absence row merely because it has a higher
+        // context slot. Disagreement/context-slot evidence stays on the
+        // classification row (disagreement fields) and the recon governor.
+        const positiveEvidence = composed ? claimEvidenceFromRows(composedSource!) === "record-present" : false;
+        const governingObsIndex = governingObsIndices(rowsByWallet.get(wallet)!, governingAttempt, positiveEvidence);
+
+        try {
+          // §13.3: ALL writes for this wallet in this run — every attempt's
+          // observation rows, the classification, conditionally the transition —
+          // form ONE transaction (advisory lock first; rollback on any error).
+          const clsInsert =
+            composed && composed.classification !== null
+              ? classificationInsertFromResult(reg.runId, composed, governingObsIndex, governingAttempt)
+              : null;
+          const transition =
+            composed && composed.classification !== null && composedSource !== null
+              ? transitionCandidateFromComposition(
+                  purpose,
+                  composedSource,
+                  composed,
+                  deps.inventoryProvider?.poolAddress ?? "unknown",
+                  config.observation.cluster,
+                )
+              : null;
+          const alerts: D6AlertInsert[] = []; // D6-3 creates no alert rows (pipeline = D6-4)
+          await deps.store.persistWalletEvidence({
+            runId: reg.runId,
+            wallet,
+            purpose,
+            observations: rowsByWallet.get(wallet)!,
+            classification: clsInsert,
+            transition,
+            alerts,
+          });
+          walletResults.push({
+            wallet,
+            classification: composed?.classification ?? "unverified",
+            authoritative: composed?.evidenceClass === "authoritative",
+            persisted: true,
+            error: null,
+          });
+        } catch (e) {
+          const error = e instanceof Error ? e.message : String(e);
+          failedWallets.push({ wallet, error });
+          walletResults.push({
+            wallet,
+            classification: composed?.classification ?? "unverified",
+            authoritative: composed?.evidenceClass === "authoritative",
+            persisted: false,
+            error,
+          });
+          await deps.health.emit({
+            eventId: uuid(),
+            kind: "incomplete-runs",
+            priority: "high",
+            message: `wallet ${wallet} in run ${reg.runId} failed persistence — wallet recorded INCOMPLETE, unrelated wallets continue (§13.3 isolation)`,
+            payload: { runId: reg.runId, wallet, error },
+            createdAtMs: clock(),
+          });
+        }
+      }
+
+      // Run outcome records incompleteness honestly: exhausted ladder ⇒
+      // retry-exhausted; failed wallet units ⇒ aborted with the affected
+      // wallets named in error_summary.
+      const outcome: D6RunOutcome = anyExhausted
+        ? "retry-exhausted"
+        : failedWallets.length > 0
+          ? "aborted"
+          : "completed";
+      const errorSummary =
+        [
+          anyExhausted ? "retry ladder exhausted for at least one wallet (§12.2)" : null,
+          failedWallets.length > 0
+            ? `run incomplete: wallet(s) ${failedWallets.map((w) => w.wallet).join(", ")} failed persistence and were recorded as incomplete (§13.3 isolation)`
+            : null,
+        ]
+          .filter(Boolean)
+          .join("; ") || null;
+      await deps.store.completeRun(reg.runId, {
+        ...outcomeBase,
+        outcome,
+        finishedAt: new Date(clock()),
+        providerFreshness: lastFreshness,
+        errorSummary,
+      });
+
+      // Health snapshot from ACTUAL component state (finding 6): scheduler
+      // healthy only after a SUCCESSFUL tick; incomplete runs read from the
+      // store and reported accurately.
+      const incomplete = await deps.store.incompleteRuns(30 * 60_000, new Date(clock()));
+      deps.health.setIncompleteRuns(incomplete.length, incomplete.map((r) => r.runKey));
+      if (incomplete.length > 0) {
+        await deps.health.emit({
+          eventId: uuid(),
+          kind: "incomplete-runs",
+          priority: "warning",
+          message: `${incomplete.length} monitoring run(s) stuck incomplete past the completion budget: ${incomplete.map((r) => r.runKey).join(", ")}`,
+          payload: { runKeys: incomplete.map((r) => r.runKey) },
+          createdAtMs: clock(),
+        });
+      }
+      if (outcome === "completed") {
+        deps.health.setScheduler("healthy");
+      } else {
+        deps.health.setScheduler("degraded");
+      }
+
+      // §12.8 mechanism 4: the heartbeat fires ONLY after the tick completed
+      // successfully (finding 6).
+      const heartbeat = await deps.health.ping({
+        kind: deps.kind,
+        scope: deps.scope,
+        tick_ms: deps.tickMs,
+        run_id: reg.runId,
+        outcome,
+      });
+
+      return {
+        ...base,
+        runId: reg.runId,
+        outcome,
+        walletResults,
+        requestCounts: { shared: sharedCount, perWallet: perWalletCount },
+        heartbeat,
+        detail: `run executed (${wallets.length} wallet(s), outcome ${outcome}${failedWallets.length > 0 ? `, ${failedWallets.length} wallet unit(s) incomplete` : ""})`,
+        coordinationVisibility: admission.visibility,
+      };
+    } catch (e) {
+      // Finding 5 — exceptions during the run lifecycle: record the run as
+      // aborted (best effort — the store may itself be the failure), emit the
+      // failure out of band, and leave the lease cleanup to the finally.
+      const detail = e instanceof Error ? e.message : String(e);
+      deps.health.setScheduler("degraded");
+      try {
+        await deps.store.completeRun(reg.runId, {
+          outcome: "aborted",
+          finishedAt: new Date(clock()),
+          errorSummary: `run aborted by an unexpected failure: ${detail}`,
+        });
+      } catch {
+        // The store may itself be unavailable — the OOB path below reports it.
+      }
+      await deps.health.emit({
+        eventId: uuid(),
+        kind: "run-failed",
+        priority: "critical",
+        message: `run ${reg.runId} aborted by an unexpected failure: ${detail}`,
+        payload: { runId: reg.runId, runKey, error: detail },
+        createdAtMs: clock(),
+      });
+      return { ...base, runId: reg.runId, status: "failed", outcome: "aborted", detail: `run aborted: ${detail}` };
+    }
+  } finally {
+    await deps.coordination.releaseRun(admission.leaseId, admission.generation);
+  }
+}
+
+/**
+ * §19.3/F27-B — the admission-controlled RPC surface (finding 1): EVERY
+ * provider request reserves an in-flight slot and a window debit BEFORE the
+ * request is issued, and releases the in-flight slot on completion or failure
+ * with positive client-side termination evidence. When the in-flight cap or
+ * the window budget is exhausted, the request WAITS (bounded — the §19.3
+ * backpressure order: concurrency reduction → wait) and then REFUSES the
+ * attempt as an RPC failure (the retry ladder re-issues it) — no request is
+ * ever admitted beyond the recorded limits (D6-A-16.22).
+ */
+export function admissionControlledRpc(
+  inner: D6Rpc,
+  providerId: string,
+  opts: {
+    coordination: D6CoordinationPoint;
+    instanceId: string;
+    limits: RequestLimits;
+    clock: () => number;
+    sleep: (ms: number) => Promise<void>;
+    /** Bounded total wait for admission before refusing (§19.3 backpressure). */
+    maxWaitMs?: number;
+  },
+): D6Rpc {
+  const issue = async <T>(op: string, call: () => Promise<T>): Promise<T> => {
+    const deadline = opts.clock() + (opts.maxWaitMs ?? 5_000);
+    // The wait is bounded BOTH by the clock deadline and by a round count:
+    // a host clock that never advances (or a no-op test clock) must still
+    // terminate in the refuse path — §19.3 backpressure waits, then refuses.
+    const maxRounds = 200;
+    let rounds = 0;
+    for (;;) {
+      const res = await opts.coordination.reserveRequest(providerId, opts.instanceId, opts.limits);
+      if (res.reserved) {
+        try {
+          const out = await call();
+          await opts.coordination.releaseInFlight(res.reservation, { kind: "completed", detail: `${op} completed` });
+          return out;
+        } catch (e) {
+          // Positive client-side termination evidence: the failure was
+          // locally confirmed by the holder — the slot releases correctly on
+          // failure too (finding 1); the window debit stays consumed.
+          await opts.coordination.releaseInFlight(res.reservation, {
+            kind: "failed",
+            detail: `${op} failed: ${e instanceof Error ? e.message : String(e)}`,
+          });
+          throw e;
+        }
+      }
+      rounds += 1;
+      if (opts.clock() >= deadline || rounds >= maxRounds) {
+        throw new D6RpcError(
+          "unavailable",
+          `${op} admission refused: ${res.reason === "in-flight-cap" ? "per-provider in-flight cap reached" : "provider window budget exhausted (§19.3/F27-A)"}`,
+        );
+      }
+      await opts.sleep(res.reason === "in-flight-cap" ? 50 : 100);
+    }
+  };
+  return {
+    getGenesisHash: () => issue("getGenesisHash", () => inner.getGenesisHash()),
+    getSlotFinalized: () => issue("getSlot", () => inner.getSlotFinalized()),
+    getMultipleAccountsFinalized: (keys, minContextSlot) =>
+      issue("getMultipleAccounts", () => inner.getMultipleAccountsFinalized(keys, minContextSlot)),
+    getAccountFinalized: (key, minContextSlot) =>
+      issue("getAccountInfo", () => inner.getAccountFinalized(key, minContextSlot)),
+  };
+}
+
+/**
+ * Finding 2 — the §12.1 degraded-mode read-only path: when the store is
+ * unavailable, the claim-evidence observation continues WITHOUT any database
+ * write. One observation pass (no ladder — degraded mode bounds request
+ * spend), composition computed in-memory for the operator surface, nothing
+ * persisted.
+ */
+async function observeReadOnly(
+  deps: D6TickDeps,
+  providers: D6ProviderInput[],
+  clock: () => number,
+): Promise<{
+  walletResults: D6TickResult["walletResults"];
+  sharedCount: number;
+  perWalletCount: number;
+}> {
+  const { config } = deps;
   let inventoryFact: D6InventoryFact;
   try {
     inventoryFact = deps.inventoryProvider
@@ -631,210 +1108,120 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
   } catch {
     inventoryFact = { status: "missing", inventoryId: null, version: null, membership: "unknown", scopeMatch: false };
   }
-
-  const outcomeBase = {
-    inventoryId: inventoryFact.inventoryId,
-    inventoryStatus: inventoryFact.status,
-    d5AcceptanceRef: config.observation.d5AcceptanceRef ?? null,
-    providerIndependenceRef: config.observation.providerIndependenceRef ?? null,
-    freshnessAssurance: "relative-only" as const,
-  };
-
   if (inventoryFact.status !== "approved") {
-    // Coverage rule (§12.5): monitoring does not silently continue at reduced
-    // coverage — it halts and records the outcome.
-    await deps.store.completeRun(reg.runId, {
-      ...outcomeBase,
-      outcome: "inventory-rejected",
-      finishedAt: new Date(clock()),
-      errorSummary: `inventory ${inventoryFact.status} — monitoring scope unverifiable this run (fail closed, §7.4)`,
-    });
-    await deps.coordination.releaseRun(admission.leaseId, admission.generation);
-    return {
-      ...base,
-      runId: reg.runId,
-      outcome: "inventory-rejected",
-      detail: `inventory ${inventoryFact.status} — run halted, never silently reduced coverage (§12.5)`,
-    };
+    // Scope unverifiable AND store down: nothing is observed (fail closed),
+    // the OOB event above already reports the outage.
+    return { walletResults: [], sharedCount: 0, perWalletCount: 0 };
   }
-
-  // Scheduled monitoring observes exactly the inventory scope (D6-OD-20);
-  // on-demand observes exactly the triggering wallet.
   const wallets: string[] = deps.kind === "scheduled" ? (deps.inventoryProvider?.wallets() ?? []) : [deps.scope];
-
-  // ── Observation → composition → ONE persistence transaction per wallet ──
-  // §12.2's ladder is PER RUN: attempt 1 observes every wallet; the wallets
-  // whose reads failed are re-attempted (serialized, in canonical order) on
-  // the ladder schedule. §19.1: shared probes are re-issued on EVERY attempt
-  // — once per attempt, NOT per wallet — so the call pattern stays exactly
-  // `A × (4 + 2·N_remaining)`.
   const walletResults: D6TickResult["walletResults"] = [];
-  let anyExhausted = false;
   let sharedCount = 0;
   let perWalletCount = 0;
-  let lastFreshness: Record<string, unknown> | null = null;
-
-  // Per-wallet accumulated state across attempts (§13.2: multiple
-  // observations per wallet per run; the wallet unit persists ONCE, in one
-  // transaction, after the ladder resolves).
-  const rowsByWallet = new Map<string, D6ObservationInsert[]>();
-  const governingByWallet = new Map<string, { result: D6ObservationRunResult; attempt: number }>();
-  const lastResultByWallet = new Map<string, D6ObservationRunResult>();
-  const walletsPending = new Set(wallets);
-  let attempt = 0;
-
-  while (walletsPending.size > 0 && attempt < config.maxAttempts) {
-    attempt += 1;
-    // §9.3/§9.8/§12.2: freshness probes and genesis checks re-issued on every
-    // attempt, SHARED across the run (4 per attempt).
-    const shared = await issueSharedProbes(deps.providers, config.observation.expectedGenesisHash);
-    sharedCount += shared.genesis.length + shared.freshness.length;
-    lastFreshness = { freshness: shared.freshness, headLag: shared.headLag };
-
-    for (const wallet of walletsPending) {
-      const result = await observeWalletClaimEvidence({
-        config: config.observation,
-        wallet,
-        providers: deps.providers,
-        previousGenesisHashes: {},
-        inventoryId: inventoryFact.inventoryId,
-        clock,
-        precomputedGenesis: shared.genesis,
-        precomputedFreshness: shared.freshness,
-        headLag: shared.headLag,
-      });
-      perWalletCount += deps.providers.length;
-      deps.onWalletObserved?.(result);
-      lastResultByWallet.set(wallet, result);
-
-      if (!rowsByWallet.has(wallet)) rowsByWallet.set(wallet, []);
-      rowsByWallet.get(wallet)!.push(
-        ...observationRowsFromProviderResult(
-          reg.runId,
-          purpose,
-          result,
-          attempt,
-          null,
-          null,
-          config.observation.gravevaultProgramId,
-          config.observation.expectedAmmProgramId ?? null,
-          inventoryFact.status,
-        ),
-      );
-
-      const succeeded = result.observations.every((o) => o.responseStatus === "ok");
-      if (succeeded) {
-        governingByWallet.set(wallet, { result, attempt });
-        walletsPending.delete(wallet);
-      }
-    }
-
-    if (walletsPending.size === 0) break;
-    const delay = retryDelayMs(attempt);
-    if (delay === null) {
-      // D6-A-4.14: ladder exhausted — affected wallets stay unverified; the
-      // failed attempts are still recorded (their rows are honest evidence).
-      anyExhausted = true;
-      break;
-    }
-    await sleep(delay);
-  }
-
+  const shared = await issueSharedProbes(providers, config.observation.expectedGenesisHash);
+  sharedCount += shared.genesis.length + shared.freshness.length;
   for (const wallet of wallets) {
-    // Composition: from the governing (successful) attempt when one exists;
-    // otherwise from the LAST attempt's rows (a failed read is honest
-    // evidence — never upgraded by repetition, F2).
-    const governing = governingByWallet.get(wallet) ?? null;
-    const composedSource = governing ? governing.result : (lastResultByWallet.get(wallet) ?? null);
-    let composed: D6ClassificationResult | null = null;
-    if (composedSource !== null) {
-      const reconciliation = deps.reconcileWallet ? await deps.reconcileWallet(wallet) : null;
-      composed = composeClassification({
-        run: composedSource,
-        reconciliation,
-        inventory: inventoryFact,
-        clock,
-      });
-      COMPOSED_SOURCE.set(composed, composedSource);
-    }
-
-    // §13.3: ALL writes for this wallet in this run — every attempt's
-    // observation rows, the classification, conditionally the transition —
-    // form ONE transaction (advisory lock first; rollback on any error).
-    const governingAttempt = governing ? governing.attempt : rowsByWallet.get(wallet)!.at(-1)!.attemptNo;
-    const governingObsIndex = governingObsIndices(rowsByWallet.get(wallet)!, governingAttempt);
-    const clsInsert =
-      composed && composed.classification !== null
-        ? classificationInsertFromResult(reg.runId, composed, governingObsIndex)
-        : null;
-    const transition =
-      composed && composed.classification !== null && composedSource !== null
-        ? transitionCandidateFromComposition(
-            purpose,
-            composedSource,
-            composed,
-            deps.inventoryProvider?.poolAddress ?? "unknown",
-            config.observation.cluster,
-          )
-        : null;
-    const alerts: D6AlertInsert[] = []; // D6-3 creates no alert rows (pipeline = D6-4)
-    await deps.store.persistWalletEvidence({
-      runId: reg.runId,
+    const result = await observeWalletClaimEvidence({
+      config: config.observation,
       wallet,
-      purpose,
-      observations: rowsByWallet.get(wallet)!,
-      classification: clsInsert,
-      transition,
-      alerts,
+      providers,
+      previousGenesisHashes: {},
+      inventoryId: inventoryFact.inventoryId,
+      clock,
+      precomputedGenesis: shared.genesis,
+      precomputedFreshness: shared.freshness,
+      headLag: shared.headLag,
     });
+    perWalletCount += providers.length;
+    deps.onWalletObserved?.(result);
+    let composed: D6ClassificationResult | null = null;
+    try {
+      const reconciliation = deps.reconcileWallet ? await deps.reconcileWallet(wallet) : null;
+      composed = composeClassification({ run: result, reconciliation, inventory: inventoryFact, clock });
+      COMPOSED_SOURCE.set(composed, result);
+    } catch {
+      composed = null;
+    }
     walletResults.push({
       wallet,
       classification: composed?.classification ?? "unverified",
       authoritative: composed?.evidenceClass === "authoritative",
+      persisted: false, // READ-ONLY: nothing persisted during a store outage
+      error: null,
     });
   }
+  return { walletResults, sharedCount, perWalletCount };
+}
 
-  const outcome: D6RunOutcome = anyExhausted ? "retry-exhausted" : "completed";
-  await deps.store.completeRun(reg.runId, {
-    ...outcomeBase,
-    outcome,
-    finishedAt: new Date(clock()),
-    providerFreshness: lastFreshness,
-    errorSummary: anyExhausted ? "retry ladder exhausted for at least one wallet (§12.2)" : null,
-  });
-  await deps.coordination.releaseRun(admission.leaseId, admission.generation);
-  return {
-    ...base,
-    runId: reg.runId,
-    outcome,
-    walletResults,
-    requestCounts: { shared: sharedCount, perWallet: perWalletCount },
-    detail: `run executed (${wallets.length} wallet(s), outcome ${outcome})`,
-    coordinationVisibility: admission.visibility,
-  };
+/** Finding 6: RPC provider health from the ACTUAL last-attempt outcomes. */
+function updateProviderHealthFromRows(
+  health: D6HealthEmitter,
+  rowsByWallet: Map<string, D6ObservationInsert[]>,
+): void {
+  const byProvider = new Map<string, { ok: number; failed: number }>();
+  for (const rows of rowsByWallet.values()) {
+    const maxAttempt = Math.max(...rows.map((r) => r.attemptNo));
+    for (const r of rows) {
+      if (r.attemptNo !== maxAttempt) continue;
+      const acc = byProvider.get(r.providerId) ?? { ok: 0, failed: 0 };
+      if (r.responseStatus === "ok") acc.ok += 1;
+      else acc.failed += 1;
+      byProvider.set(r.providerId, acc);
+    }
+  }
+  for (const [providerId, acc] of byProvider) {
+    if (acc.ok > 0 && acc.failed === 0) health.setRpcProvider(providerId, "healthy");
+    else if (acc.ok > 0) health.setRpcProvider(providerId, "degraded");
+    else health.setRpcProvider(providerId, "unavailable");
+  }
 }
 
 /**
- * Governing-row indices: within the governing attempt, the highest-context
- * authoritative row is the claim-evidence governor (§13.3 item 3: the more
- * recent ledger view governs). Indexes resolve to obs_ids inside the wallet
- * transaction (store-side mapping — no id can be known before insert).
+ * Governing-row indices (finding 4): when the classification is based on
+ * POSITIVE ClaimRecord evidence, the claim governor is — among the governing
+ * attempt's authoritative rows — the highest-context-slot row that actually
+ * CONTAINS the ClaimRecord (claim_record_present = true). An absence row is
+ * NEVER selected as the claim governor merely because its context slot is
+ * higher; §9.4's positive-evidence preservation means the record-present row
+ * is the evidence the classification stands on. The reconciliation governor
+ * tracks the highest-slot authoritative row (carrying the registry/artifact
+ * evidence), so provider disagreement and context-slot facts remain
+ * separately queryable: the absence row is still persisted in full, the
+ * classification carries `disagreement` + `governing_context_slot`, and the
+ * recon_obs_id references the counter-evidence row. Indexes resolve to
+ * obs_ids inside the wallet transaction (no id exists before insert).
  */
 function governingObsIndices(
   attemptRows: D6ObservationInsert[],
   governingAttempt: number,
+  positiveEvidence: boolean,
 ): { claim: number | null; recon: number | null } {
-  let bestIdx: number | null = null;
-  let bestSlot: bigint | null = null;
+  let bestClaim: number | null = null;
+  let bestClaimSlot: bigint | null = null;
+  let bestRecon: number | null = null;
+  let bestReconSlot: bigint | null = null;
   attemptRows.forEach((row, i) => {
     if (row.attemptNo !== governingAttempt) return;
     if (row.evidenceClass !== "authoritative" || row.contextSlot === null) return;
-    if (bestSlot === null || row.contextSlot > bestSlot) {
-      bestSlot = row.contextSlot;
-      bestIdx = i;
+    // Recon governor: highest-slot authoritative row (registry/artifact evidence).
+    if (bestReconSlot === null || row.contextSlot > bestReconSlot) {
+      bestReconSlot = row.contextSlot;
+      bestRecon = i;
+    }
+    // Claim governor: with positive evidence, ONLY record-present rows qualify.
+    if (positiveEvidence && row.claimRecordPresent !== true) return;
+    if (bestClaimSlot === null || row.contextSlot > bestClaimSlot) {
+      bestClaimSlot = row.contextSlot;
+      bestClaim = i;
     }
   });
-  return { claim: bestIdx, recon: null };
+  // Defensive fallback: a record-present classification with NO record-present
+  // row would be a data inconsistency — fall back to the highest authoritative
+  // row rather than referencing a dangling index (the classification's
+  // evidence trail still shows the inconsistency via its rows).
+  if (positiveEvidence && bestClaim === null) {
+    bestClaim = bestRecon;
+  }
+  return { claim: bestClaim, recon: bestRecon };
 }
 
 export { createLocalOnlyCoordination };

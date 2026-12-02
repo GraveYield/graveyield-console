@@ -16,6 +16,7 @@ import {
   createLocalOnlyCoordination,
   loadD6CoordinationConfig,
   type D6CoordinationConfig,
+  type RequestLimits,
 } from "../d6/coordination";
 import {
   D6_RUNNER_APPROVED_DEFAULTS,
@@ -219,6 +220,16 @@ describe("d6 health — store-unavailable detection", () => {
 // Coordination admission (§19.3, F27-B, OD-33)
 // ---------------------------------------------------------------------------
 
+const LIMITS: RequestLimits = { maxInFlight: 4, windowBudget: null, windowMs: 1_000 };
+
+
+/** Reserve a request (3-arg API) and unwrap the admitted reservation. */
+async function reserveOk(coord: ReturnType<typeof createLocalOnlyCoordination>, providerId: string): Promise<import("../d6/coordination").RequestReservation> {
+  const res = await coord.reserveRequest(providerId, "i", LIMITS);
+  if (!res.reserved) throw new Error(`expected admission, refused: ${res.reason}`);
+  return res.reservation;
+}
+
 function coordConfig(over: Partial<D6CoordinationConfig> = {}): D6CoordinationConfig {
   return {
     mode: "local-only",
@@ -282,7 +293,7 @@ describe("d6 coordination — §19.3 admission and D6-OD-33 posture", () => {
 
   test("F27-B two dimensions: reserve-before-issue consumes an in-flight slot AND a window debit; completion releases ONLY the slot", async () => {
     const coord = createLocalOnlyCoordination(() => 10_000);
-    const res = await coord.reserveRequest("https://primary.example", "i");
+    const res = await reserveOk(coord, "https://primary.example");
     expect(coord.countWindowDebits("https://primary.example", 10_000, 1_000)).toBe(1);
     await coord.releaseInFlight(res, { kind: "completed", detail: "response recorded" });
     // Dimension B refund rule: the debit remains consumed until the window expires.
@@ -292,7 +303,7 @@ describe("d6 coordination — §19.3 admission and D6-OD-33 posture", () => {
 
   test("F27-B termination-evidence rule: lease expiry WITHOUT termination evidence is a recovery trigger, never a reclaim", async () => {
     const coord = createLocalOnlyCoordination(() => 1_000);
-    const res = await coord.reserveRequest("https://primary.example", "i");
+    const res = await reserveOk(coord, "https://primary.example");
     const entries = await coord.recoverExpired(60_000); // lease long expired
     expect(entries.length).toBe(1);
     expect(entries[0].note).toMatch(/recovery attempt recorded/);
@@ -308,7 +319,7 @@ describe("d6 coordination — §19.3 admission and D6-OD-33 posture", () => {
 
   test("lease renewal is a single compare-and-set on the generation (D6-A-16.27)", async () => {
     const coord = createLocalOnlyCoordination(() => 1_000);
-    const res = await coord.reserveRequest("https://p", "i");
+    const res = await reserveOk(coord, "https://p");
     const renewed = await coord.renewLease(res);
     expect(renewed.renewed).toBeTrue();
     expect(renewed.generation).toBe(res.generation);
@@ -421,5 +432,91 @@ describe("d6 runner identity and cadence — §12.2/§12.4", () => {
     const result = loadD6RunnerConfig({ GY_D6_COORDINATION_MODE: "local-only" }, obs, "test");
     expect(result.ok).toBeFalse();
     if (!result.ok) expect(result.errors.join("\n")).toMatch(/GY_D6_DATABASE_URL is required/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Correction 1 — request-level limits enforced AT the coordination point
+// ---------------------------------------------------------------------------
+
+describe("d6 coordination — request-level admission limits (correction 1)", () => {
+  test("the per-provider in-flight cap refuses reservation before any byte is issued; release restores availability", async () => {
+    const coord = createLocalOnlyCoordination(() => 1_000);
+    const tight: RequestLimits = { maxInFlight: 1, windowBudget: null, windowMs: 1_000 };
+    const first = await coord.reserveRequest("https://p", "i", tight);
+    expect(first.reserved).toBeTrue();
+    const second = await coord.reserveRequest("https://p", "i", tight);
+    expect(second.reserved).toBeFalse();
+    if (!second.reserved) expect(second.reason).toBe("in-flight-cap");
+    expect(coord.countInFlight("https://p")).toBe(1);
+    // Release with positive termination evidence restores the slot.
+    if (first.reserved) {
+      await coord.releaseInFlight(first.reservation, { kind: "completed", detail: "ok" });
+    }
+    expect(coord.countInFlight("https://p")).toBe(0);
+    const third = await coord.reserveRequest("https://p", "i", tight);
+    expect(third.reserved).toBeTrue();
+    await coord.close();
+  });
+
+  test("the window budget (usable runtime budget, F27-A) refuses reservation once consumed; debits expire only with the window", async () => {
+    let nowMs = 1_000;
+    const coord = createLocalOnlyCoordination(() => nowMs);
+    const tight: RequestLimits = { maxInFlight: 10, windowBudget: 2, windowMs: 1_000 };
+    expect((await coord.reserveRequest("https://p", "i", tight)).reserved).toBeTrue();
+    expect((await coord.reserveRequest("https://p", "i", tight)).reserved).toBeTrue();
+    const third = await coord.reserveRequest("https://p", "i", tight);
+    expect(third.reserved).toBeFalse();
+    if (!third.reserved) expect(third.reason).toBe("window-budget");
+    // Releasing the in-flight slots does NOT refund the window debits.
+    expect(coord.countWindowDebits("https://p", 1_000, 1_000)).toBe(2);
+    const after = await coord.reserveRequest("https://p", "i", tight);
+    expect(after.reserved).toBeFalse();
+    // After the window expires the budget frees (debits at t=1000 are outside
+    // a 1000 ms window once the clock advances past 2000).
+    nowMs = 2_500;
+    expect((await coord.reserveRequest("https://p", "i", tight)).reserved).toBeTrue();
+    await coord.close();
+  });
+
+  test("in-flight caps are PER PROVIDER — one provider's exhaustion never blocks another", async () => {
+    const coord = createLocalOnlyCoordination(() => 1_000);
+    const tight: RequestLimits = { maxInFlight: 1, windowBudget: null, windowMs: 1_000 };
+    const a = await coord.reserveRequest("https://primary.example", "i", tight);
+    expect(a.reserved).toBeTrue();
+    const b = await coord.reserveRequest("https://secondary.example", "i", tight);
+    expect(b.reserved).toBeTrue();
+    await coord.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Correction 6 — health snapshot populated from actual component state
+// ---------------------------------------------------------------------------
+
+describe("d6 health — component-state inputs (correction 6)", () => {
+  test("setters populate the snapshot; nothing is healthy until an outcome says so", () => {
+    const emitter = createD6HealthEmitter({ config: sinkConfig() });
+    // Before any observation: honest un-proved states.
+    expect(emitter.snapshot().scheduler).toBe("stale");
+    expect(emitter.snapshot().database).toBe("unavailable");
+    emitter.setDatabase("healthy");
+    emitter.setRpcProvider("https://primary.example", "degraded");
+    emitter.setIncompleteRuns(2, ["scheduled:1:a", "scheduled:1:b"]);
+    emitter.setRetention("failed");
+    const snap = emitter.snapshot();
+    expect(snap.database).toBe("healthy");
+    expect(snap.rpcProviders["https://primary.example"]).toBe("degraded");
+    expect(snap.incompleteRuns).toEqual({ count: 2, runKeys: ["scheduled:1:a", "scheduled:1:b"] });
+    expect(snap.retention).toBe("failed");
+    expect(emitter.snapshot().scheduler).toBe("stale"); // still no successful tick
+  });
+
+  test("the incomplete-runs read side is accurate — set from the store query, not a default", () => {
+    const emitter = createD6HealthEmitter({ config: sinkConfig() });
+    emitter.setIncompleteRuns(0, []);
+    expect(emitter.snapshot().incompleteRuns.count).toBe(0);
+    emitter.setIncompleteRuns(1, ["scheduled:9:x"]);
+    expect(emitter.snapshot().incompleteRuns).toEqual({ count: 1, runKeys: ["scheduled:9:x"] });
   });
 });
