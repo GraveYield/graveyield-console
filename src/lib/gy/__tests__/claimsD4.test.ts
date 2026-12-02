@@ -24,7 +24,7 @@ import {
 } from "../claimsStablePointer";
 import { effectiveClaimsState, hydrateClaimsPayload, type ClaimsTransportPayload } from "../claimsTransport";
 import { resolveClaimsStablePointer } from "../claimsStablePointerResolver";
-import { enforceActionableClaimsSourcePolicy } from "../claimsSource";
+import { CLAIMS_ACTIONABILITY_GATE_NOTE, enforceActionableClaimsSourcePolicy } from "../claimsSource";
 import { parseAndVerifyDistributionFromText as _p } from "../claimsContract";
 void _p;
 
@@ -520,10 +520,19 @@ describe("D4 review: production source enforcement", () => {
       vaultProgramId: pk(0x55).toBase58(),
     });
   }
-  test("stable-pointer source keeps the actionable claim", () => {
-    const v = enforceActionableClaimsSourcePolicy(claimableView(), "stable-pointer");
+  test("stable-pointer source keeps the actionable claim ONLY while the actionability gate is on (D6-1 §14.5)", () => {
+    const v = enforceActionableClaimsSourcePolicy(claimableView(), "stable-pointer", "on");
     expect(v.state).toBe("claimable");
     expect(v.preparedClaim).not.toBeNull();
+  });
+  test("stable-pointer source with the gate ABSENT defaults OFF — fail-closed (D6-1 §14.5)", () => {
+    // The pre-D6-1 call shape (no gate argument) is now the default-off
+    // state: the artifact still grounds the view, the instruction is gone.
+    const v = enforceActionableClaimsSourcePolicy(claimableView(), "stable-pointer");
+    expect(v.state).toBe("claimable");
+    expect(v.preparedClaim).toBeNull();
+    expect(v.amountNote).toBe(CLAIMS_ACTIONABILITY_GATE_NOTE);
+    expect(v.claimableLamports).toBe(claimableView().claimableLamports);
   });
   test("path and url sources are informational-only (preparedClaim stripped, honest note)", () => {
     for (const kind of ["path", "url"] as const) {

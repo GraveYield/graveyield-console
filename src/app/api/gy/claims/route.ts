@@ -1,8 +1,9 @@
 // /api/gy/claims — server-side LP-claims transport (P4.4 claims integration).
 //
 // Pull-only, fail-closed, manual-refresh: every request re-resolves the
-// configured distribution source (GY_CLAIMS_URL or GY_CLAIMS_PATH) through
-// src/lib/gy/claimsSource.ts — schema gate + canonical-SDK integrity gate —
+// configured distribution source (GY_CLAIMS_GITHUB_REPO stable pointer,
+// GY_CLAIMS_URL, or GY_CLAIMS_PATH) through src/lib/gy/claimsSource.ts —
+// resolver chain + schema gate + canonical-SDK integrity gate —
 // and reads the live devnet settlement accounts for the artifact's pool
 // through the canonical SDK (claimsOnchain.ts). The route answers with an
 // explicit four-state envelope (valid | stale | missing | corrupt) for the
@@ -16,6 +17,17 @@
 // queried — the data is public on-chain — but the console surfaces only the
 // queried wallet's own claim detail, never a directory of other holders.
 //
+// ACTIONABILITY GATE (D6-1, GY-D6-SPEC-002 v1.15 §14.5): the stable-pointer
+// source is the only one permitted to attach a prepared claim instruction,
+// and it does so ONLY while the server-side GY_CLAIMS_ACTIONABILITY_GATE is
+// exactly "on". Default "off", fail-closed: while it is off, EVERY wallet
+// served through that source — ordinary LP holders included — receives
+// preparedClaim = null with the gate note; the artifact itself still
+// resolves, verifies and displays. The gate is read from the server
+// environment on every request; nothing in the request or the client can
+// open it. Server-side Salvor suppression is a later stage (D6-5); until it
+// is deployed and accepted, this gate is what holds claim preparation off.
+//
 // The route NEVER caches (force-dynamic + no-store), NEVER polls upstream on
 // its own, NEVER writes artifacts, and NEVER serves an artifact that failed
 // the fail-closed contract. The state machine lives in the JSON payload, not
@@ -24,7 +36,11 @@
 
 import { readFile, stat } from "node:fs/promises";
 
-import { enforceActionableClaimsSourcePolicy, resolveClaimsSource } from "@/lib/gy/claimsSource";
+import {
+  enforceActionableClaimsSourcePolicy,
+  isClaimsActionabilityGateInvalid,
+  resolveClaimsSource,
+} from "@/lib/gy/claimsSource";
 import {
   canonicalQueryWallet,
   walletClaimView,
@@ -52,11 +68,28 @@ export async function GET(request: Request): Promise<Response> {
   // with an unhandled 500 once a distribution artifact was configured.
   const wallet = canonicalQueryWallet(walletParam);
 
+  // D6-1 (§14.5): the actionability gate comes from the SERVER environment
+  // on every request — never from the request, never from the client. The
+  // raw string is handed to the policy, which re-parses it and fails closed
+  // to "off" for anything but the exact literal "on". A value that is
+  // neither "on" nor "off" is logged, so a typo can never pass for a
+  // deliberate gate-off (the raw value is never echoed).
+  const actionabilityGate = process.env.GY_CLAIMS_ACTIONABILITY_GATE ?? null;
+  if (isClaimsActionabilityGateInvalid(actionabilityGate)) {
+    console.warn(
+      "[gy/claims] GY_CLAIMS_ACTIONABILITY_GATE is neither \"on\" nor \"off\" — failing closed to off (stable-pointer claim preparation is disabled).",
+    );
+  }
+
   // 1. Distribution artifact (four-state envelope + server-side artifact).
   const resolution = await resolveClaimsSource(
     {
       GY_CLAIMS_PATH: process.env.GY_CLAIMS_PATH ?? null,
       GY_CLAIMS_URL: process.env.GY_CLAIMS_URL ?? null,
+      // D6-1 (D6-F01): without this the stable-pointer production source was
+      // unreachable through the route — the resolver supports it, but the
+      // HTTP composition never forwarded it.
+      GY_CLAIMS_GITHUB_REPO: process.env.GY_CLAIMS_GITHUB_REPO ?? null,
       GY_CLAIMS_MAX_AGE_MS: process.env.GY_CLAIMS_MAX_AGE_MS ?? null,
     },
     {
@@ -124,9 +157,12 @@ export async function GET(request: Request): Promise<Response> {
       try {
         // D4 (review): actionable claims require the immutable
         // stable-pointer source; path/url sources are informational-only.
+        // D6-1 (§14.5): the stable-pointer source is itself actionable only
+        // while the server-side gate is "on" (default off, fail-closed).
         walletView = enforceActionableClaimsSourcePolicy(
           walletClaimView(input),
           resolution.payload.source.kind,
+          actionabilityGate,
         );
       } catch (e) {
         // Unreachable after the F1/F2 gates — kept as defense-in-depth: an
