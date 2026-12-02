@@ -305,9 +305,14 @@ describe("D6-2 identity binding — genesis (§9.8, §10.5)", () => {
     expect(secRows[0]!.evidenceClass).toBe("provisional");
     expect(secRows[0]!.reasonCode).toBe("cluster-mismatch");
     expect(runRes.requiredSignals.some((s) => s.kind === "provider-identity-failure" && s.priority === "high")).toBe(true);
-    // The primary row is unaffected (authoritative-eligible).
+    // With the secondary identity unverified, no dual-provider agreement is
+    // possible this run — the primary read IS a primary-only read, so its
+    // row is provisional too (§1.4 decision 2 / §9.1 F2, at the observation
+    // layer — not merely at the composer).
     const priRows = runRes.observations.filter((r) => r.role === "primary");
-    expect(priRows[0]!.evidenceClass).toBe("authoritative");
+    expect(priRows[0]!.evidenceClass).toBe("provisional");
+    expect(priRows[0]!.reasonCode).toBe("cluster-mismatch");
+    expect(priRows[0]!.reasonDetail).toContain("primary-only evidence is provisional forever");
   });
 
   test("D6-A-3.24: a genesis hash that differs from its OWN previously recorded value is a provider fault", async () => {
@@ -499,7 +504,10 @@ describe("D6-2 batch contract (§9.2; D6-A-3.10/3.12/3.13)", () => {
 
 describe("D6-2 ClaimRecord/PoolRegistry validation (§8.4; D6-A-3.1/3.14/3.15/3.16/3.17)", () => {
   test("D6-A-3.1: valid ClaimRecord at finalized (batch, identity OK) ⇒ record-present, authoritative row", async () => {
-    const runRes = await run([scriptWith({ claimRecord: acct(encodeClaimRecord()) })]);
+    // Dual-provider run: authoritative rows require a verified,
+    // independence-qualified secondary in the run (§1.4/§9.1 F2) — the
+    // acceptance scenario is exercised in that dual-provider context.
+    const runRes = await run([scriptWith({ claimRecord: acct(encodeClaimRecord()) }), scriptWith({ claimRecord: acct(encodeClaimRecord()) })], {}, { GY_D6_PROVIDER_INDEPENDENCE_REF: "owner-ref" });
     const row = runRes.observations[0]!;
     expect(row.claimEvidence).toBe("record-present");
     expect(row.evidenceClass).toBe("authoritative");
@@ -628,6 +636,12 @@ describe("D6-2 provider independence qualification (§10.7; D6-A-11.3/11.4)", ()
     const secRows = runRes.observations.filter((r) => r.role === "secondary");
     expect(secRows[0]!.evidenceClass).toBe("provisional");
     expect(runRes.requiredSignals.some((s) => s.kind === "configuration" && s.priority === "high")).toBe(true);
+    // §10.7: "the run proceeds primary-only with ALL evidence provisional" —
+    // the primary row is provisional at the observation layer too.
+    const priRows = runRes.observations.filter((r) => r.role === "primary");
+    expect(priRows[0]!.evidenceClass).toBe("provisional");
+    expect(priRows[0]!.reasonCode).toBe("rpc-unavailable");
+    expect(priRows[0]!.reasonDetail).toContain("primary-only with ALL evidence provisional");
   });
 
   test("D6-A-11.3: records naming the SAME organization do not qualify (two URLs of one operator)", async () => {
@@ -741,6 +755,28 @@ describe("D6-2 provider independence qualification (§10.7; D6-A-11.3/11.4)", ()
     expect(runRes.independence?.qualified).toBe(false);
     const secRows = runRes.observations.filter((r) => r.role === "secondary");
     expect(secRows[0]!.evidenceClass).toBe("provisional");
+    // Fail-closed run-wide: no dual-provider agreement ⇒ every row provisional.
+    expect(runRes.observations.every((r) => r.evidenceClass === "provisional")).toBe(true);
+  });
+
+  test("§1.4/§9.1 F2: a single-provider run (no secondary configured) marks NO row authoritative — the limitation lives on the observation row itself", async () => {
+    // The review regression: even a fully-valid primary read (verified
+    // genesis, own probe served, freshness-eligible, shared finalized batch,
+    // legal absence) must NOT be labeled `authoritative` at the observation
+    // layer when no secondary participates in the run. D6-3 will persist
+    // these rows; a persisted authoritative single-provider absence would
+    // leave misleading evidence in the monitoring history.
+    const runRes = await run([scriptWith({})]);
+    expect(runRes.observations.length).toBe(1);
+    const row = runRes.observations[0]!;
+    expect(row.claimEvidence).toBe("record-absent"); // §8.1-honest chain fact: absence, never an error
+    expect(row.sharedBatch).toBe(true);
+    expect(row.genesisStatus).toBe("verified");
+    expect(row.responseStatus).toBe("ok");
+    expect(row.evidenceClass).toBe("provisional"); // NEVER authoritative (§1.4 decision 2, §9.1 F2)
+    expect(row.reasonCode).toBe("rpc-unavailable");
+    expect(row.reasonDetail).toContain("no secondary provider configured");
+    expect(row.reasonDetail).toContain("primary-only evidence is provisional forever");
   });
 });
 

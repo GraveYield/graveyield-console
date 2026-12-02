@@ -519,6 +519,32 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
     });
   }
 
+  // ── Run-level dual-provider readiness (§1.4 decision 2 / §9.1 F2 / §10.7).
+  // A row may carry `evidence_class = 'authoritative'` ONLY when this run
+  // actually has a verified, independence-qualified secondary provider.
+  // Without one, the primary read IS a primary-only read — provisional
+  // forever by §1.4 — and §10.7 says an independence-unqualified run
+  // "proceeds primary-only with all evidence provisional". This limitation
+  // is stamped on the observation row itself (§13.2 `evidence_class`), NOT
+  // deferred to the composer: D6-3 will persist these rows, and a persisted
+  // `authoritative` single-provider absence would leave misleading evidence
+  // in the monitoring history even though the current composer refuses it.
+  // Note §8.1: `claim_evidence` stays `record-absent` for a successful
+  // single-provider absence read — the trichotomy records the chain fact
+  // ("an absence, never an error, never a stale response"); the authority
+  // limitation lives in `evidence_class`. Relabeling it `record-unavailable`
+  // ("no conclusion of any kind") would erase real positive evidence (§9.4)
+  // and conflate a successful read with a failed one.
+  const secondaryProvider = deps.providers.find((p) => p.role === "secondary");
+  const secondaryGenesis = secondaryProvider === undefined ? undefined : genesisByRole.get("secondary");
+  const secondaryReady =
+    secondaryProvider !== undefined &&
+    secondaryGenesis !== undefined &&
+    secondaryGenesis.status === "verified" &&
+    secondaryGenesis.changedFromPrevious !== true &&
+    independence !== null &&
+    independence.qualified;
+
   // ── Batch reads (§9.2: both PDAs in ONE getMultipleAccounts at finalized)
   const pdas = deriveObservationPdas(config.gravevaultProgramId, config.poolAddress, deps.wallet);
   const batchKeys = [pdas.claimRecordPda, pdas.poolRegistryPda];
@@ -662,14 +688,17 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
         : validateRecordAccount(recordAccount, pdas.claimRecordPda, deps.wallet, config, registryValidation);
     applyValidations(row, registryValidation, recordValidationResult, deps.wallet, pdas);
 
-    // ── Evidence class for THIS row (§9.1/§9.3/§9.4/§9.8/§10.7):
-    // authoritative only when identity verified same-run, freshness
-    // eligible, shared batch, and (secondary) independence qualified.
+    // ── Evidence class for THIS row (§1.4/§9.1/§9.3/§9.4/§9.8/§10.7):
+    // authoritative only when the run has a verified, independence-qualified
+    // secondary (dual-provider readiness — primary-only evidence is
+    // provisional forever, §1.4 decision 2 / §9.1 F2), AND this row's own
+    // identity is verified same-run, freshness eligible, shared batch.
     // §9.3 (run-wide downgrade): if EITHER provider's finalized-head probe
     // was unavailable, no cross-check was possible this run and ALL evidence
     // in the run is provisional — including a fully-qualified row from the
     // provider whose own probe succeeded.
     const authoritativeEligible =
+      secondaryReady &&
       identityOk &&
       freshnessStatus === "eligible" &&
       !anyProbeUnavailable &&
@@ -682,6 +711,25 @@ export async function observeWalletClaimEvidence(deps: D6ObservationDeps): Promi
       if (!identityOk) {
         row.reasonCode = "cluster-mismatch";
         row.reasonDetail = "provider identity not verified this run — evidence provisional, excluded from authoritative agreement (§9.8)";
+      } else if (!secondaryReady) {
+        // Single-provider-effective run: name WHICH dual-provider
+        // requirement is missing (§13.2: the reason travels with the row).
+        // Fault specificity order: no secondary configured → secondary
+        // identity failure → independence unqualified.
+        const secondaryIdentityFailed =
+          secondaryGenesis === undefined ||
+          secondaryGenesis.status !== "verified" ||
+          secondaryGenesis.changedFromPrevious === true;
+        row.reasonCode =
+          secondaryProvider === undefined || !secondaryIdentityFailed
+            ? "rpc-unavailable"
+            : "cluster-mismatch";
+        row.reasonDetail =
+          secondaryProvider === undefined
+            ? "no secondary provider configured — primary-only evidence is provisional forever and can never source an authoritative row (§1.4 decision 2, §9.1 F2; D6-A-3.5)"
+            : secondaryIdentityFailed
+              ? "secondary provider identity not verified this run — no dual-provider agreement possible; primary-only evidence is provisional forever (§1.4 decision 2, §9.1 F2; D6-A-3.23)"
+              : "provider independence not qualified — the run proceeds primary-only with ALL evidence provisional (§10.7; D6-A-11.4)";
       } else if (freshnessStatus !== "eligible") {
         row.reasonCode = "rpc-stale-context";
         row.reasonDetail = `provider ${freshnessStatus} this run — provisional (§9.3)`;

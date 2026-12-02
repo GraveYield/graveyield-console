@@ -696,12 +696,20 @@ describe("observation → composer integration (fake RPCs)", () => {
     });
     const primaryRow = runRes.observations.find((r) => r.role === "primary")!;
     expect(runRes.observations.length).toBe(1);
-    expect(primaryRow.claimEvidence).toBe("record-absent"); // otherwise-valid primary absence
-    expect(primaryRow.evidenceClass).toBe("authoritative"); // the ROW is authoritative-capable…
+    expect(primaryRow.claimEvidence).toBe("record-absent"); // otherwise-valid primary absence — §8.1: "an absence, never an error"
+    // §1.4 decision 2 / §9.1 F2 at the OBSERVATION layer: with no secondary
+    // in the run, the primary read IS a primary-only read — the row itself is
+    // provisional, never `authoritative`. D6-3 will persist these rows; the
+    // limitation must travel with the row (§13.2), not wait for the composer.
+    expect(primaryRow.evidenceClass).toBe("provisional");
+    expect(primaryRow.reasonCode).toBe("rpc-unavailable");
+    expect(primaryRow.reasonDetail).toContain("no secondary provider configured");
     expect(primaryRow.sharedBatch).toBe(true);
     expect(runRes.independence).toBeNull(); // no secondary ⇒ no independence question
 
-    // …yet the COMPOSITION with verified reconciliation must stay provisional:
+    // The COMPOSITION is protected on both layers: the row is provisional,
+    // and the composer additionally refuses any authoritative no-claim state
+    // without dual-provider agreement:
     const leafPresent = composeClassification({ run: runRes, reconciliation: recon(), inventory: APPROVED, clock: () => 1_700_000_000_500 });
     expect(leafPresent.classification).toBe("unverified");
     expect(leafPresent.evidenceClass).toBe("provisional");
@@ -709,7 +717,9 @@ describe("observation → composer integration (fake RPCs)", () => {
     expect(leafPresent.reasonDetail).toContain("§9.1 F2");
 
     // The wallet-without-leaf row (authoritative absence + verified
-    // reconciliation + leaf absent) is equally unreachable on one provider:
+    // reconciliation + leaf absent) is equally unreachable on one provider —
+    // the composer's dual-provider requirement is independent of the row
+    // classes, so it holds even if a caller hand-builds rows:
     const leafAbsent = composeClassification({ run: runRes, reconciliation: recon({ leafPresent: false }), inventory: APPROVED, clock: () => 1_700_000_000_500 });
     expect(leafAbsent.classification).toBe("unverified");
     expect(leafAbsent.evidenceClass).toBe("provisional");
