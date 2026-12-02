@@ -59,6 +59,11 @@ export interface ClaimsTransport {
   checkedAtUnixMs: number;
   ageMs: number | null;
   maxAgeMs: number | null;
+  // NOTE (D6-4 review fix 3): the artifact sha256 digest is deliberately NOT
+  // part of this envelope — the route's response shape is a frozen contract
+  // (claimsD6Gate.test.ts A5) and must stay unchanged. The digest travels on
+  // ClaimsResolution (claimsSource.ts), the server-side resolution result,
+  // and reaches the D6 reconciliation from there.
 }
 
 /** Live devnet settlement facts for the distribution's pool. */

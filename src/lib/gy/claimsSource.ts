@@ -52,6 +52,7 @@ import {
   type ClaimsResolverEnv,
   type ClaimsResolverStage,
 } from "./claimsStablePointerResolver";
+import { claimsSha256Hex } from "./claimsStablePointer";
 
 /** Default hard cap for artifact size: a 47-holder artifact is ~40 KB; 8 MiB is generous headroom. */
 export const DEFAULT_MAX_CLAIMS_ARTIFACT_BYTES = 8 * 1024 * 1024;
@@ -95,6 +96,16 @@ export interface ClaimsResolution {
   payload: ClaimsTransportPayload;
   /** Non-null only when the artifact passed schema + SDK integrity. */
   artifact: DistributionArtifact | null;
+  /**
+   * D6-4 (§12.5/§12.7; review fix 3): the sha256 digest of the EXACT artifact
+   * bytes when the source records one — the stable-pointer path's
+   * `pointer.artifact.sha256`, or the digest over the fetched/read bytes for
+   * the path/url sources. Absent/null when no digest was recorded (the
+   * §12.7 per-artifact-digest notice then discloses that, never guesses an
+   * identity). Server-side resolution data only — deliberately NOT part of
+   * the route's response envelope (frozen contract, claimsD6Gate.test.ts A5).
+   */
+  artifactSha256?: string | null;
 }
 
 /** Redact a configured URL for every diagnostic surface (mirrors snapshotSource). */
@@ -156,6 +167,7 @@ export async function resolveClaimsSource(
       wallet: null,
     },
     artifact: null,
+    artifactSha256: null,
   });
 
   const path = env.GY_CLAIMS_PATH?.trim() ? env.GY_CLAIMS_PATH.trim() : null;
@@ -188,7 +200,7 @@ export async function resolveClaimsSource(
       }
       return unavailable("missing", "FETCH_FAILED", `Claims stable-pointer resolution failed: ${errText(e)}`, { kind: "stable-pointer", uri: null });
     }
-    return claimsBytesToPayload(resolved.artifactBytes, { nowMs, checkedAtUnixMs, source: { kind: "stable-pointer", uri: `${pointerRepo}@${resolved.pointer.versionedTag}` }, maxAgeMs });
+    return claimsBytesToPayload(resolved.artifactBytes, { nowMs, checkedAtUnixMs, source: { kind: "stable-pointer", uri: `${pointerRepo}@${resolved.pointer.versionedTag}` }, maxAgeMs, artifactSha256: resolved.artifactSha256 });
   }
   if (!path && !url) {
     return unavailable(
@@ -269,7 +281,10 @@ export async function resolveClaimsSource(
   }
 
   // ── Contract gate: schema → integrity (canonical SDK) → projection ───
-  return claimsBytesToPayload(bytes, { nowMs, checkedAtUnixMs, source, maxAgeMs });
+  // D6-4 (§12.5/§12.7; review fix 3): the digest of the EXACT bytes is
+  // recorded with the payload — the §12.7 per-artifact-digest notice and the
+  // observation rows' artifact_sha256 identity are derived from it.
+  return claimsBytesToPayload(bytes, { nowMs, checkedAtUnixMs, source, maxAgeMs, artifactSha256: claimsSha256Hex(bytes) });
 }
 
 /** Decode, JSON-parse, fail-closed-validate + integrity-verify raw artifact bytes. */
@@ -280,6 +295,8 @@ export function claimsBytesToPayload(
     checkedAtUnixMs: number;
     source: { kind: ClaimsSourceKind; uri: string | null };
     maxAgeMs: number;
+    /** D6-4: sha256 of the exact bytes when the source records one (null otherwise). */
+    artifactSha256?: string | null;
   },
 ): ClaimsResolution {
   const unavailable = (
@@ -300,6 +317,7 @@ export function claimsBytesToPayload(
       wallet: null,
     },
     artifact: null,
+    artifactSha256: ctx.artifactSha256 ?? null,
   });
 
   // D4: exact-integer parse + schema + provenance gate (PARSE_FAILED), then
@@ -337,6 +355,10 @@ export function claimsBytesToPayload(
       wallet: null,
     },
     artifact,
+    // D6-4 (review fix 3): the digest of the exact bytes rides on the
+    // RESOLUTION (server-side only — the route envelope is untouched) so the
+    // §12.5 d5-gated notice can dedup per artifact digest.
+    artifactSha256: ctx.artifactSha256 ?? null,
   };
 }
 

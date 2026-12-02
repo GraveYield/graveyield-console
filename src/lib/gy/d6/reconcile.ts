@@ -55,6 +55,13 @@ export interface D6ArtifactReconciliation {
   /** AMM binding actually evaluated against the chain-read registry value. */
   ammBindingEvaluated: boolean;
   sourceKind: string | null;
+  /**
+   * D6-4 (§12.5/§12.7; review fix 3): the sha256 digest of the EXACT artifact
+   * bytes when the transport recorded one — the §12.5 d5-gated notice's
+   * per-artifact-digest dedup identity. null when the source recorded no
+   * digest (disclosed on the alert, never guessed).
+   */
+  artifactSha256?: string | null;
 }
 
 /**
@@ -108,6 +115,12 @@ export async function d6ReconciliationFromTransport(
   payload: ClaimsTransportPayload,
   artifact: DistributionArtifact | null,
   input: D6ReconciliationInput,
+  // D6-4 (review fix 3): the transport-recorded artifact sha256 (server-side
+  // resolution data — ClaimsResolution.artifactSha256; the route envelope is
+  // a frozen contract and does not carry it). Defaults to null: existing
+  // callers without a digest stay valid and the reconciliation discloses
+  // the absence instead of guessing an identity.
+  artifactSha256: string | null = null,
 ): Promise<D6ArtifactReconciliation> {
   const base = {
     sinkBearing: null as boolean | null,
@@ -116,6 +129,10 @@ export async function d6ReconciliationFromTransport(
     proofVerified: null as boolean | null,
     ammBindingEvaluated: false,
     sourceKind: payload.source.kind,
+    // D6-4 (review fix 3): the transport-recorded artifact digest rides on
+    // EVERY reconciliation outcome (the §12.7 per-artifact-digest notice
+    // dedups on it; null is disclosed, never guessed).
+    artifactSha256,
   };
 
   if (payload.artifactState === "missing") {
@@ -320,10 +337,11 @@ export async function evaluateArtifactReconciliation(
       proofVerified: null,
       ammBindingEvaluated: false,
       sourceKind: null,
+      artifactSha256: null,
     };
   }
   // Same-shot freshness re-evaluation with the transport's own rule (clock
   // only moves forward — this can downgrade, never upgrade).
   const payload = effectiveClaimsState(resolution.payload, input.claimsDeps.nowMs);
-  return await d6ReconciliationFromTransport(payload, resolution.artifact, input);
+  return await d6ReconciliationFromTransport(payload, resolution.artifact, input, resolution.artifactSha256 ?? null);
 }

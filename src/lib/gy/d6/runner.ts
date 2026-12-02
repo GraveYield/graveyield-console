@@ -84,6 +84,15 @@ import {
   type D6HealthSinkConfig,
 } from "./health";
 import { D6_HEAD_LAG_TOLERANCE_SLOTS } from "./config";
+import type { D6AlertPipeline } from "./alerts";
+import {
+  D6_M1_LATENCY_BUDGET_MS,
+  planD5GatedAlert,
+  planLatencyBudgetAlert,
+  planMonitoringHaltedAlert,
+  planProviderFreshnessAlert,
+  planProviderIdentityAlert,
+} from "./alerts";
 
 // ---------------------------------------------------------------------------
 // Configuration (fail-closed; the approved defaults are hard-coded per the
@@ -492,6 +501,15 @@ export interface D6TickDeps {
   instanceId?: string;
   /** Hook for tests: called with each wallet's observation result. */
   onWalletObserved?: (result: D6ObservationRunResult) => void;
+  /**
+   * D6-4 (§18.1 PR 5): the alert pipeline — §12.5 alert generation, §12.8
+   * delivery/ack/escalation. OPTIONAL: when absent, tick behavior is
+   * EXACTLY D6-3's (no alert rows are created — the alerts hook stays
+   * empty). The pipeline reuses this tick's store, health sink config, and
+   * cadence; it never builds a second scheduler, persistence, or health
+   * system.
+   */
+  alertPipeline?: D6AlertPipeline;
 }
 
 export type D6TickStatus =
@@ -525,6 +543,221 @@ export interface D6TickResult {
   heartbeat: { accepted: boolean; detail: string };
   disclosures: string[];
   coordinationVisibility: "local-only" | "external" | "none";
+}
+
+/**
+ * D6-4 (§18.1 PR 5): plan the §12.5 wallet-level alert rows for one wallet's
+ * composition. Planning is BEST-EFFORT relative to the monitoring tick — a
+ * pipeline failure never breaks observation/persistence (it is REPORTED
+ * through the store-independent health emitter by the safe wrapper below,
+ * review fix 5 — never silently swallowed into a fake empty success) —
+ * while a MEASURED alert condition is never silently dropped: the alerts
+ * hook joins the rows into the SAME wallet transaction (D6-3's D6-4 hook).
+ *
+ * Review fix 3 — the §12.5 alert types are planned here from MEASURED
+ * runtime inputs, not from unused planners:
+ *   - d5-gated (§12.5 row 7 / §12.7): the composition's actual reconciliation
+ *     status `d5-gated`, with the artifact digest plumbed from the claims
+ *     transport (one notice per artifact digest; an unrecorded digest is
+ *     disclosed, and the notice is never silently skipped).
+ *   - latency-budget-exceeded (§12.5 row F11): the MEASURED §12.9 M1 raw
+ *     interval (claim → first observation) computed from the wallet's own
+ *     observation rows (claimed_at_ts seconds × 1000 → ms before
+ *     subtraction, F26) against the 420 s M1 healthy budget, disclosed as
+ *     an apparent/raw difference under the unverified validator-offset
+ *     assumption (outcome provisional).
+ */
+async function planWalletAlertRows(
+  pipeline: D6AlertPipeline,
+  input: {
+    wallet: string;
+    runId: string;
+    composed: D6ClassificationResult | null;
+    composedSource: D6ObservationRunResult | null;
+    rows: D6ObservationInsert[];
+    createdAtMs: number;
+  },
+): Promise<D6AlertInsert[]> {
+  if (!input.composed || input.composed.classification === null) return [];
+  // The detected ClaimRecord's own on-chain slot (the §12.5 claimed-detection
+  // dedup scope is per (wallet, ClaimRecord slot)).
+  const claimRecordSlot = input.rows
+    .filter((o) => o.claimRecordPresent === true && o.claimedAtSlot !== null)
+    .map((o) => o.claimedAtSlot as bigint)
+    .reduce<bigint | null>((acc, s) => (acc === null || s > acc ? s : acc), null);
+  const governingProviderId =
+    input.composedSource?.observations.find((o) => o.evidenceClass === "authoritative")?.providerId ??
+    input.composedSource?.observations[0]?.providerId ??
+    null;
+  const planned = await pipeline.planWalletAlertsForRun(
+    {
+      wallet: input.wallet,
+      runId: input.runId,
+      clsId: null, // the classification row is created in the SAME transaction; the id is not known pre-insert
+      classification: input.composed.classification,
+      authoritative: input.composed.evidenceClass === "authoritative",
+      claimEvidence:
+        input.composedSource !== null
+          ? claimEvidenceFromRows(input.composedSource)
+          : null,
+      artifactReconciliation:
+        input.composed.reconciliation === null
+          ? null
+          : input.composed.reconciliation.status === "not-evaluated"
+            ? ("not-applicable" as const) // the §13.2 alert vocabulary's honest mapping of "not evaluated"
+            : input.composed.reconciliation.status,
+      artifactSha256: input.composed.reconciliation?.artifactSha256 ?? null,
+      reasonCode: input.composed.reasonCode ?? null,
+      disagreement: input.composed.disagreement,
+      governingProviderId,
+      transitionedToClaimed:
+        input.composed.classification === "claimed" && input.composed.evidenceClass === "authoritative",
+      claimRecordSlot,
+    },
+    input.createdAtMs,
+  );
+
+  // §12.5 row 7 / §12.7 (review fix 3): the D5-gated coverage limitation is
+  // planned from the ACTUAL reconciliation outcome of this run.
+  const reconciliation = input.composed.reconciliation;
+  if (reconciliation !== null && reconciliation.status === "d5-gated") {
+    const d5 = planD5GatedAlert({
+      artifactSha256: reconciliation.artifactSha256 ?? null,
+      runId: input.runId,
+      createdAtMs: input.createdAtMs,
+    });
+    if (d5 !== null) planned.push(d5);
+  }
+
+  // §12.5 row F11 (review fix 3): latency-budget-exceeded, measured from THIS
+  // wallet's observation rows. M1 = first observation of the claim record −
+  // claimed_at_ts (on-chain SECONDS converted × 1000 before subtraction —
+  // F26's one shared discipline). Negative results are anomalous (§12.9 rule
+  // 1) and are EXCLUDED, never absorbed.
+  const claimRows = input.rows.filter((o) => o.claimRecordPresent === true && o.claimedAtTs !== null);
+  if (claimRows.length > 0) {
+    const first = claimRows.reduce((a, b) => (a.observedAt.getTime() <= b.observedAt.getTime() ? a : b));
+    const measuredMs = first.observedAt.getTime() - Number(first.claimedAtTs) * 1_000;
+    if (measuredMs > D6_M1_LATENCY_BUDGET_MS) {
+      planned.push(
+        planLatencyBudgetAlert({
+          wallet: input.wallet,
+          runId: input.runId,
+          measuredMs,
+          budgetMs: D6_M1_LATENCY_BUDGET_MS,
+          createdAtMs: input.createdAtMs,
+        }),
+      );
+    }
+  }
+
+  return planned;
+}
+
+/**
+ * Review fix 5 — the SAFE planning wrapper: a planning failure is REPORTED
+ * through the D6-3 health emitter (the store-independent OOB path, §12.8)
+ * and the tick continues with an empty plan (wallet isolation, §13.3) — but
+ * never silently: a measured alert condition that could not be persisted is
+ * always accompanied by an emitted high-priority failure event.
+ */
+async function planWalletAlertRowsSafe(
+  deps: D6TickDeps,
+  uuid: () => string,
+  clock: () => number,
+  runId: string,
+  input: {
+    wallet: string;
+    runId: string;
+    composed: D6ClassificationResult | null;
+    composedSource: D6ObservationRunResult | null;
+    rows: D6ObservationInsert[];
+    createdAtMs: number;
+  },
+): Promise<D6AlertInsert[]> {
+  if (!deps.alertPipeline) return [];
+  try {
+    return await planWalletAlertRows(deps.alertPipeline, input);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    try {
+      await deps.health.emit({
+        eventId: uuid(),
+        kind: "alert-pipeline-failure",
+        priority: "high",
+        message: `§12.5 alert planning FAILED for wallet ${input.wallet} in run ${runId}: ${detail} — measured alert conditions are NOT persisted for this run (failure reported, never silent); observation/persistence continue (wallet isolation, §13.3)`,
+        payload: { runId, wallet: input.wallet, error: detail },
+        createdAtMs: clock(),
+      });
+    } catch {
+      // The health emitter is itself failing — no further independent
+      // channel exists to report through; the wallet's persisted=false/error
+      // result above remains the durable record of the tick.
+    }
+    return [];
+  }
+}
+
+/**
+ * Review fix 3 — §12.5 provider freshness and identity alerts planned from
+ * the runner's ACTUAL per-attempt shared probes (never from unused
+ * planners). Freshness-suspect probes raise the per-(provider, window)
+ * freshness alert; a genesis check that is NOT verified raises the
+ * per-provider identity alert (critical when the identity CHANGED). Insert
+ * failures are reported through the health emitter, never swallowed
+ * (review fix 5).
+ */
+async function planSharedProbeAlertsSafe(
+  deps: D6TickDeps,
+  uuid: () => string,
+  clock: () => number,
+  runId: string,
+  shared: { genesis: D6GenesisCheck[]; freshness: D6ProviderFreshness[]; headLag: number | null },
+): Promise<void> {
+  const pipeline = deps.alertPipeline;
+  if (!pipeline) return;
+  const providerIdFor = (role: string): string =>
+    deps.providers.find((p) => p.role === role)?.providerId ?? role;
+  try {
+    for (const f of shared.freshness) {
+      if (f.status !== "freshness-suspect") continue;
+      await pipeline.insertAlert(
+        planProviderFreshnessAlert({
+          providerId: providerIdFor(f.role),
+          role: f.role,
+          headLag: shared.headLag,
+          toleranceSlots: D6_HEAD_LAG_TOLERANCE_SLOTS,
+          createdAtMs: clock(),
+        }),
+      );
+    }
+    for (const g of shared.genesis) {
+      if (g.status === "verified") continue;
+      await pipeline.insertAlert(
+        planProviderIdentityAlert({
+          providerId: providerIdFor(g.role),
+          role: g.role,
+          changed: g.changedFromPrevious === true,
+          detail: `genesis check ${g.status} (observed ${g.observed === null ? "null" : "non-null"} vs expected) — identity not verified this run`,
+          createdAtMs: clock(),
+        }),
+      );
+    }
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    try {
+      await deps.health.emit({
+        eventId: uuid(),
+        kind: "alert-pipeline-failure",
+        priority: "high",
+        message: `§12.5 provider freshness/identity alert generation FAILED in run ${runId}: ${detail} — measured conditions are NOT persisted (failure reported, never silent)`,
+        payload: { runId, error: detail },
+        createdAtMs: clock(),
+      });
+    } catch {
+      // The health emitter is itself failing — nothing further to report to.
+    }
+  }
 }
 
 /**
@@ -778,6 +1011,41 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
           finishedAt: new Date(clock()),
           errorSummary: `inventory ${inventoryFact.status} — monitoring scope unverifiable this run (fail closed, §7.4)`,
         });
+        // D6-4 (§12.5 row 5): monitoring-halted is a CRITICAL alert — coverage
+        // lost, persistent until resolved. Best-effort pipeline pass; the run
+        // outcome stays the authoritative record even when the pipeline fails.
+        if (deps.alertPipeline) {
+          try {
+            await deps.alertPipeline.insertAlert(
+              planMonitoringHaltedAlert({
+                reason: `inventory-${inventoryFact.status}`,
+                detail: `inventory ${inventoryFact.status} — monitoring scope unverifiable this run (fail closed, §7.4)`,
+                runId: reg.runId,
+                createdAtMs: clock(),
+              }),
+            );
+            await deps.alertPipeline.processTick(new Date(clock()));
+          } catch (e) {
+            // Review fix 5 — a pipeline failure is NEVER silent: the halted
+            // outcome is already recorded on the run row, but the missing
+            // CRITICAL alert is reported through the store-independent
+            // health emitter (§12.8 OOB path).
+            const detail = e instanceof Error ? e.message : String(e);
+            try {
+              await deps.health.emit({
+                eventId: uuid(),
+                kind: "alert-pipeline-failure",
+                priority: "critical",
+                message: `monitoring-halted CRITICAL alert generation FAILED in run ${reg.runId}: ${detail} — the halt is recorded on the run row, but its §12.5 alert row could not be persisted (failure reported, never silent)`,
+                payload: { runId: reg.runId, reason: `inventory-${inventoryFact.status}`, error: detail },
+                createdAtMs: clock(),
+              });
+            } catch {
+              // The health emitter is itself failing — nothing further to
+              // report through; the run row remains the durable record.
+            }
+          }
+        }
         return {
           ...base,
           runId: reg.runId,
@@ -819,6 +1087,9 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
         const shared = await issueSharedProbes(providers, config.observation.expectedGenesisHash);
         sharedCount += shared.genesis.length + shared.freshness.length;
         lastFreshness = { freshness: shared.freshness, headLag: shared.headLag };
+        // D6-4 (§12.5 rows F15/F18; review fix 3): freshness/identity alerts
+        // planned from the ACTUAL probe outcomes of THIS attempt.
+        await planSharedProbeAlertsSafe(deps, uuid, clock, reg.runId, shared);
 
         for (const wallet of walletsPending) {
           const result = await observeWalletClaimEvidence({
@@ -927,7 +1198,19 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
                   config.observation.cluster,
                 )
               : null;
-          const alerts: D6AlertInsert[] = []; // D6-3 creates no alert rows (pipeline = D6-4)
+          // D6-4 (§18.1 PR 5): §12.5 alert rows joined into the SAME wallet
+          // transaction when the alert pipeline is configured; when absent,
+          // this stays empty exactly as D6-3 shipped it. Review fix 5: a
+          // planning failure is reported through the health emitter (never a
+          // silent empty success) while the wallet continues (isolation).
+          const alerts: D6AlertInsert[] = await planWalletAlertRowsSafe(deps, uuid, clock, reg.runId, {
+            wallet,
+            runId: reg.runId,
+            composed,
+            composedSource,
+            rows: rowsByWallet.get(wallet)!,
+            createdAtMs: clock(),
+          });
           await deps.store.persistWalletEvidence({
             runId: reg.runId,
             wallet,
@@ -989,6 +1272,38 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
         providerFreshness: lastFreshness,
         errorSummary,
       });
+
+      // D6-4 (§18.1 PR 5): one pipeline pass per tick — persist + first
+      // attempts for new alert rows, due retries/failovers/replays, and the
+      // §12.5 escalation scan. Reuses THIS tick's cadence; there is no second
+      // scheduler. A pipeline failure is disclosed, never breaks the run
+      // result (wallet isolation, §13.3).
+      if (deps.alertPipeline) {
+        try {
+          await deps.alertPipeline.processTick(new Date(clock()));
+        } catch (e) {
+          // Review fix 5 — a pipeline failure is NEVER silently swallowed:
+          // the monitoring data of this tick may now exist WITHOUT its alert
+          // rows, and exactly that gap is reported through the
+          // store-independent health emitter (§12.8 OOB path — it does not
+          // depend on the store that just failed). Alert rows are durable
+          // store rows; the next tick's pass resumes from them.
+          const detail = e instanceof Error ? e.message : String(e);
+          try {
+            await deps.health.emit({
+              eventId: uuid(),
+              kind: "alert-pipeline-failure",
+              priority: "high",
+              message: `alert pipeline pass FAILED in run ${reg.runId}: ${detail} — monitoring data of this tick may exist without corresponding alert rows; the next tick resumes from the durable rows (failure reported, never silent)`,
+              payload: { runId: reg.runId, error: detail },
+              createdAtMs: clock(),
+            });
+          } catch {
+            // The health emitter is itself failing — no further independent
+            // channel exists; the run outcome above remains the durable record.
+          }
+        }
+      }
 
       // Health snapshot from ACTUAL component state (finding 6): scheduler
       // healthy only after a SUCCESSFUL tick; incomplete runs read from the

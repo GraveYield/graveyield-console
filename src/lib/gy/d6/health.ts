@@ -71,7 +71,11 @@ export type D6HealthEventKind =
   | "retention-archival-failure"
   | "configuration"
   | "run-gap"
-  | "run-failed";
+  | "run-failed"
+  // D6-4 (review fix 5): alert-generation or delivery-pipeline failures are
+  // never silent — reported through this store-independent OOB kind so
+  // monitoring data cannot exist without a visible failure report.
+  | "alert-pipeline-failure";
 
 export type D6HealthPriority = "info" | "warning" | "high" | "critical";
 
