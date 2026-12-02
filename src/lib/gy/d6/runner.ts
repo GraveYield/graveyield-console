@@ -533,6 +533,28 @@ export interface D6TickResult {
  * process and no production deployment in this PR.
  */
 export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
+  // §12.8 mechanism 4 (final correction round, finding 1): the dead-man's
+  // switch is a RUNNER-LIVENESS signal — liveness, not successful monitoring
+  // and not event delivery. It is sent after EVERY tick that reaches a
+  // terminal outcome, INCLUDING degraded outcomes (retry-exhausted, wallet-
+  // persistence failures, refusals) and a completed read-only pass during a
+  // store outage. It is NOT sent when the runner hangs or terminates before
+  // completing the tick: a hung or dead runner stops pinging, which is
+  // exactly what the external liveness monitor exists to detect. Because the
+  // ping happens only after the tick body RETURNS (any terminal path), a
+  // hang or crash cannot produce one.
+  const result = await runD6TickOnce(deps);
+  const heartbeat = await deps.health.ping({
+    kind: deps.kind,
+    scope: deps.scope,
+    tick_ms: deps.tickMs,
+    run_id: result.runId,
+    outcome: result.outcome,
+  });
+  return { ...result, heartbeat };
+}
+
+async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
   const clock = deps.clock ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const uuid = deps.uuid ?? randomUUID;
@@ -540,12 +562,11 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
   const { config } = deps;
   const purpose: "scheduled" | "on_demand" = deps.kind === "scheduled" ? "scheduled" : "on_demand";
 
-  // Finding 6 (§12.8 mechanism 4): the dead-man's-switch ping is sent ONLY
-  // after a tick completes successfully — a failing runner stops pinging,
-  // which is exactly what the external liveness monitor exists to detect.
+  // Interim value inside the tick body; the exported wrapper REPLACES it
+  // with the real §12.8 ping on every terminal outcome (see runD6Tick).
   const heartbeatNotSent: D6TickResult["heartbeat"] = {
     accepted: false,
-    detail: "not sent — tick has not completed successfully (pings follow successful completion only)",
+    detail: "not sent — tick did not reach a terminal outcome (hang or termination before completion)",
   };
 
   const runKey = d6RunKey(deps.kind, deps.tickMs, deps.scope);
@@ -570,8 +591,12 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
   // positive termination evidence (finding 1).
   const requestLimits: RequestLimits = {
     maxInFlight: config.maxConcurrentProviderRequests,
+    // Final correction round, finding 2: the recorded quota is PER SECOND
+    // (per 1000 ms); the usable runtime budget must be SCALED to the
+    // configured window duration, not reused verbatim — an unscaled budget
+    // would over-allow on shorter windows and under-allow on longer ones.
     windowBudget: config.coordination.providerWindowBudget
-      ? Math.floor(config.coordination.providerWindowBudget.quotaPerSecond / config.coordination.providerWindowBudget.safetyFactor)
+      ? scaledProviderWindowBudget(config.coordination.providerWindowBudget)
       : null,
     windowMs: config.coordination.providerWindowBudget?.windowMs ?? 1_000,
   };
@@ -986,29 +1011,12 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
         deps.health.setScheduler("degraded");
       }
 
-      // §12.8 mechanism 4 (finding 2): the dead-man's-switch heartbeat fires
-      // ONLY after a GENUINELY SUCCESSFUL "completed" tick. retry-exhausted
-      // and wallet-persistence-failure (aborted) runs are NOT healthy ticks —
-      // pinging them would report liveness the evidence does not support and
-      // mask exactly the conditions the external monitor must detect.
-      let heartbeat: D6TickResult["heartbeat"] = heartbeatNotSent;
-      if (outcome === "completed") {
-        heartbeat = await deps.health.ping({
-          kind: deps.kind,
-          scope: deps.scope,
-          tick_ms: deps.tickMs,
-          run_id: reg.runId,
-          outcome,
-        });
-      }
-
       return {
         ...base,
         runId: reg.runId,
         outcome,
         walletResults,
         requestCounts: { shared: sharedCount, perWallet: perWalletCount },
-        heartbeat,
         detail: `run executed (${wallets.length} wallet(s), outcome ${outcome}${failedWallets.length > 0 ? `, ${failedWallets.length} wallet unit(s) incomplete` : ""})`,
         coordinationVisibility: admission.visibility,
       };
@@ -1047,6 +1055,21 @@ export async function runD6Tick(deps: D6TickDeps): Promise<D6TickResult> {
  * admission visibility vocabulary — map explicitly (external + qualified
  * point ⇒ "qualified"; visibility none ⇒ not provable ⇒ "unqualified").
  */
+/**
+ * Final correction round, finding 2: the recorded provider quota is PER
+ * SECOND (per 1000 ms). The usable runtime window budget must therefore be
+ * SCALED proportionally to the configured window duration and divided by the
+ * approved safety factor — never reused verbatim (an unscaled budget would
+ * over-allow on shorter windows and under-allow on longer ones). Floor ⇒
+ * conservative (fail closed); a scale so small it floors to 0 disables RPC
+ * issuance entirely, which is the safe direction.
+ */
+export function scaledProviderWindowBudget(
+  budget: NonNullable<D6CoordinationConfig["providerWindowBudget"]>,
+): number {
+  return Math.max(0, Math.floor((budget.quotaPerSecond * budget.windowMs / 1000) / budget.safetyFactor));
+}
+
 function coordinationHealthFromVisibility(
   visibility: "local-only" | "external" | "none",
 ): D6CoordinationHealth {

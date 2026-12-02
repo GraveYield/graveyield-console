@@ -371,6 +371,18 @@ describe("d6 coordination — §19.3 admission and D6-OD-33 posture", () => {
     expect(good.ok).toBeTrue();
     if (good.ok) {
       expect(good.config.providerWindowBudget?.quotaPerSecond).toBe(100);
+      // Final round finding 2: NON-1000ms windows are accepted; the runtime
+      // budget is scaled to the window duration (proportional), not rejected.
+      const long = loadD6CoordinationConfig({ GY_D6_COORDINATION_MODE: "local-only", GY_D6_PROVIDER_QUOTA_PER_SECOND: "100", GY_D6_PROVIDER_SAFETY_FACTOR: "2", GY_D6_PROVIDER_WINDOW_MS: "2000" }, {
+        maxConcurrentRuns: 2, maxConcurrentScheduledRuns: 1, maxConcurrentOnDemandRuns: 2, maxWalletConcurrency: 4,
+      });
+      expect(long.ok).toBeTrue();
+      if (long.ok) expect(long.config.providerWindowBudget?.windowMs).toBe(2000);
+      const short = loadD6CoordinationConfig({ GY_D6_COORDINATION_MODE: "local-only", GY_D6_PROVIDER_QUOTA_PER_SECOND: "100", GY_D6_PROVIDER_SAFETY_FACTOR: "2", GY_D6_PROVIDER_WINDOW_MS: "500" }, {
+        maxConcurrentRuns: 2, maxConcurrentScheduledRuns: 1, maxConcurrentOnDemandRuns: 2, maxWalletConcurrency: 4,
+      });
+      expect(short.ok).toBeTrue();
+      if (short.ok) expect(short.config.providerWindowBudget?.windowMs).toBe(500);
       expect(good.config.providerWindowBudget?.safetyFactor).toBe(1.25);
       expect(good.disclosures.join("\n")).toMatch(/80 req\/window/); // 100 ÷ 1.25
     }

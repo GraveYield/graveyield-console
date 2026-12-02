@@ -42,6 +42,10 @@ function candidates(over: Partial<{ expired: Partial<RetentionCandidateSet["expi
   };
 }
 
+/** Finding 4: every executor invocation MUST supply the health callback —
+ * a no-op sink for tests that do not assert health state. */
+const retentionStateSink = (): void => {};
+
 describe("d6 retention — planRetentionCycle (§13.4 dependency-aware order)", () => {
   test("deletion order is transitions → alerts → classifications → observations → runs", () => {
     const plan = planRetentionCycle(candidates({
@@ -286,6 +290,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
     });
     const results = await exec.runCycle();
@@ -321,6 +326,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
       onHealthEvent: (e) => events.push({ kind: e.kind, message: e.message }),
     });
@@ -344,6 +350,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: unqualifiedArchiveDestination("owner Arweave configuration outstanding") },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
       onHealthEvent: (e) => events.push({ kind: e.kind, message: e.message }),
     });
@@ -365,6 +372,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
     });
     // First cycle: the §13.4 within-cycle cascade archives and deletes the
@@ -400,6 +408,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
         if (entity === "d6_state_transitions") return []; // transition withheld from this cycle
         return q.selectExpired(entity, cutoff, 500);
       },
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
     });
     const results = await exec.runCycle();
@@ -424,6 +433,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
     });
     await exec.runCycle();
@@ -456,6 +466,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
     });
     const results = await exec.runCycle();
@@ -474,6 +485,97 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
     expect(log.map((r) => r.action)).toEqual(["archive", "verify", "delete"]);
     const gone = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
     expect(gone[0].n).toBe(0);
+  });
+
+  test("final round finding 3: execution stopped after publication but before verification — the next cycle verifies the SAME archive and never republishes", async () => {
+    const wallet = "WalletStop8888888888888888888888888888888888888";
+    const old = new Date(Date.now() - (D6_RETENTION_DEFAULTS.tier1Ms + 86_400_000));
+    const trId = await seedTransitionRow(old, wallet);
+    const q = defaultRetentionQueries(store.sql);
+    const archive = memoryArchive();
+    let crashOnReadBack = true; // first cycle: the process dies right after publication
+    const writesByEntity = new Map<string, number>();
+    const crashing = {
+      ...archive,
+      qualified: true,
+      write: async (batch: Parameters<typeof archive.write>[0]) => {
+        writesByEntity.set(batch.entity, (writesByEntity.get(batch.entity) ?? 0) + 1);
+        return archive.write(batch);
+      },
+      readBack: async (ref: string) => {
+        if (crashOnReadBack) throw new Error("simulated hard stop after publication, before verification was recorded");
+        return archive.readBack(ref);
+      },
+    };
+    const exec1 = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: crashing },
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    // Cycle 1: publication SUCCEEDS (bytes + digests written), then the
+    // simulated hard stop. The archive reference must already be persisted.
+    await exec1.runCycle();
+    const archiveRows = await store.sql`
+      SELECT archive_ref FROM d6_retention_log
+      WHERE entity = 'd6_state_transitions' AND action = 'archive' AND archive_ref IS NOT NULL`;
+    expect(archiveRows.length).toBe(1); // the reference was persisted immediately after publication
+    expect(String(archiveRows[0].archive_ref)).toMatch(/#[0-9a-f]{64}$/);
+    expect(writesByEntity.get("d6_state_transitions")).toBe(1);
+    // No verification recorded yet.
+    const verifyRows = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log
+      WHERE entity = 'd6_state_transitions' AND action = 'verify'`;
+    expect(verifyRows[0].n).toBe(0);
+    // The seeded row survives (deletion requires verification).
+    const alive = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(alive[0].n).toBe(1);
+
+    // Cycle 2 (process restarted): retrieves and verifies the EXACT archive
+    // from the persisted reference — never publishes the batch again.
+    crashOnReadBack = false;
+    const exec2 = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: crashing }, // same counting wrapper
+      selectExpired: q.selectExpired,
+      selectPinned: q.selectPinned,
+      onRetentionState: retentionStateSink,
+    });
+    const results = await exec2.runCycle();
+    const tr = results.find((r) => r.entity === "d6_state_transitions");
+    expect(tr?.deleted).toBe(1);
+    // NO second publication of the interrupted batch — recovery reused the
+    // persisted reference. (The cascade legitimately publishes NEW batches
+    // for the descendants the deletion unpinned: classifications,
+    // observations, runs — each exactly once.)
+    expect(writesByEntity.get("d6_state_transitions")).toBe(1);
+    expect(writesByEntity.get("d6_classifications")).toBe(1);
+    expect(writesByEntity.get("d6_observations")).toBe(1);
+    expect(writesByEntity.get("d6_monitor_runs")).toBe(1);
+    expect(archive.refs.size).toBe(4);
+    const gone = await store.sql`SELECT count(*)::int AS n FROM d6_state_transitions WHERE transition_id::text = ${trId}`;
+    expect(gone[0].n).toBe(0);
+    // The verify row now exists for the same batch identity.
+    const verifyAfter = await store.sql`
+      SELECT count(*)::int AS n FROM d6_retention_log
+      WHERE entity = 'd6_state_transitions' AND action = 'verify' AND archive_ref IS NOT NULL`;
+    expect(verifyAfter[0].n).toBe(1);
+  });
+
+  test("final round finding 4: a cycle-level query failure reports 'failed' to health BEFORE the error propagates", async () => {
+    const { createD6HealthEmitter } = await import("../d6/health");
+    const health = createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } });
+    const q = defaultRetentionQueries(store.sql);
+    const exec = createD6RetentionExecutor({
+      sql: store.sql,
+      config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: memoryArchive() },
+      selectExpired: async () => { throw new Error("simulated query outage (selectExpired)"); },
+      selectPinned: async () => { throw new Error("simulated query outage (selectPinned)"); },
+      onRetentionState: (state) => health.setRetention(state),
+    });
+    await expect(exec.runCycle()).rejects.toThrow(/simulated query outage/); // the error still propagates to the caller
+    expect(health.snapshot().retention).toBe("failed"); // but health was updated BEFORE propagation
   });
 
   test("final correction 4: retention cycle outcomes reach the health snapshot through the executor hook", async () => {
@@ -510,6 +612,7 @@ describeIf("d6 retention — lifecycle on PostgreSQL (D6-A-10.*)", () => {
       sql: store.sql,
       config: { ...D6_RETENTION_DEFAULTS, batchSize: 10, archive: memoryArchive() },
       selectExpired: q.selectExpired,
+      onRetentionState: retentionStateSink,
       selectPinned: q.selectPinned,
     });
     // A trigger makes the audit INSERT fail — since the audit and the delete

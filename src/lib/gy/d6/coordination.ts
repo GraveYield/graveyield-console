@@ -382,7 +382,7 @@ export function loadD6CoordinationConfig(
         windowMs,
       };
       disclosures.push(
-        `window-budget limiter enabled: usable runtime budget = ${Math.floor(quota / factor)} req/window (quota ${quota} ÷ factor ${factor}; F27-A runtime side), window ${windowMs} ms`,
+        `window-budget limiter enabled: usable runtime budget = ${Math.floor((quota * windowMs) / 1000 / factor)} req/window (quota ${quota}/s scaled to window ${windowMs} ms ÷ factor ${factor}; F27-A runtime side), window ${windowMs} ms`,
       );
     }
   }

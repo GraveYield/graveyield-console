@@ -457,12 +457,15 @@ export interface D6RetentionExecutorDeps {
    * failure IS the DB — retention failures are surfaced through the caller). */
   onHealthEvent?: (event: { kind: string; priority: string; message: string; payload: Record<string, unknown> }) => void;
   /**
-   * Finding 4: the health surface for retention state — wired to the ACTUAL
-   * cycle outcome after every cycle ('degraded' when any batch failed,
-   * 'running' is not emitted here; a cycle that ran cleanly reports the
-   * completed state). Optional: callers that do not surface health may omit it.
+   * Finding 4 (REQUIRED): the health surface for retention state — wired to
+   * the ACTUAL cycle outcome on every invocation: a clean cycle reports
+   * 'completed', any batch failure reports 'degraded', and a cycle-level
+   * failure (query/DB exception) reports 'failed' BEFORE the error
+   * propagates. Making it a required dependency ensures every runtime
+   * invocation supplies it — retention outcomes cannot silently bypass the
+   * health surface.
    */
-  onRetentionState?: (state: "degraded" | "failed" | "completed") => void;
+  onRetentionState: (state: "degraded" | "failed" | "completed") => void;
   clock?: () => number;
 }
 
@@ -492,6 +495,21 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
     return rows[0] !== undefined && Number(rows[0].n) > 0;
   }
 
+  /**
+   * Final round finding 3: the archive reference persisted IMMEDIATELY after
+   * a successful publication ("ref#content-digest"), if this batch was
+   * published in an earlier attempt whose verification never got recorded.
+   * The next cycle must retrieve and verify THAT exact archive — never
+   * publish the batch again.
+   */
+  async function persistedArchiveRef(batchId: string): Promise<string | null> {
+    const rows = await sql`
+      SELECT archive_ref FROM d6_retention_log
+      WHERE batch_id = ${batchId} AND action = 'archive' AND archive_ref IS NOT NULL
+      ORDER BY log_id DESC LIMIT 1`;
+    return rows[0] ? String(rows[0].archive_ref) : null;
+  }
+
   return {
     /** Run ONE full retention cycle. Safe to retry; resumable; monotonic.
      * Within the cycle the §13.4 sequence re-evaluates until stable: rows
@@ -501,15 +519,22 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
      * for the next cycle. Bounded passes; each pass is a full plan. */
     async runCycle(): Promise<D6RetentionResult[]> {
       const all: D6RetentionResult[] = [];
-      for (let pass = 0; pass < 6; pass++) {
-        const results = await this.runPass();
-        all.push(...results);
-        if (!results.some((r) => r.deleted > 0)) break;
+      try {
+        for (let pass = 0; pass < 6; pass++) {
+          const results = await this.runPass();
+          all.push(...results);
+          if (!results.some((r) => r.deleted > 0)) break;
+        }
+      } catch (e) {
+        // Finding 4: a cycle-level failure (e.g. a query/DB exception from
+        // selectExpired/selectPinned) updates health to 'failed' BEFORE the
+        // error propagates to the caller — the snapshot must never keep a
+        // stale state through a failing cycle.
+        deps.onRetentionState("failed");
+        throw e;
       }
-      // Finding 4: the snapshot reflects the ACTUAL cycle outcome.
-      if (deps.onRetentionState) {
-        deps.onRetentionState(all.some((r) => r.failure !== null) ? "degraded" : "completed");
-      }
+      // The snapshot reflects the ACTUAL cycle outcome.
+      deps.onRetentionState(all.some((r) => r.failure !== null) ? "degraded" : "completed");
       return all;
     },
 
@@ -580,7 +605,25 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
         const alreadyVerified = await batchAlreadyArchivedAndVerified(batchId);
         let archiveRef: string | null = null;
 
-        if (!alreadyVerified) {
+        // Final round finding 3: published-but-unverified recovery — the
+        // reference is already persisted from the successful publication, so
+        // this cycle RETRIEVES AND VERIFIES that exact archive; the batch is
+        // NEVER published again.
+        const recoveredRef = alreadyVerified ? null : await persistedArchiveRef(batchId);
+        if (recoveredRef) {
+          const hashIdx = recoveredRef.lastIndexOf("#");
+          const ref = hashIdx >= 0 ? recoveredRef.slice(0, hashIdx) : recoveredRef;
+          const recordedDigest = hashIdx >= 0 ? recoveredRef.slice(hashIdx + 1) : null;
+          const readBack = await config.archive.readBack(ref);
+          const recomputed = createHash("sha256").update(readBack).digest("hex");
+          if (recordedDigest === null || recomputed !== recordedDigest) {
+            await logAction(batchId, "fail", entity, deletable.length, recoveredRef, "verify: read-back digest mismatch (recovered archive)");
+            throw new Error("archive verification failed for the recovered publication (read-back digest mismatch) — deletion skipped, rows stay pinned");
+          }
+          result.verified = deletable.length;
+          archiveRef = recoveredRef;
+          await logAction(batchId, "verify", entity, deletable.length, archiveRef, null);
+        } else if (!alreadyVerified) {
           if (!config.archive.qualified) {
             throw new Error("archive destination unqualified (owner Arweave configuration outstanding, D6-OD-8/9) — rows stay pinned");
           }
@@ -603,7 +646,6 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           // recorded digests BEFORE any row deletion).
           let written: ArchiveWriteResult;
           try {
-            await logAction(batchId, "archive", entity, rows.length, null, null);
             written = await config.archive.write(batch);
           } catch (e) {
             const detail = e instanceof Error ? e.message : String(e);
@@ -612,6 +654,12 @@ export function createD6RetentionExecutor(deps: D6RetentionExecutorDeps) {
           }
           result.archived = rows.length;
           archiveRef = `${written.archiveRef}#${written.contentDigest}`;
+          // Final round finding 3: persist the archive reference IMMEDIATELY
+          // after successful publication (a separate, already-committed
+          // statement — before verification). If execution stops before the
+          // verification row is written, the next cycle resumes from THIS
+          // reference and verifies the exact published bytes.
+          await logAction(batchId, "archive", entity, rows.length, archiveRef, null);
 
           // VERIFY: re-read the archived bytes and match every digest.
           const readBack = await config.archive.readBack(written.archiveRef);

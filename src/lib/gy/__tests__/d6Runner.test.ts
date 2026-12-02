@@ -8,6 +8,7 @@ import { describe, test, expect } from "bun:test";
 
 import {
   governingObsIndices,
+  scaledProviderWindowBudget,
   D6_RUNNER_APPROVED_DEFAULTS,
   loadD6RunnerConfig,
   runD6Tick,
@@ -294,7 +295,8 @@ describe("d6 runner — lifecycle (D6-A-4.1/4.12/4.16/4.20 postures)", () => {
   test("D6-A-4.1: a duplicate run_key no-ops (second worker never re-executes the wallets)", async () => {
     const store = fakeStore();
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
-    const shared = deps({ store, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) });
+    const health = healthStub();
+    const shared = deps({ store, health, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) });
     const first = await runD6Tick(shared);
     expect(first.status).toBe("executed");
     const second = await runD6Tick({ ...shared, providers: providers(stubRpc()) });
@@ -336,10 +338,14 @@ describe("d6 runner — lifecycle (D6-A-4.1/4.12/4.16/4.20 postures)", () => {
     expect((evt as Record<string, unknown>).priority).toBe("critical");
     // The database health state reflects the ACTUAL outage (finding 6).
     expect(health.snapshot().database).toBe("unavailable");
-    // Correction 6: NO heartbeat on a failed tick — a failing runner stops
-    // pinging so the external dead-man's switch detects it (§12.8).
-    expect(health.pings).toBe(0);
-    expect(result.heartbeat.accepted).toBeFalse();
+    // §12.8 liveness semantics (final round, finding 1): the read-only pass
+    // COMPLETED during the outage — a terminal outcome — so the runner pings
+    // (liveness ≠ successful monitoring). The ping carries the actual
+    // outcome; the run is still not persisted.
+    expect(health.pings).toBe(1);
+    const roPing = health.events.find((e) => e.type === "ping") as Record<string, unknown> | undefined;
+    expect(roPing?.outcome).toBe("not-started");
+    expect(roPing?.run_id).toBeNull();
   });
 
   test("correction 2: on-demand during a store outage refuses — the daily cap is unverifiable without the store (fail closed)", async () => {
@@ -351,7 +357,7 @@ describe("d6 runner — lifecycle (D6-A-4.1/4.12/4.16/4.20 postures)", () => {
     expect(store.recorded.size).toBe(0);
   });
 
-  test("D6-A-4.16 posture: the dead-man's-switch ping fires ONLY after a SUCCESSFUL tick (correction 6)", async () => {
+  test("D6-A-4.16 posture: the dead-man's-switch ping fires after a completed tick — liveness metadata, not monitoring success (final round finding 1)", async () => {
     const store = fakeStore();
     const health = healthStub();
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
@@ -398,13 +404,17 @@ describe("d6 runner — lifecycle (D6-A-4.1/4.12/4.16/4.20 postures)", () => {
     const store = fakeStore();
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
     const coord = createLocalOnlyCoordination();
-    const shared = deps({ store, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) });
+    const health = healthStub();
+    const shared = deps({ store, health, config: cfg, providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]) });
     // Hold the scheduled lease externally (predecessor still executing).
     const held = await coord.admitRun({ kind: "scheduled", minuteBucket: Math.floor(1_700_000_000_000 / 60_000), instanceId: "other" }, cfg.coordination);
     expect(held.admitted).toBeTrue();
     const result = await runD6Tick({ ...shared, coordination: coord });
     expect(result.status).toBe("skipped-overlap");
     expect(result.detail).toMatch(/overlapping tick skipped/);
+    // §12.8 liveness (final round finding 1): a refusal is still a terminal
+    // tick outcome — the runner proves it is alive even when it skips.
+    expect(health.pings).toBe(1);
     await coord.close();
   });
 
@@ -492,17 +502,19 @@ describe("d6 runner — §19.3 request coordination is enforced through the tick
   });
 
   test("the provider window budget is enforced BEFORE requests are issued: requests beyond the usable runtime budget are refused (D6-A-16.22 posture)", async () => {
-    // quota 3 / factor 1.5 ⇒ usable budget 2 per 60 s window. Attempt 1's
-    // shared probes (1 genesis + 1 probe per provider) consume the entire
-    // budget; every per-wallet batched read must then be REFUSED at admission
-    // — the provider must never see request 3 in that window.
+    // quota 3 / factor 1.5, standard 1000 ms window ⇒ usable budget
+    // 3 × (1000/1000) ÷ 1.5 = 2 (finding 2: the budget scales with the
+    // window). Attempt 1's shared probes (1 genesis + 1 probe per provider)
+    // consume the entire budget; every per-wallet batched read must then be
+    // REFUSED at admission — the provider must never see request 3 in that
+    // window.
     const env = {
       GY_D6_DATABASE_URL: "postgresql://db/gy",
       GY_D6_COORDINATION_MODE: "local-only",
       GY_D6_CAPACITY_MAX_INVENTORY: "10",
       GY_D6_PROVIDER_QUOTA_PER_SECOND: "3",
       GY_D6_PROVIDER_SAFETY_FACTOR: "1.5",
-      GY_D6_PROVIDER_WINDOW_MS: "60000",
+      GY_D6_PROVIDER_WINDOW_MS: "1000",
     };
     const cfg = loadD6RunnerConfig(env, { ok: true, config: observationConfig() }, "test");
     if (!cfg.ok) throw new Error(cfg.errors.join("; "));
@@ -537,13 +549,16 @@ describe("d6 runner — §19.3 request coordination is enforced through the tick
         cluster: "devnet", genesisHash: "genesis-devnet-DEMO1111111111111111111111111111111111",
       }, 60, new Date(Math.floor(1_700_000_000_000 / 86_400_000) * 86_400_000));
     }
+    const health = healthStub();
     const result = await runD6Tick(deps({
-      store, config: cfg, kind: "on_demand", scope: wallet(1),
+      store, health, config: cfg, kind: "on_demand", scope: wallet(1),
       providers: providers(stubRpc()), inventoryProvider: inventoryProvider([wallet(1)]),
     }));
     expect(result.status).toBe("refused-on-demand-cap");
     expect(result.detail).toMatch(/daily cap reached atomically/);
     expect(result.detail).toMatch(/D6-OD-19\/28/);
+    // Terminal outcome ⇒ heartbeat (liveness), even for a refusal.
+    expect(health.pings).toBe(1);
     // The refused request inserted NOTHING (no row, no wallet unit).
     expect(store.recorded.size).toBe(60);
     // At 59: the run proceeds.
@@ -629,8 +644,8 @@ describe("d6 runner — wallet isolation and guaranteed cleanup (correction 5)",
 // Final corrections round — findings 2, 3, 4
 // ---------------------------------------------------------------------------
 
-describe("d6 runner — heartbeat eligibility (final correction 2)", () => {
-  test("a retry-exhausted tick does NOT ping the dead-man's switch", async () => {
+describe("d6 runner — heartbeat liveness semantics (final round finding 1: ping after EVERY terminal outcome)", () => {
+  test("a retry-exhausted tick still pings (liveness) — but scheduler health stays degraded", async () => {
     const store = fakeStore();
     const health = healthStub();
     const cfg = runnerConfig({ capacityMaxInventory: 10 });
@@ -640,14 +655,15 @@ describe("d6 runner — heartbeat eligibility (final correction 2)", () => {
       inventoryProvider: inventoryProvider([wallet(1), wallet(2)]),
     }));
     expect(result.outcome).toBe("retry-exhausted");
-    expect(health.pings).toBe(0);
-    expect(result.heartbeat.accepted).toBeFalse();
+    expect(health.pings).toBe(1); // liveness: the runner is alive, monitoring failed
+    const rxPing = health.events.find((e) => e.type === "ping") as Record<string, unknown> | undefined;
+    expect(rxPing?.outcome).toBe("retry-exhausted");
     expect(health.snapshot().scheduler).toBe("degraded");
     // The run is still recorded honestly.
     expect(store.recorded.get(result.runKey)?.completion?.outcome).toBe("retry-exhausted");
   });
 
-  test("a run with wallet-persistence failures does NOT ping the dead-man's switch", async () => {
+  test("a run with wallet-persistence failures still pings (liveness) — but scheduler health stays degraded", async () => {
     const ws = [wallet(1), wallet(2)];
     const store = fakeStore({ failWallet: ws[1] });
     const health = healthStub();
@@ -658,9 +674,26 @@ describe("d6 runner — heartbeat eligibility (final correction 2)", () => {
     }));
     expect(result.outcome).toBe("aborted");
     expect(result.walletResults.find((w) => w.wallet === ws[1])?.persisted).toBeFalse();
-    expect(health.pings).toBe(0);
-    expect(result.heartbeat.accepted).toBeFalse();
+    expect(health.pings).toBe(1); // liveness
+    const wfPing = health.events.find((e) => e.type === "ping") as Record<string, unknown> | undefined;
+    expect(wfPing?.outcome).toBe("aborted");
     expect(health.snapshot().scheduler).toBe("degraded");
+  });
+});
+
+describe("d6 runner — provider request-window budget scaling (final round finding 2)", () => {
+  const base = { quotaPerSecond: 120, safetyFactor: 2 };
+  test("standard 1000 ms window: budget = quota ÷ factor", () => {
+    expect(scaledProviderWindowBudget({ ...base, windowMs: 1_000 })).toBe(60);
+  });
+  test("shorter 500 ms window: budget scales DOWN proportionally", () => {
+    expect(scaledProviderWindowBudget({ ...base, windowMs: 500 })).toBe(30);
+  });
+  test("longer 2000 ms window: budget scales UP proportionally", () => {
+    expect(scaledProviderWindowBudget({ ...base, windowMs: 2_000 })).toBe(120);
+  });
+  test("a window so short it floors to 0 disables issuance (fail closed, never over-quota)", () => {
+    expect(scaledProviderWindowBudget({ quotaPerSecond: 10, safetyFactor: 2, windowMs: 10 })).toBe(0);
   });
 });
 
@@ -734,6 +767,9 @@ describe("d6 runner — health-state wiring (final correction 4)", () => {
     }));
     expect(result.status).toBe("refused-coordination");
     expect(health.snapshot().coordination).toBe("unavailable"); // actual outcome, never a default
+    // Terminal outcome ⇒ heartbeat (liveness): the runner itself is alive
+    // even though the coordination store is not (§12.8 liveness ≠ health).
+    expect(health.pings).toBe(1);
     await coord.close();
   });
 
