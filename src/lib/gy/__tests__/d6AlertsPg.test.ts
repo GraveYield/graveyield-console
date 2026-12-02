@@ -1,0 +1,498 @@
+// D6-4 battery — PostgreSQL integration for the alert pipeline
+// (GY-D6-SPEC-002 v1.16-draft §12.5, §12.8, §13.2 d6_alerts delivery
+// columns; §18.1 PR 5 "tests (alert rows)").
+//
+// Integration tests against a real PostgreSQL — the SAME engine logic the
+// simulated-transport battery (d6AlertDelivery.test.ts) covers, now against
+// the §13.2 schema: alert rows joined into the wallet transaction, dedup on
+// alert_key, the delivery columns, human-vs-machine acknowledgment, the
+// escalation scan, streak measurement, watchlist reads, and the recovery
+// summary. Gated on GY_TEST_DATABASE_URL so they SKIP — visibly, never
+// silently passing — where no database is configured.
+
+/// <reference types="bun-types" />
+import { describe, test, expect, afterAll, beforeEach } from "bun:test";
+
+import { createD6Store, type D6Store, type D6AlertInsert } from "../d6/store";
+import { createD6AlertStore, createD6AlertDelivery, createD6AlertPipeline, deliveryConfigurationAlertKey, type D6AlertStore } from "../d6/alerts";
+import { createD6WatchlistReader } from "../d6/watchlist";
+import { loadD6ObservationConfig, D6_GENESIS_HASH_TABLE } from "../d6/config";
+import { loadD6RunnerConfig } from "../d6/runner";
+import { runD6Tick } from "../d6/runner";
+import { createD6HealthEmitter } from "../d6/health";
+import { createLocalOnlyCoordination } from "../d6/coordination";
+import type { D6Rpc } from "../d6/rpc";
+import { createPerFileTestDb, PG_AVAILABLE } from "./d6TestDb";
+
+const describeIf = PG_AVAILABLE ? describe : describe.skip;
+
+const WALLET = "Wallet111111111111111111111111111111111111111";
+const RUN_ID = "22222222-2222-4222-8222-222222222222";
+
+let store: D6Store;
+let alerts: D6AlertStore;
+let seq = 0;
+
+/** Simulated transport: an injected fetch stub returning a fixed status. NOT a real destination. */
+function fetchStubReturning(status: number): typeof fetch {
+  return (async () => new Response(null, { status })) as unknown as typeof fetch;
+}
+
+function alertFixture(alertKey: string, over: Partial<D6AlertInsert> = {}): D6AlertInsert {
+  return {
+    alertKey,
+    priority: "critical",
+    kind: "claimed-detection",
+    wallet: WALLET,
+    runId: null, // d6_alerts.run_id is an FK — fixtures carry no dangling reference (the watchlist test overrides)
+    clsId: null, // d6_alerts.cls_id is an FK — fixtures carry no dangling reference
+    message: "integration alert",
+    payload: { wallet: WALLET },
+    createdAt: new Date(1_700_000_000_000),
+    ...over,
+  };
+}
+
+describeIf("d6 alerts — PostgreSQL integration (§13.2 d6_alerts)", () => {
+  const label = "d6alerts";
+
+  beforeEach(async () => {
+    if (!alerts) {
+      const url = await createPerFileTestDb(label);
+      store = createD6Store(url, { maxConnections: 4 });
+      await store.applyMigrations();
+      alerts = createD6AlertStore(store.sql, { uuid: () => `evt-${(seq += 1)}` });
+    }
+    await store.sql`TRUNCATE d6_alerts, d6_state_transitions, d6_classifications, d6_observations, d6_monitor_runs`;
+  });
+
+  afterAll(async () => {
+    await store?.close().catch(() => {});
+  });
+
+  test("insertAlert assigns the stable event UUID and starts the machine at 'created'; a second insert on the same alert_key dedups to the SAME row", async () => {
+    const first = await alerts.insertAlert(alertFixture("claimed:W:123"));
+    expect(first.inserted).toBe(true);
+    expect(first.eventId).toMatch(/^evt-/);
+    let rec = await alerts.getAlertByKey("claimed:W:123");
+    expect(rec!.deliveryState).toBe("created");
+    expect(rec!.deliveryStatus).toBe("pending");
+    expect(rec!.spoolEventId).toBe(first.eventId);
+
+    const second = await alerts.insertAlert(alertFixture("claimed:W:123"));
+    expect(second.inserted).toBe(false);
+    expect(second.alertId).toBe(first.alertId);
+    expect(second.eventId).toBe(first.eventId); // one event id per alert — never re-keyed
+    const count = await store.sql`SELECT count(*)::int AS n FROM d6_alerts WHERE alert_key = 'claimed:W:123'`;
+    expect(count[0].n).toBe(1);
+  });
+
+  test("the full §12.8 happy path runs against the schema: created → persisted → delivery-attempted → acknowledged with delivered_at and history", async () => {
+    const ins = await alerts.insertAlert(alertFixture("k-happy"));
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const now = new Date(1_700_000_100_000);
+    const outcomes = await engine.processNewAlerts(now);
+    expect(outcomes[0].state).toBe("acknowledged");
+    const rec = await alerts.getAlertById(ins.alertId);
+    expect(rec!.deliveryState).toBe("acknowledged");
+    expect(rec!.deliveryStatus).toBe("delivered");
+    expect(rec!.deliveryAckKind).toBe("http-2xx");
+    expect(rec!.deliveredAt!.getTime()).toBe(now.getTime());
+    expect(rec!.deliveryAttempts).toBe(1);
+    expect(rec!.deliveryAttemptKind).toBe("initial");
+    expect(rec!.deliveryChannel).toBe("primary");
+    const kinds = rec!.eventStateHistory.map((h) => `${h.from}→${h.to}`);
+    expect(kinds).toEqual(["created→persisted", "persisted→delivery-attempted", "delivery-attempted→acknowledged"]);
+    expect(rec!.acknowledgedBy).toBeNull(); // machine ack only
+    expect(rec!.acknowledgedAt).toBeNull();
+    await engine.close();
+  });
+
+  test("a prohibited transition is REJECTED, recorded as a rejected-attempt audit entry, and leaves the machine state unchanged (D6-A-18.10)", async () => {
+    const ins = await alerts.insertAlert(alertFixture("k-illegal"));
+    const result = await alerts.applyDeliveryTransition(ins.alertId, {
+      to: "acknowledged", // skipping persisted/delivery-attempted — prohibited
+      attemptKind: "initial",
+      actor: "test",
+      note: "illegal jump",
+      at: new Date(2_000),
+    });
+    expect(result.applied).toBe(false);
+    if (!result.applied) expect(result.rejection).toContain("unlisted-transition");
+    const rec = await alerts.getAlertById(ins.alertId);
+    expect(rec!.deliveryState).toBe("created"); // machine state unchanged
+    expect(rec!.deliveryStatus).toBe("pending");
+    expect(rec!.deliveredAt).toBeNull();
+    const rejected = rec!.eventStateHistory.filter((h) => h.rejected === true);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].rejection_reason).toContain("unlisted-transition");
+    // Non-canonical spelling is rejected the same way (D6-A-18.12).
+    const legacy = await alerts.applyDeliveryTransition(ins.alertId, {
+      to: "recovered/replayed" as never,
+      attemptKind: "replay",
+      actor: "test",
+      note: "legacy rendering",
+      at: new Date(3_000),
+    });
+    expect(legacy.applied).toBe(false);
+    if (!legacy.applied) expect(legacy.rejection).toContain("non-canonical-state-identifier");
+    expect((await alerts.getAlertById(ins.alertId))!.eventStateHistory.filter((h) => h.rejected === true)).toHaveLength(2);
+  });
+
+  test("human acknowledgment writes acknowledged_by/at ONLY — machine delivery columns untouched; second ack never overwrites (D6-A-15.14/D6-A-18.9)", async () => {
+    const ins = await alerts.insertAlert(alertFixture("k-human"));
+    await alerts.applyDeliveryTransition(ins.alertId, { to: "persisted", attemptKind: null, actor: "t", note: "n", at: new Date(1_000) });
+    const before = await alerts.getAlertById(ins.alertId);
+    const ack = await alerts.recordHumanAcknowledgment("k-human", "operator-7", new Date(5_000));
+    expect(ack.recorded).toBe(true);
+    const after = await alerts.getAlertById(ins.alertId);
+    expect(after!.acknowledgedBy).toBe("operator-7");
+    expect(after!.acknowledgedAt!.getTime()).toBe(5_000);
+    // Machine columns identical.
+    expect(after!.deliveryState).toBe(before!.deliveryState);
+    expect(after!.deliveryStatus).toBe(before!.deliveryStatus);
+    expect(after!.deliveryAttempts).toBe(before!.deliveryAttempts);
+    expect(after!.deliveredAt).toBeNull();
+    expect(after!.deliveryAckKind).toBeNull();
+    // First ack wins; the audit record is never back-filled or overwritten.
+    const second = await alerts.recordHumanAcknowledgment("k-human", "operator-8", new Date(6_000));
+    expect(second.recorded).toBe(false);
+    expect(second.reason).toBe("already-recorded");
+    expect((await alerts.getAlertById(ins.alertId))!.acknowledgedBy).toBe("operator-7");
+  });
+
+  test("escalation scan: critical unacknowledged (human) past 30 min is marked escalated; machine-delivered critical alerts escalate too", async () => {
+    const ins = await alerts.insertAlert(alertFixture("k-esc"));
+    // Machine-deliver it (HTTP 2xx via the engine) — delivery does NOT stop escalation.
+    await alerts.applyDeliveryTransition(ins.alertId, { to: "persisted", attemptKind: null, actor: "t", note: "n", at: new Date(1_000) });
+    const now = new Date(1_700_000_000_000 + 31 * 60_000);
+    const candidates = await alerts.listCriticalUnacknowledged(now, 30 * 60_000);
+    expect(candidates.map((c) => c.alertId)).toContain(ins.alertId);
+    await alerts.markAlertEscalated(ins.alertId, now, "renotify-1");
+    expect((await alerts.getAlertById(ins.alertId))!.escalated).toBe(true);
+    // A human-acked critical alert never appears.
+    const acked = await alerts.insertAlert(alertFixture("k-esc-acked"));
+    await alerts.recordHumanAcknowledgment("k-esc-acked", "op", now);
+    const again = await alerts.listCriticalUnacknowledged(now, 30 * 60_000);
+    expect(again.map((c) => c.alertId)).not.toContain(acked.alertId);
+    // A high-priority alert never escalates (§12.5 scopes the rule to critical).
+    await alerts.insertAlert(alertFixture("k-esc-high", { priority: "high" }));
+    const third = await alerts.listCriticalUnacknowledged(now, 30 * 60_000);
+    expect(third.some((c) => c.priority !== "critical")).toBe(false);
+  });
+
+  test("streak measurement feeds the §12.5 persistence alerts from real classification rows", async () => {
+    // Each classification needs its own run row + governing observation
+    // (UNIQUE (run_id, wallet) on classifications; FKs to runs/observations).
+    let runSeq = 0;
+    async function insertUnverifiedRun(reason: string | null) {
+      runSeq += 1;
+      const runId = `55555555-5555-4555-8555-0000000000${String(runSeq).padStart(2, "0")}`;
+      await store.sql`
+        INSERT INTO d6_monitor_runs (run_id, run_kind, run_key, started_at, software_version)
+        VALUES (${runId}, 'scheduled', ${"scheduled:streak:" + runSeq}, now(), 'test')`;
+      const obs = await store.sql`
+        INSERT INTO d6_observations (run_id, wallet, provider_id, provider_role, attempt_no, purpose, evidence_class,
+          commitment, rpc_method, batch_shared_context, response_status, observed_at)
+        VALUES (${runId}, ${WALLET}, 'https://p.example', 'primary', 1, 'scheduled', 'authoritative',
+          'finalized', 'get_multiple_accounts', TRUE, 'ok', now())
+        RETURNING obs_id`;
+      await store.sql`
+        INSERT INTO d6_classifications (run_id, wallet, classification, claim_evidence, artifact_reconciliation,
+          authoritative, reason_code, claim_obs_id, composed_at)
+        VALUES (${runId}, ${WALLET}, 'unverified', 'record-unavailable', 'not-applicable', TRUE, ${reason}, ${obs[0].obs_id}, now())`;
+    }
+    for (const reason of ["rpc-unavailable", "rpc-unavailable", "rpc-unavailable"]) {
+      await insertUnverifiedRun(reason);
+    }
+    const streaks = await alerts.measureWalletStreaks(WALLET);
+    expect(streaks.unverified.count).toBe(3);
+    expect(streaks.unverified.reason).toBe("rpc-unavailable");
+    expect(streaks.disagreement).toBe(0);
+    // A different latest reason breaks the streak.
+    await insertUnverifiedRun("inventory-stale");
+    const after = await alerts.measureWalletStreaks(WALLET);
+    expect(after.unverified.count).toBe(1);
+    expect(after.unverified.reason).toBe("inventory-stale");
+  });
+
+  test("watchlist reader: latest classification per wallet (authoritative preferred), alert history with BOTH ack kinds, recent transitions, latest run", async () => {
+    // One provisional then one authoritative classification for the wallet.
+    await store.sql`
+      INSERT INTO d6_monitor_runs (run_id, run_kind, run_key, started_at, software_version, outcome, finished_at)
+      VALUES (${RUN_ID}, 'scheduled', 'scheduled:2:t', now(), 'test', 'completed', now())`;
+    const obs = await store.sql`
+      INSERT INTO d6_observations (run_id, wallet, provider_id, provider_role, attempt_no, purpose, evidence_class,
+        commitment, rpc_method, batch_shared_context, response_status, observed_at)
+      VALUES (${RUN_ID}, ${WALLET}, 'https://p.example', 'primary', 1, 'scheduled', 'authoritative',
+        'finalized', 'get_multiple_accounts', TRUE, 'ok', now())
+      RETURNING obs_id`;
+    await store.sql`
+      INSERT INTO d6_classifications (run_id, wallet, classification, claim_evidence, artifact_reconciliation,
+        authoritative, claim_obs_id, composed_at)
+      VALUES (${RUN_ID}, ${WALLET}, 'unverified', 'record-unavailable', 'not-applicable', FALSE, ${obs[0].obs_id},
+        now() - interval '2 hours')`;
+    // The authoritative run needs its own run row (UNIQUE run_id,wallet).
+    await store.sql`
+      INSERT INTO d6_monitor_runs (run_id, run_kind, run_key, started_at, software_version, outcome, finished_at)
+      VALUES ('33333333-3333-4333-8333-333333333333', 'scheduled', 'scheduled:3:t', now(), 'test', 'completed', now())`;
+    await store.sql`
+      INSERT INTO d6_classifications (run_id, wallet, classification, claim_evidence, artifact_reconciliation,
+        authoritative, governing_context_slot, claim_obs_id, composed_at)
+      VALUES ('33333333-3333-4333-8333-333333333333', ${WALLET}, 'confirmed-unclaimed', 'record-absent', 'verified',
+        TRUE, 12345, ${obs[0].obs_id}, now())`;
+    // Transition + alert (the transition references the ACTUAL cls_id).
+    const clsRow = await store.sql`
+      SELECT cls_id FROM d6_classifications WHERE run_id = '33333333-3333-4333-8333-333333333333' AND wallet = ${WALLET}`;
+    await store.sql`
+      INSERT INTO d6_state_transitions (wallet, pool_address, cluster, inventory_id, prev_cls_id, new_cls_id,
+        new_classification, occurred_at, recorded_from)
+      VALUES (${WALLET}, 'Pool1111111111111111111111111111111111111111', 'devnet', 'inv', NULL, ${clsRow[0].cls_id},
+        'confirmed-unclaimed', now(), 'scheduled')`;
+    await alerts.insertAlert(alertFixture("watchlist-alert", { runId: RUN_ID }));
+    await alerts.applyDeliveryTransition((await alerts.getAlertByKey("watchlist-alert"))!.alertId, {
+      to: "persisted", attemptKind: null, actor: "t", note: "n", at: new Date(2_000),
+    });
+    await alerts.recordHumanAcknowledgment("watchlist-alert", "operator-9", new Date(3_000));
+
+    const reader = createD6WatchlistReader(store.sql);
+    const snap = await reader.snapshot();
+    expect(snap.status).toBe("available");
+    expect(snap.wallets).toHaveLength(1);
+    expect(snap.wallets[0].authoritative).toBe(true); // authoritative row preferred
+    expect(snap.wallets[0].classification).toBe("confirmed-unclaimed");
+    expect(snap.wallets[0].governingContextSlot).toBe("12345");
+    expect(snap.latestRun).not.toBeNull();
+    expect(snap.recentTransitions).toHaveLength(1);
+    expect(snap.alerts).toHaveLength(1);
+    const a = snap.alerts[0];
+    expect(a.deliveryState).toBe("persisted"); // machine state surfaced
+    expect(a.acknowledgedBy).toBe("operator-9"); // human ack surfaced as its OWN field
+    expect(a.deliveredAt).toBeNull(); // machine delivery still unconfirmed — never merged
+  });
+
+  test("recovery summary row lands in d6_alerts through the engine with the machine-ack path", async () => {
+    const engine = createD6AlertDelivery({
+      sink: { primaryWebhookUrl: "https://p.example/hook", secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+      store: alerts,
+      fetchImpl: fetchStubReturning(200),
+    });
+    const outcome = await engine.writeRecoverySummary({
+      windowId: "w-1",
+      summary: { window: "w-1", eventsDelayed: 2, perEventOutcomes: [], undeliverableCount: 0 },
+      now: new Date(9_000),
+    });
+    expect(outcome.state).toBe("acknowledged");
+    const rec = await alerts.getAlertByKey("recovery-summary:w-1");
+    expect(rec!.kind).toBe("recovery-summary");
+    expect(rec!.deliveryState).toBe("acknowledged");
+    await engine.close();
+  });
+
+  test("wallet-transaction hook rows (delivery_state NULL) are treated as 'created' and enter the pipeline", async () => {
+    await store.sql`
+      INSERT INTO d6_monitor_runs (run_id, run_kind, run_key, started_at, software_version)
+      VALUES (${RUN_ID}, 'scheduled', 'scheduled:4:t', now(), 'test')`;
+    // The D6-3 alerts hook inserts §13.2 column defaults — delivery_state NULL.
+    await store.sql`
+      INSERT INTO d6_alerts (alert_key, priority, kind, wallet, run_id, cls_id, message, payload, created_at)
+      VALUES ('hook-row', 'critical', 'claimed-detection', ${WALLET}, ${RUN_ID}, NULL, 'm', NULL, now())`;
+    const pending = await alerts.listUndeliveredAlerts();
+    const hook = pending.find((r) => r.alertKey === "hook-row");
+    expect(hook).toBeDefined();
+    expect(hook!.deliveryState).toBeNull();
+    // The engine treats NULL as created → persisted (store-path acknowledged write).
+    await alerts.applyDeliveryTransition(hook!.alertId, {
+      to: "persisted", attemptKind: null, actor: "t", note: "n", at: new Date(1_000),
+    });
+    expect((await alerts.getAlertByKey("hook-row"))!.deliveryState).toBe("persisted");
+  });
+
+  test("standing configuration alert key is stable for the degraded posture (D6-OD-27)", async () => {
+    const key = deliveryConfigurationAlertKey("event-delivery-independence");
+    const ins = await alerts.insertAlert(alertFixture(key, { kind: "configuration", priority: "critical" }));
+    const dup = await alerts.insertAlert(alertFixture(key, { kind: "configuration", priority: "critical" }));
+    expect(dup.inserted).toBe(false);
+    expect(dup.alertId).toBe(ins.alertId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Runner ⇄ alert-pipeline integration (§18.1 PR 5 wiring): real store, real
+// tick executor, optional alertPipeline supplied. Simulated RPC reads (a
+// legal absence read); no real chain, no real delivery destination.
+// ---------------------------------------------------------------------------
+
+describeIf("d6 alerts — runner integration: the tick drives the pipeline (§18.1 PR 5)", () => {
+  const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  function b58(bytes: Uint8Array): string {
+    let n = BigInt("0x" + Buffer.from(bytes).toString("hex"));
+    let s = "";
+    while (n > 0n) {
+      s = ALPHABET[Number(n % 58n)] + s;
+      n /= 58n;
+    }
+    return s || "1";
+  }
+  const GV = b58(new Uint8Array(32).fill(1));
+  const POOL = b58(new Uint8Array(32).fill(2));
+  const MINT = b58(new Uint8Array(32).fill(3));
+  function wallet(seed: number): string {
+    const bytes = new Uint8Array(32);
+    bytes[0] = seed;
+    bytes[1] = 0xcd;
+    return b58(bytes);
+  }
+  function absenceRpc(): D6Rpc {
+    return {
+      async getGenesisHash() {
+        return D6_GENESIS_HASH_TABLE.devnet;
+      },
+      async getSlotFinalized() {
+        return 4_000_000;
+      },
+      // Both PDAs absent: a legal, successful absence read.
+      async getMultipleAccountsFinalized() {
+        return { contextSlot: 4_000_000, values: [null, null] };
+      },
+      async getAccountFinalized() {
+        return null;
+      },
+    };
+  }
+
+  test("an unapproved inventory halt inserts the §12.5 monitoring-halted CRITICAL alert and the pipeline persists it (no channels ⇒ nothing claimed delivered)", async () => {
+    const url = await createPerFileTestDb("d6runnerpipe");
+    const rstore = createD6Store(url, { maxConnections: 3 });
+    try {
+      await rstore.applyMigrations();
+      // The per-file database persists between runs: clear ALL D6 state so
+      // run_keys and alert keys never collide with a previous run's rows.
+      await rstore.sql`TRUNCATE d6_alerts, d6_state_transitions, d6_classifications, d6_observations, d6_monitor_runs`;
+      const ralerts = createD6AlertStore(rstore.sql);
+      const obsLoad = loadD6ObservationConfig({
+        GY_D6_CLUSTER: "devnet",
+        GY_D6_GRAVEVAULT_PROGRAM_ID: GV,
+        GY_D6_POOL_ADDRESS: POOL,
+        GY_D6_LP_MINT: MINT,
+        GY_D6_RPC_PRIMARY_URL: "https://primary.example/rpc",
+      });
+      if (!obsLoad.ok) throw new Error("fixture config failed");
+      const runnerLoad = loadD6RunnerConfig(
+        { GY_D6_DATABASE_URL: url, GY_D6_COORDINATION_MODE: "local-only", GY_D6_CAPACITY_MAX_INVENTORY: "10" },
+        obsLoad,
+        "test-version",
+      );
+      if (!runnerLoad.ok) throw new Error("runner config fixture failed: " + runnerLoad.errors.join("; "));
+      const pipeline = createD6AlertPipeline({
+        store: ralerts,
+        delivery: createD6AlertDelivery({
+          sink: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+          store: ralerts,
+        }),
+      });
+      const result = await runD6Tick({
+        kind: "scheduled",
+        tickMs: 1_700_000_000_000,
+        scope: "inventory-v1",
+        providers: [{ role: "primary", rpc: absenceRpc(), providerId: "https://primary.example/rpc" }],
+        inventoryProvider: {
+          async load() {
+            return { status: "missing", inventoryId: null, version: null, membership: "unknown", scopeMatch: false };
+          },
+          wallets: () => [wallet(1)],
+          poolAddress: POOL,
+        },
+        store: rstore,
+        config: runnerLoad.config,
+        health: createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } }),
+        coordination: createLocalOnlyCoordination(),
+        alertPipeline: pipeline,
+        clock: () => 1_700_000_000_000,
+        sleep: async () => {},
+        instanceId: "pipe-test",
+      });
+      if (result.outcome !== "inventory-rejected") console.log("DETAIL1:", result.detail);
+      expect(result.outcome).toBe("inventory-rejected");
+      const halt = await ralerts.getAlertByKey("monitoring-halted:inventory-missing");
+      expect(halt).not.toBeNull();
+      expect(halt!.priority).toBe("critical");
+      expect(halt!.kind).toBe("monitoring-halted");
+      // The pipeline pass persisted the row (store-path acknowledged write)
+      // and attempted NOTHING — no channel configured, nothing delivered.
+      expect(halt!.deliveryState).toBe("persisted");
+      expect(halt!.deliveredAt).toBeNull();
+      expect(halt!.deliveryAttempts).toBe(0);
+      // No spurious wallet alerts for a halted run.
+      const all = await rstore.sql`SELECT count(*)::int AS n FROM d6_alerts`;
+      expect(all[0].n).toBe(1);
+    } finally {
+      await rstore.close().catch(() => {});
+    }
+  });
+
+  test("a clean approved-inventory run with absence evidence plans NO wallet alert (no noise), and the run completes", async () => {
+    const url = await createPerFileTestDb("d6runnerpipe2");
+    const rstore = createD6Store(url, { maxConnections: 3 });
+    try {
+      await rstore.applyMigrations();
+      // The per-file database persists between runs: clear ALL D6 state so
+      // run_keys and alert keys never collide with a previous run's rows.
+      await rstore.sql`TRUNCATE d6_alerts, d6_state_transitions, d6_classifications, d6_observations, d6_monitor_runs`;
+      const ralerts = createD6AlertStore(rstore.sql);
+      const obsLoad = loadD6ObservationConfig({
+        GY_D6_CLUSTER: "devnet",
+        GY_D6_GRAVEVAULT_PROGRAM_ID: GV,
+        GY_D6_POOL_ADDRESS: POOL,
+        GY_D6_LP_MINT: MINT,
+        GY_D6_RPC_PRIMARY_URL: "https://primary.example/rpc",
+      });
+      if (!obsLoad.ok) throw new Error("fixture config failed");
+      const runnerLoad = loadD6RunnerConfig(
+        { GY_D6_DATABASE_URL: url, GY_D6_COORDINATION_MODE: "local-only", GY_D6_CAPACITY_MAX_INVENTORY: "10" },
+        obsLoad,
+        "test-version",
+      );
+      if (!runnerLoad.ok) throw new Error("runner config fixture failed: " + runnerLoad.errors.join("; "));
+      const pipeline = createD6AlertPipeline({
+        store: ralerts,
+        delivery: createD6AlertDelivery({
+          sink: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null },
+          store: ralerts,
+        }),
+      });
+      const result = await runD6Tick({
+        kind: "scheduled",
+        tickMs: 1_700_000_000_000,
+        scope: "inventory-v1",
+        providers: [{ role: "primary", rpc: absenceRpc(), providerId: "https://primary.example/rpc" }],
+        inventoryProvider: {
+          async load() {
+            return { status: "approved", inventoryId: "inv-1", version: 1, membership: "current", scopeMatch: true };
+          },
+          wallets: () => [wallet(1), wallet(2)],
+          poolAddress: POOL,
+        },
+        store: rstore,
+        config: runnerLoad.config,
+        health: createD6HealthEmitter({ config: { primaryWebhookUrl: null, secondaryWebhookUrl: null, independenceRef: null, pingUrl: null, spoolRef: null } }),
+        coordination: createLocalOnlyCoordination(),
+        alertPipeline: pipeline,
+        clock: () => 1_700_000_000_000,
+        sleep: async () => {},
+        instanceId: "pipe-test",
+      });
+      if (result.outcome !== "completed") console.log("DETAIL2:", result.detail);
+      expect(result.outcome).toBe("completed");
+      const all = await rstore.sql`SELECT count(*)::int AS n FROM d6_alerts`;
+      // First clean run: streak 1 < 3, absence without disagreement ⇒ no alert rows.
+      expect(all[0].n).toBe(0);
+    } finally {
+      await rstore.close().catch(() => {});
+    }
+  });
+});

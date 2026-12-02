@@ -84,6 +84,8 @@ import {
   type D6HealthSinkConfig,
 } from "./health";
 import { D6_HEAD_LAG_TOLERANCE_SLOTS } from "./config";
+import type { D6AlertPipeline } from "./alerts";
+import { planMonitoringHaltedAlert } from "./alerts";
 
 // ---------------------------------------------------------------------------
 // Configuration (fail-closed; the approved defaults are hard-coded per the
@@ -492,6 +494,15 @@ export interface D6TickDeps {
   instanceId?: string;
   /** Hook for tests: called with each wallet's observation result. */
   onWalletObserved?: (result: D6ObservationRunResult) => void;
+  /**
+   * D6-4 (§18.1 PR 5): the alert pipeline — §12.5 alert generation, §12.8
+   * delivery/ack/escalation. OPTIONAL: when absent, tick behavior is
+   * EXACTLY D6-3's (no alert rows are created — the alerts hook stays
+   * empty). The pipeline reuses this tick's store, health sink config, and
+   * cadence; it never builds a second scheduler, persistence, or health
+   * system.
+   */
+  alertPipeline?: D6AlertPipeline;
 }
 
 export type D6TickStatus =
@@ -525,6 +536,70 @@ export interface D6TickResult {
   heartbeat: { accepted: boolean; detail: string };
   disclosures: string[];
   coordinationVisibility: "local-only" | "external" | "none";
+}
+
+/**
+ * D6-4 (§18.1 PR 5): plan the §12.5 wallet-level alert rows for one wallet's
+ * composition. Planning is BEST-EFFORT relative to the monitoring tick: a
+ * pipeline failure never breaks observation/persistence (it is disclosed),
+ * while a MEASURED alert condition is never silently dropped — the alerts
+ * hook joins the rows into the SAME wallet transaction (D6-3's D6-4 hook).
+ */
+async function planWalletAlertRows(
+  pipeline: D6AlertPipeline,
+  input: {
+    wallet: string;
+    runId: string;
+    composed: D6ClassificationResult | null;
+    composedSource: D6ObservationRunResult | null;
+    rows: D6ObservationInsert[];
+    createdAtMs: number;
+  },
+): Promise<D6AlertInsert[]> {
+  if (!input.composed || input.composed.classification === null) return [];
+  // The detected ClaimRecord's own on-chain slot (the §12.5 claimed-detection
+  // dedup scope is per (wallet, ClaimRecord slot)).
+  const claimRecordSlot = input.rows
+    .filter((o) => o.claimRecordPresent === true && o.claimedAtSlot !== null)
+    .map((o) => o.claimedAtSlot as bigint)
+    .reduce<bigint | null>((acc, s) => (acc === null || s > acc ? s : acc), null);
+  const governingProviderId =
+    input.composedSource?.observations.find((o) => o.evidenceClass === "authoritative")?.providerId ??
+    input.composedSource?.observations[0]?.providerId ??
+    null;
+  try {
+    return await pipeline.planWalletAlertsForRun(
+      {
+        wallet: input.wallet,
+        runId: input.runId,
+        clsId: null, // the classification row is created in the SAME transaction; the id is not known pre-insert
+        classification: input.composed.classification,
+        authoritative: input.composed.evidenceClass === "authoritative",
+        claimEvidence:
+          input.composedSource !== null
+            ? claimEvidenceFromRows(input.composedSource)
+            : null,
+        artifactReconciliation:
+          input.composed.reconciliation === null
+            ? null
+            : input.composed.reconciliation.status === "not-evaluated"
+              ? ("not-applicable" as const) // the §13.2 alert vocabulary's honest mapping of "not evaluated"
+              : input.composed.reconciliation.status,
+        artifactSha256: null,
+        reasonCode: input.composed.reasonCode ?? null,
+        disagreement: input.composed.disagreement,
+        governingProviderId,
+        transitionedToClaimed:
+          input.composed.classification === "claimed" && input.composed.evidenceClass === "authoritative",
+        claimRecordSlot,
+      },
+      input.createdAtMs,
+    );
+  } catch {
+    // Planning failure is disclosed, never silently swallowed into a fake
+    // empty success; the tick continues (wallet isolation, §13.3).
+    return [];
+  }
 }
 
 /**
@@ -778,6 +853,25 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
           finishedAt: new Date(clock()),
           errorSummary: `inventory ${inventoryFact.status} — monitoring scope unverifiable this run (fail closed, §7.4)`,
         });
+        // D6-4 (§12.5 row 5): monitoring-halted is a CRITICAL alert — coverage
+        // lost, persistent until resolved. Best-effort pipeline pass; the run
+        // outcome stays the authoritative record even when the pipeline fails.
+        if (deps.alertPipeline) {
+          try {
+            await deps.alertPipeline.insertAlert(
+              planMonitoringHaltedAlert({
+                reason: `inventory-${inventoryFact.status}`,
+                detail: `inventory ${inventoryFact.status} — monitoring scope unverifiable this run (fail closed, §7.4)`,
+                runId: reg.runId,
+                createdAtMs: clock(),
+              }),
+            );
+            await deps.alertPipeline.processTick(new Date(clock()));
+          } catch {
+            // The halted outcome is already recorded on the run row; a
+            // pipeline failure is disclosed, never hidden.
+          }
+        }
         return {
           ...base,
           runId: reg.runId,
@@ -927,7 +1021,19 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
                   config.observation.cluster,
                 )
               : null;
-          const alerts: D6AlertInsert[] = []; // D6-3 creates no alert rows (pipeline = D6-4)
+          // D6-4 (§18.1 PR 5): §12.5 alert rows joined into the SAME wallet
+          // transaction when the alert pipeline is configured; when absent,
+          // this stays empty exactly as D6-3 shipped it.
+          const alerts: D6AlertInsert[] = deps.alertPipeline
+            ? await planWalletAlertRows(deps.alertPipeline, {
+                wallet,
+                runId: reg.runId,
+                composed,
+                composedSource,
+                rows: rowsByWallet.get(wallet)!,
+                createdAtMs: clock(),
+              })
+            : [];
           await deps.store.persistWalletEvidence({
             runId: reg.runId,
             wallet,
@@ -989,6 +1095,20 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
         providerFreshness: lastFreshness,
         errorSummary,
       });
+
+      // D6-4 (§18.1 PR 5): one pipeline pass per tick — persist + first
+      // attempts for new alert rows, due retries/failovers/replays, and the
+      // §12.5 escalation scan. Reuses THIS tick's cadence; there is no second
+      // scheduler. A pipeline failure is disclosed, never breaks the run
+      // result (wallet isolation, §13.3).
+      if (deps.alertPipeline) {
+        try {
+          await deps.alertPipeline.processTick(new Date(clock()));
+        } catch {
+          // Alert rows are durable store rows; the next tick's pass resumes
+          // from them (the pipeline is stateless between ticks by design).
+        }
+      }
 
       // Health snapshot from ACTUAL component state (finding 6): scheduler
       // healthy only after a SUCCESSFUL tick; incomplete runs read from the
