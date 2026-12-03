@@ -161,6 +161,7 @@ export interface SalvorSuppressionPayloadShape {
     | "identity-mismatch"
     | "inventory-stale-halt"
     | "commit-timestamp-invalid"
+    | "history-incomplete"
     | "verification-unavailable"
     | null;
   /** §7.2 approval evidence — the newest verified version (approved loads only). */
@@ -175,6 +176,14 @@ export interface SalvorSuppressionPayloadShape {
   } | null;
   approvedVersionCount: number | null;
   membershipWalletCount: number | null;
+  /** D6-5 defect 1: history completeness — false when a version failed, null when unverifiable. */
+  historyComplete: boolean | null;
+  historyFailure: {
+    commitSha: string;
+    kind: "rejected" | "unavailable";
+    code: string;
+    message: string;
+  } | null;
   stale: boolean | null;
   configSummary: {
     repo: string;
@@ -404,6 +413,7 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
     "identity-mismatch",
     "inventory-stale-halt",
     "commit-timestamp-invalid",
+    "history-incomplete",
     "verification-unavailable",
   ] as const;
   const reasonCode =
@@ -472,6 +482,33 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
       ? null
       : optFinite(v.membershipWalletCount);
   if (membershipWalletCount === undefined) throw new Error("salvorSuppression.membershipWalletCount invalid");
+  // D6-5 (review round 2, defect 1): history completeness is disclosed, and
+  // an INCOMPLETE history must never ride with an approved current version.
+  const historyComplete = v.historyComplete === null || v.historyComplete === undefined ? null : v.historyComplete;
+  if (historyComplete !== null && typeof historyComplete !== "boolean") {
+    throw new Error("salvorSuppression.historyComplete must be a boolean or null");
+  }
+  let historyFailure: SalvorSuppressionPayloadShape["historyFailure"] = null;
+  if (v.historyFailure !== null && v.historyFailure !== undefined) {
+    if (!isObj(v.historyFailure)) throw new Error("salvorSuppression.historyFailure must be an object or null");
+    const hf = v.historyFailure as Record<string, unknown>;
+    const commitSha = optStr(hf.commitSha);
+    const code = optStr(hf.code);
+    const message = optStr(hf.message);
+    if (commitSha === null || code === null || message === null || (hf.kind !== "rejected" && hf.kind !== "unavailable")) {
+      throw new Error("salvorSuppression.historyFailure evidence incomplete");
+    }
+    historyFailure = { commitSha, kind: hf.kind, code, message };
+  }
+  if (historyFailure !== null && historyComplete !== false) {
+    throw new Error("a history failure REQUIRES historyComplete === false (an incomplete history is never verified)");
+  }
+  if (status === "approved" && historyComplete !== true) {
+    throw new Error("an approved inventory requires a COMPLETE verified history (historyComplete === true)");
+  }
+  if (status === "unverifiable" && historyComplete !== null && historyComplete !== true && historyFailure !== null) {
+    throw new Error("an unverifiable load must not carry a rejected-history failure (distinction preserved)");
+  }
   const stale = v.stale === null || v.stale === undefined ? null : v.stale;
   if (stale !== null && typeof stale !== "boolean") throw new Error("salvorSuppression.stale must be a boolean or null");
   let configSummary: SalvorSuppressionPayloadShape["configSummary"] = null;
@@ -552,8 +589,18 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
       throw new Error("salvorSuppression honesty violation: applied ⇔ a basis exists");
     }
   }
-  if (suppressionReasonCode === "inventory-controlled" && status !== "approved") {
-    throw new Error("inventory-controlled suppression requires an approved inventory load");
+  if (
+    suppressionReasonCode === "inventory-controlled" &&
+    status !== "approved" &&
+    !(
+      (status === "rejected" || status === "unverifiable") &&
+      (membershipWalletCount ?? 0) > 0 &&
+      (approvedVersionCount ?? 0) > 0
+    )
+  ) {
+    throw new Error(
+      "inventory-controlled suppression requires an approved load OR verified approved-version membership from this load (defect 2: durable history, not cache-only)",
+    );
   }
   if (
     suppressionReasonCode === "inventory-undeterminable-lkg-match" &&
@@ -571,6 +618,8 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
     currentVersion,
     approvedVersionCount,
     membershipWalletCount,
+    historyComplete,
+    historyFailure,
     stale,
     configSummary,
     lastKnownGoodInventoryId: lkgId,

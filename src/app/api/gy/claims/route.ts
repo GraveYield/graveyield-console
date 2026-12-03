@@ -122,8 +122,9 @@ export async function GET(request: Request): Promise<Response> {
   // Cases A/B) supplies the suppression scope; an approved load refreshes
   // the disclosed last-known-good fallback cache, every other status leaves
   // it intact.
-  const suppressionLoad = await loadSuppressionInventory(
-    {
+  let suppressionLoad: Awaited<ReturnType<typeof loadSuppressionInventory>>;
+  try {
+    suppressionLoad = await loadSuppressionInventory({
       GY_D6_APPROVER_ALLOWLIST: process.env.GY_D6_APPROVER_ALLOWLIST ?? null,
       GY_D6_INVENTORY_DIGEST: process.env.GY_D6_INVENTORY_DIGEST ?? null,
       GY_D6_INVENTORY_GITHUB_REPO: process.env.GY_D6_INVENTORY_GITHUB_REPO ?? null,
@@ -137,9 +138,31 @@ export async function GET(request: Request): Promise<Response> {
       GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID ?? null,
       GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID ?? null,
       GY_D6_INVENTORY_GITHUB_TOKEN: process.env.GY_D6_INVENTORY_GITHUB_TOKEN ?? null,
-    },
-    { nowMs: Date.now(), fetchImpl: fetch },
-  );
+    }, { nowMs: Date.now(), fetchImpl: fetch });
+  } catch (e) {
+    // D6-5 (review round 2, defect 3): a suppressed exception here would
+    // escape as an unhandled route failure (HTTP 500) — forbidden. Fail
+    // closed INSIDE the approval/loading boundary: the diagnostic state is
+    // `unverifiable` with no verified membership, the ordinary claims
+    // envelope still renders, and the decision falls through to the
+    // last-known-good / ambiguity rules below.
+    console.error(
+      `[gy/claims] suppression inventory load threw unexpectedly (fail closed, unverifiable): ${e instanceof Error ? e.message : String(e)}`,
+    );
+    suppressionLoad = {
+      status: "unverifiable",
+      reason: `inventory verification failed unexpectedly (${e instanceof Error ? e.message.slice(0, 200) : String(e)}) — inventory status is undeterminable; fail closed (§7.2, D6-OD-10)`,
+      reasonCode: "verification-unavailable",
+      approvedVersions: [],
+      currentVersion: null,
+      members: new Set(),
+      stale: null,
+      historyComplete: null,
+      historyFailure: null,
+      configSummary: null,
+      checkedAtUnixMs: Date.now(),
+    };
+  }
   if (suppressionLoad.status === "approved") {
     // A verified approved load IS the durable evidence — the cache records
     // it with source "verified-history".
@@ -314,6 +337,8 @@ export async function GET(request: Request): Promise<Response> {
     currentVersion: suppressionLoad.currentVersion,
     approvedVersionCount: suppressionLoad.approvedVersions.length,
     membershipWalletCount: suppressionLoad.members.size,
+    historyComplete: suppressionLoad.historyComplete,
+    historyFailure: suppressionLoad.historyFailure,
     stale: suppressionLoad.stale,
     configSummary: suppressionLoad.configSummary,
     // Identity of the newest verified approved version — the "known-good"

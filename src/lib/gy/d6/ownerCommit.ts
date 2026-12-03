@@ -55,6 +55,7 @@ export type InventoryRejectionCode =
   | "identity-mismatch" // scope != configured environment (§7.4/§10.4)
   | "inventory-stale-halt" // stale approval AND policy = halt
   | "commit-timestamp-invalid" // commit/verification timestamp missing, unparseable, or in the future
+  | "history-incomplete" // D6-5: a historical version's approval evidence failed verification — the history is NOT verified as a whole
   | "verification-unavailable"; // commit source itself failed (network/API)
 
 export interface InventoryRejection {
@@ -235,8 +236,16 @@ export function createGitHubOwnerCommitSource(options: {
     } catch (err) {
       throw new VerificationUnavailableError(err);
     }
-    if (!res.ok)
-      throw new VerificationUnavailableError(new Error(`GET ${urlOrPath} -> HTTP ${res.status}`));
+    if (!res.ok) {
+      // D6-5 (review round 2, defect 3): the HTTP status is carried on the
+      // error so callers can distinguish a GENUINE missing resource (404 —
+      // e.g. the inventory blob the owner has not committed yet) from an
+      // unavailable or failed source request (any other status). Without
+      // this, a missing blob would be misclassified as a source failure.
+      const err = new VerificationUnavailableError(new Error(`GET ${urlOrPath} -> HTTP ${res.status}`));
+      (err as VerificationUnavailableError & { status?: number }).status = res.status;
+      throw err;
+    }
     const linkHeader = res.headers.get("link");
     const data = (await res.json()) as T;
     return { data, linkHeader };
@@ -449,10 +458,17 @@ export function createGitHubOwnerCommitSource(options: {
         }
         return Buffer.from(content, "base64").toString("utf8");
       } catch (err) {
-        if (err instanceof VerificationUnavailableError) throw err;
-        if (err && typeof err === "object" && "status" in err && (err as { status?: number }).status === 404) {
-          return null; // the path did not exist at this commit
+        // D6-5 (review round 2, defect 3): the HTTP status travels on the
+        // error — a 404 is a GENUINE missing blob (the path did not exist at
+        // this ref; null, never an exception), while any other status is an
+        // unavailable or failed source request (throw — the caller
+        // classifies it as verification-unavailable). Order matters: the
+        // status check must run before the type check.
+        const status = (err as VerificationUnavailableError & { status?: number }).status;
+        if (status === 404) {
+          return null; // the path did not exist at this ref
         }
+        if (err instanceof VerificationUnavailableError) throw err;
         throw new VerificationUnavailableError(err);
       }
     },
@@ -540,7 +556,14 @@ export function createGitHubOwnerCommitSource(options: {
           const text = Buffer.from(res.content as string, "base64").toString("utf8");
           if (text.includes(reference)) return { exists: true, text };
         } catch (err) {
+          // D6-5 (review round 2, defects 1+3): a 404 means the record does
+          // not exist at this candidate location (a verification FACT — try
+          // the next candidate); any OTHER status or a transport failure is
+          // an UNAVAILABLE evidence source and must fail closed, never be
+          // mistaken for "no record".
+          const status = (err as VerificationUnavailableError & { status?: number }).status;
           if (!(err instanceof VerificationUnavailableError)) throw err;
+          if (status !== 404) throw err;
           // 404 for this path: try the next candidate record location.
         }
       }
@@ -882,6 +905,23 @@ export function assertUsableForObservation(verification: InventoryVerification):
 
 // ─── D6-5 addition: approved-version HISTORY verification (§8.6 A/B) ──────
 
+/**
+ * D6-5 (review round 2, defect 1): a historical version whose approval
+ * evidence failed. `rejected` = the evidence exists and FAILED verification
+ * (unsigned commit, non-allowlisted approver, outside config/d6/, unresolved
+ * decision reference, schema rejection, scope mismatch, missing blob);
+ * `unavailable` = the evidence could not be retrieved (source failure —
+ * propagated as `verification-unavailable`). Either way the enumeration
+ * STOPS: an incomplete history is never reported as verified, and a version
+ * is never silently skipped.
+ */
+export interface D6HistoryVersionFailure {
+  commitSha: string;
+  kind: "rejected" | "unavailable";
+  code: InventoryRejectionCode;
+  message: string;
+}
+
 export interface D6ApprovedVersionHistory {
   /**
    * Every version whose introducing commit passed the FULL §7.2
@@ -904,6 +944,15 @@ export interface D6ApprovedVersionHistory {
   membership: ReadonlySet<string>;
   /** Newest verified version (the "current" approved version), if any. */
   current: D6InventoryVersionRecord | null;
+  /**
+   * The FIRST historical version whose approval evidence failed (newest-first
+   * enumeration) — null when every touching commit verified. When non-null,
+   * `versions` holds only the VERIFIED PREFIX (newer than the failure) and
+   * the history must NOT be reported as verified.
+   */
+  failure: D6HistoryVersionFailure | null;
+  /** True ⇔ every touching commit was verified (no failure, no truncation). */
+  complete: boolean;
 }
 
 /**
@@ -933,16 +982,50 @@ export async function verifyApprovedVersionHistory(input: {
   const commits = await source.listTouchingCommits(config.inventoryPath);
   const versions: D6InventoryVersionRecord[] = [];
   const membership = new Set<string>();
+  // D6-5 (review round 2, defect 1): EVERY historical version gets the SAME
+  // verification as the current version — including the §10.4 deployment-
+  // scope binding. A version whose approval evidence fails verification is
+  // NEVER silently skipped: the enumeration stops (newest-first, so nothing
+  // beyond an unverifiable point can establish completeness), the verified
+  // PREFIX is returned, and the failure is reported for the caller to fail
+  // closed on. Source-level failures (network/API) still throw — an
+  // unreadable history source is `verification-unavailable`, distinct from a
+  // rejected version.
+  let failure: D6HistoryVersionFailure | null = null;
+  const failRejected = (commitSha: string, code: InventoryRejectionCode, message: string): void => {
+    if (failure === null) failure = { commitSha, kind: "rejected", code, message };
+  };
   for (const commit of commits) {
+    if (failure !== null) break; // enumeration stops at the first evidence failure
+    // A commit that REMOVED the inventory path carries no version to verify
+    // (the file did not exist at that commit) — honestly skipped, never
+    // counted as evidence either way. Any other commit touching the path
+    // MUST yield a verifiable blob.
+    const inventoryFile = commit.files.find((f) => f.filename === config.inventoryPath);
+    if (inventoryFile !== undefined && inventoryFile.status === "removed") continue;
     // Step 1 — the commit touches only config/d6/ inventory files.
     const outside = commit.files.filter((f) => !f.filename.startsWith("config/d6/"));
-    if (commit.files.length === 0 || outside.length > 0) continue;
+    if (commit.files.length === 0 || outside.length > 0) {
+      failRejected(
+        commit.sha,
+        "touches-outside-config-d6",
+        `historical version at ${commit.sha.slice(0, 12)} touches files outside config/d6/ (${outside.map((f) => f.filename).join(", ") || "no files"}) — approval evidence rejected; history incomplete`,
+      );
+      break;
+    }
     // Step 2 — authorization (same two paths, same exact-commit binding).
     const authorAllowlisted = loginMatches(commit.authorLogin, config.approverAllowlist);
     const committerAllowlisted = loginMatches(commit.committerLogin, config.approverAllowlist);
     let approverLogin: string | null = null;
     if (authorAllowlisted || committerAllowlisted) {
-      if (!commit.verification.verified) continue; // path a requires verification.verified == true
+      if (!commit.verification.verified) {
+        failRejected(
+          commit.sha,
+          "commit-unsigned",
+          `historical version at ${commit.sha.slice(0, 12)} is not cryptographically verified (verification.verified != true) — approval evidence rejected; history incomplete`,
+        );
+        break;
+      }
       approverLogin = authorAllowlisted ? (commit.authorLogin as string) : (commit.committerLogin as string);
     } else {
       let ownerReview: D6ApprovingReview | undefined;
@@ -954,10 +1037,21 @@ export async function verifyApprovedVersionHistory(input: {
             r.commitSha !== null &&
             r.commitSha.toLowerCase() === commit.sha.toLowerCase(),
         );
-      } catch {
-        continue; // reviews unreadable for this commit ⇒ this version is not verified
+      } catch (err) {
+        // The evidence SOURCE for this commit could not be read — fail closed
+        // as verification-unavailable (distinct from a rejected version).
+        throw new VerificationUnavailableError(
+          err instanceof Error ? err : new Error(`approving-review source failed for ${commit.sha.slice(0, 12)}`),
+        );
       }
-      if (ownerReview === undefined) continue;
+      if (ownerReview === undefined) {
+        failRejected(
+          commit.sha,
+          "approver-not-allowlisted",
+          `historical version at ${commit.sha.slice(0, 12)} has no D6-OD-14 allowlisted owner authorization (no verified owner commit and no exact-commit-bound owner review) — approval evidence rejected; history incomplete`,
+        );
+        break;
+      }
       approverLogin = ownerReview.login;
     }
     // Step 3 — the blob AS OF this commit (prior-version content).
@@ -965,12 +1059,52 @@ export async function verifyApprovedVersionHistory(input: {
     try {
       raw = await source.getBlobAt(config.inventoryPath, commit.sha);
     } catch (err) {
-      throw err; // completeness of the HISTORY cannot be established — fail closed
+      throw err; // source failure — completeness cannot be established; fail closed
     }
-    if (raw === null) continue;
+    if (raw === null) {
+      failRejected(
+        commit.sha,
+        "inventory-absent",
+        `historical version at ${commit.sha.slice(0, 12)} touched the inventory path but its blob cannot be retrieved at that commit — approval evidence rejected; history incomplete`,
+      );
+      break;
+    }
     // Step 4 — strict schema + canonical digest (whole-document rejection).
     const parsed = parseInventoryDocument(raw);
-    if (!parsed.ok) continue;
+    if (!parsed.ok) {
+      failRejected(
+        commit.sha,
+        "inventory-invalid",
+        `historical version at ${commit.sha.slice(0, 12)} fails the strict inventory schema (${parsed.code}) — approval evidence rejected; history incomplete`,
+      );
+      break;
+    }
+    // Step 4b — §10.4 deployment-scope binding, the SAME validation the
+    // current version gets: the historical version must describe THIS
+    // deployment's cluster, pool, LP mint, and program identities.
+    {
+      const doc = parsed.doc;
+      const scopeMismatches: string[] = [];
+      if (doc.scope.cluster !== config.scope.cluster) scopeMismatches.push("cluster");
+      if (doc.scope.pool_address !== config.scope.poolAddress) scopeMismatches.push("pool_address");
+      if (doc.scope.lp_mint !== config.scope.lpMint) scopeMismatches.push("lp_mint");
+      if (doc.scope.gravevault_program_id !== config.scope.gravevaultProgramId)
+        scopeMismatches.push("gravevault_program_id");
+      if (
+        doc.scope.expected_amm_program_id !== config.scope.expectedAmmProgramId &&
+        config.scope.expectedAmmProgramId !== null
+      ) {
+        scopeMismatches.push("expected_amm_program_id");
+      }
+      if (scopeMismatches.length > 0) {
+        failRejected(
+          commit.sha,
+          "identity-mismatch",
+          `historical version at ${commit.sha.slice(0, 12)} (inventory version ${doc.version}) does not match the configured deployment scope (${scopeMismatches.join(", ")}) — approval evidence rejected; history incomplete`,
+        );
+        break;
+      }
+    }
     // Step 5 — the decision record must exist and name this version
     // (§7.2 item 3 applies to every approved version, not only the newest).
     let resolution: D6DecisionRecordResolution;
@@ -985,11 +1119,25 @@ export async function verifyApprovedVersionHistory(input: {
       (resolution.text.includes(parsed.digest) ||
         new RegExp(`inventory version\\s+${parsed.doc.version}\\b`, "i").test(resolution.text) ||
         new RegExp(`salvor-inventory\\.v1.*version\\s+${parsed.doc.version}\\b`, "i").test(resolution.text));
-    if (!resolution.exists || !namesVersion) continue;
+    if (!resolution.exists || !namesVersion) {
+      failRejected(
+        commit.sha,
+        "approval-reference-unresolved",
+        `historical version at ${commit.sha.slice(0, 12)} (inventory version ${parsed.doc.version}) has no resolvable owner decision record naming it — approval evidence rejected; history incomplete`,
+      );
+      break;
+    }
     // Step 6 — timestamp evidence (same fail-closed discipline; a version
     // with invalid commit metadata is not a verified version).
     const commitTime = Date.parse(commit.date);
-    if (!Number.isFinite(commitTime) || commitTime > Date.parse(nowIso())) continue;
+    if (!Number.isFinite(commitTime) || commitTime > Date.parse(nowIso())) {
+      failRejected(
+        commit.sha,
+        "commit-timestamp-invalid",
+        `historical version at ${commit.sha.slice(0, 12)} carries invalid or future commit timestamp metadata — approval evidence rejected; history incomplete`,
+      );
+      break;
+    }
     versions.push({
       inventoryId: parsed.digest,
       version: parsed.doc.version,
@@ -1009,5 +1157,5 @@ export async function verifyApprovedVersionHistory(input: {
       membership.add(Buffer.from(new PublicKey(w.wallet).toBytes()).toString("hex"));
     }
   }
-  return { versions, membership, current: versions[0] ?? null };
+  return { versions, membership, current: versions[0] ?? null, failure, complete: failure === null };
 }

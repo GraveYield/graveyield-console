@@ -218,6 +218,21 @@ export interface SuppressionInventoryLoadResult {
   members: ReadonlySet<string>;
   /** Current-version freshness flag (D6-OD-3 warn budget); null when n/a. */
   stale: boolean | null;
+  /**
+   * D6-5 (review round 2, defect 1): true ⇔ EVERY historical version's
+   * approval evidence verified; false when a historical version was rejected
+   * or the enumeration stopped; null when the history source itself was
+   * unavailable (nothing verifiable). An incomplete history is NEVER
+   * reported as verified.
+   */
+  historyComplete: boolean | null;
+  /** The first failing historical version's evidence (null when complete). */
+  historyFailure: {
+    commitSha: string;
+    kind: "rejected" | "unavailable";
+    code: InventoryRejectionCode;
+    message: string;
+  } | null;
   /** The verification configuration summary actually used (disclosed). */
   configSummary: {
     repo: string;
@@ -274,6 +289,8 @@ export async function loadSuppressionInventory(
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: null,
+      historyFailure: null,
       configSummary: null,
       checkedAtUnixMs: io.nowMs,
     };
@@ -311,6 +328,8 @@ export async function loadSuppressionInventory(
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: null,
+      historyFailure: null,
       configSummary: summary,
       checkedAtUnixMs: io.nowMs,
     };
@@ -325,6 +344,8 @@ export async function loadSuppressionInventory(
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: null,
+      historyFailure: null,
       configSummary: summary,
       checkedAtUnixMs: io.nowMs,
     };
@@ -345,19 +366,74 @@ export async function loadSuppressionInventory(
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: null,
+      historyFailure: null,
+      configSummary: summary,
+      checkedAtUnixMs: io.nowMs,
+    };
+  }
+
+  // 1b. D6-5 (review round 2, defect 1): a historical version whose approval
+  //     evidence FAILED verification (scope mismatch, unsigned commit,
+  //     non-allowlisted approver, outside-config-d6 paths, unresolved
+  //     decision reference, schema rejection, missing blob) FAILS THE LOAD
+  //     CLOSED — the version is never silently skipped and the history is
+  //     never reported as verified. The verified PREFIX (newer versions)
+  //     is still returned and used (defect 2), and the current-version
+  //     verification is not claimed.
+  if (history.failure !== null) {
+    return {
+      status: "rejected",
+      reason: `history-incomplete: ${history.failure.message}`,
+      reasonCode: "history-incomplete",
+      approvedVersions: history.versions,
+      currentVersion: null,
+      members: new Set(history.membership),
+      stale: null,
+      historyComplete: false,
+      historyFailure: {
+        commitSha: history.failure.commitSha,
+        kind: history.failure.kind,
+        code: history.failure.code,
+        message: history.failure.message,
+      },
       configSummary: summary,
       checkedAtUnixMs: io.nowMs,
     };
   }
 
   // 2. The CURRENT version: full §7.2 verification against main's blob.
+  //    D6-5 (review round 2, defect 3): source failures (network/API, read
+  //    errors) are absorbed INSIDE the approval/loading boundary — they map
+  //    to the unverifiable diagnostic state, never to an escaped exception.
+  //    A genuinely MISSING blob on an otherwise healthy source is a D6-0
+  //    `inventory-absent` rejection (the owner has not committed an
+  //    inventory), distinct from an unavailable source. The verified
+  //    historical membership stays usable either way (defect 2).
   const readInventoryFile = () => source.getBlobAt(config.inventoryPath, "main");
-  const verification = await verifyInventoryApproval({
-    config,
-    readInventoryFile,
-    source,
-    nowIso: () => new Date(io.nowMs).toISOString(),
-  });
+  let verification: Awaited<ReturnType<typeof verifyInventoryApproval>>;
+  try {
+    verification = await verifyInventoryApproval({
+      config,
+      readInventoryFile,
+      source,
+      nowIso: () => new Date(io.nowMs).toISOString(),
+    });
+  } catch (e) {
+    return {
+      status: "unverifiable",
+      reason: `current-version approval evidence could not be retrieved (${e instanceof Error ? e.message.slice(0, 200) : String(e)}) — inventory status is undeterminable; fail closed (§7.2, D6-OD-10); verified historical membership remains in scope`,
+      reasonCode: "verification-unavailable",
+      approvedVersions: history.versions,
+      currentVersion: null,
+      members: new Set(history.membership),
+      stale: null,
+      historyComplete: history.complete,
+      historyFailure: null,
+      configSummary: summary,
+      checkedAtUnixMs: io.nowMs,
+    };
+  }
 
   if (verification.status === "approved") {
     const members = new Set(history.membership);
@@ -375,6 +451,8 @@ export async function loadSuppressionInventory(
       currentVersion: verification.record,
       members,
       stale: verification.stale,
+      historyComplete: true,
+      historyFailure: null,
       configSummary: summary,
       checkedAtUnixMs: io.nowMs,
     };
@@ -392,6 +470,8 @@ export async function loadSuppressionInventory(
     currentVersion: null,
     members: new Set(history.membership),
     stale: null,
+    historyComplete: history.complete,
+    historyFailure: null,
     configSummary: summary,
     checkedAtUnixMs: io.nowMs,
   };
@@ -460,14 +540,19 @@ export function canonicalWalletKey(wallet: string): string | null {
  *   - current load `approved`      → suppress exactly the UNION members
  *                                     (current + every prior approved
  *                                     version — basis `approved-history`).
- *   - current load undeterminable  → suppress wallets matched by the LAST
- *                                     KNOWN-GOOD verified membership (basis
- *                                     `last-known-good`), with the
- *                                     undeterminable note + reason;
- *                                     wallets NOT matched keep ordinary
- *                                     behavior (§14.1 item 5); when NO
- *                                     known-good exists, `ambiguousWithhold`
- *                                     is set (fail closed — §14.1 item 4).
+ *   - current load undeterminable  → wallets in any VERIFIED approved
+ *                                     version recovered by THIS load (the
+ *                                     durable repository-history evidence,
+ *                                     current.members) are suppressed
+ *                                     directly (basis `approved-history`);
+ *                                     the disclosed last-known-good fallback
+ *                                     cache covers the rest (basis
+ *                                     `last-known-good`); wallets matched by
+ *                                     NEITHER keep ordinary behavior
+ *                                     (§14.1 item 5); when NO verified
+ *                                     membership of any kind exists,
+ *                                     `ambiguousWithhold` is set (fail
+ *                                     closed — §14.1 item 4).
  *   - current load `missing`       → no suppression scope exists (§8.6 Case
  *                                     C): nobody is suppressed on this
  *                                     basis, and no suppression is claimed.
@@ -500,23 +585,44 @@ export function evaluateSuppression(
     // §8.6 Case C: no governance configured → no suppression scope.
     return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
-  // rejected | unverifiable ⇒ inventory approval undeterminable (fail closed).
-  const lkg = lastKnownGood;
-  if (lkg !== null && lkg.members.size > 0) {
-    if (lkg.members.has(walletKey)) {
-      return {
-        suppressed: true,
-        reasonCode: "inventory-undeterminable-lkg-match",
-        note: SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE,
-        basis: "last-known-good",
-        ambiguousWithhold: false,
-      };
-    }
+  // rejected | unverifiable ⇒ inventory approval of the CURRENT version is
+  // undeterminable. D6-5 (review round 2, defect 2): the VERIFIED historical
+  // membership returned by THIS load — durable evidence read from the
+  // owner's verified repository history, NOT a process-local cache — is used
+  // DIRECTLY: wallets in any verified approved version stay suppressed even
+  // while the current version's approval is rejected or unavailable
+  // (§8.6 Cases A/B; uncertainty must not expose governed wallets). The
+  // disclosed last-known-good fallback cache still covers what this load
+  // could not verify (D6-OD-10). Unmatched wallets keep ordinary behavior
+  // (§14.1 item 5) — uncertainty must not unnecessarily suppress unrelated
+  // wallets; ambiguous-withhold applies ONLY when no verified membership of
+  // any kind exists (§14.1 item 4).
+  const verifiedFromThisLoad = current.members.size > 0;
+  const lkgUsable = lastKnownGood !== null && lastKnownGood.members.size > 0;
+  if (verifiedFromThisLoad && current.members.has(walletKey)) {
+    return {
+      suppressed: true,
+      reasonCode: "inventory-controlled",
+      note: SALVOR_SUPPRESSION_NOTE,
+      basis: "approved-history",
+      ambiguousWithhold: false,
+    };
+  }
+  if (lkgUsable && lastKnownGood!.members.has(walletKey)) {
+    return {
+      suppressed: true,
+      reasonCode: "inventory-undeterminable-lkg-match",
+      note: SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE,
+      basis: "last-known-good",
+      ambiguousWithhold: false,
+    };
+  }
+  if (verifiedFromThisLoad || lkgUsable) {
     // D6-OD-10 scoping: unmatched wallets keep ordinary behavior (§14.1 item 5).
     return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
-  // No verified known-good membership exists at all: EVERY wallet is
-  // ambiguous — preparation is withheld on the gated source (§14.1 item 4).
+  // No verified membership of any kind exists: EVERY wallet is ambiguous —
+  // preparation is withheld on the gated source (§14.1 item 4).
   return {
     suppressed: false,
     reasonCode: "inventory-unverifiable-no-known-good",
@@ -592,6 +698,20 @@ export interface SalvorSuppressionPayload {
   approvedVersionCount: number;
   /** Verified union membership size (canonical 32-byte keys). */
   membershipWalletCount: number;
+  /**
+   * D6-5 (review round 2, defect 1): true ⇔ every historical version's
+   * approval evidence verified; false when the history is INCOMPLETE (a
+   * version's evidence failed verification — never silently skipped);
+   * null when the history source was unavailable.
+   */
+  historyComplete: boolean | null;
+  /** The first failing historical version's evidence (null when complete). */
+  historyFailure: {
+    commitSha: string;
+    kind: "rejected" | "unavailable";
+    code: string;
+    message: string;
+  } | null;
   /** Current-version freshness flag (D6-OD-3); null when n/a. */
   stale: boolean | null;
   configSummary: {

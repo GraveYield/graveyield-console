@@ -95,8 +95,35 @@ function envFor(pinnedDigest: string | null): Record<string, string | null> {
 }
 
 /** A self-consistent owner-committed inventory HISTORY (v1 → v2 rotation). */
-function buildHistory(opts: { unsigned?: boolean; wrongAuthor?: boolean } = {}) {
+function buildHistory(
+  opts: {
+    unsigned?: boolean;
+    wrongAuthor?: boolean;
+    /** v1's document carries a deployment scope that does NOT match the configured environment (defect 1). */
+    v1ScopeMismatch?: boolean;
+    /** The decision-record endpoint answers 500 (historical evidence UNAVAILABLE — defect 1). */
+    odrUnavailable?: boolean;
+    /** The main-ref blob is a genuine 404 while the per-commit blobs exist (defect 3). */
+    mainBlobMissing?: boolean;
+    /** The main-ref blob endpoint answers 500 (transient source failure — defect 3). */
+    mainBlobFailure?: boolean;
+    /** The repo does not exist (commits list 404 — defect 3). */
+    repoNotFound?: boolean;
+    /** A middle commit REMOVED the inventory path (honestly skipped — no version). */
+    deletionCommit?: boolean;
+  } = {},
+) {
+  const docV1Scope = {
+    cluster: "devnet",
+    pool_address: POOL,
+    lp_mint: MINT,
+    gravevault_program_id: VAULT,
+    expected_amm_program_id: AMM,
+  };
   const docV1 = inventoryDoc([SALVOR_V1], 1);
+  if (opts.v1ScopeMismatch) {
+    (docV1 as Record<string, unknown>).scope = { ...docV1Scope, pool_address: pk(0x52) };
+  }
   const docV2 = inventoryDoc([SALVOR_V2], 2);
   const digestV1 = canonicalDigest(docV1);
   const digestV2 = canonicalDigest(docV2);
@@ -113,6 +140,16 @@ function buildHistory(opts: { unsigned?: boolean; wrongAuthor?: boolean } = {}) 
       author,
       committer: author,
     },
+    ...(opts.deletionCommit
+      ? [
+          {
+            sha: "d".repeat(40), // intermediate DELETION (no version to verify)
+            commit: { author: { name: OWNER_LOGIN, email: "o@example", date: "2026-11-25T00:00:00Z" }, message: "remove inventory (rework)", verification },
+            author,
+            committer: author,
+          },
+        ]
+      : []),
     {
       sha: "a".repeat(40), // v1 (prior — rotation-removed wallet)
       commit: { author: { name: OWNER_LOGIN, email: "o@example", date: "2026-11-20T00:00:00Z" }, message: "inventory v1", verification },
@@ -120,16 +157,20 @@ function buildHistory(opts: { unsigned?: boolean; wrongAuthor?: boolean } = {}) 
       committer: author,
     },
   ];
-  const files = [
-    { filename: INVENTORY_PATH, status: "modified" },
-    { filename: "config/d6/notes.md", status: "added" },
-  ];
+  const filesFor = (sha: string) =>
+    opts.deletionCommit && sha === "d".repeat(40)
+      ? [{ filename: INVENTORY_PATH, status: "removed" }]
+      : [
+          { filename: INVENTORY_PATH, status: "modified" },
+          { filename: "config/d6/notes.md", status: "added" },
+        ];
   const handler = (call: { url: string; method: string }): Response | null => {
     const u = new URL(call.url);
     const path = u.pathname;
     if (call.method !== "GET") return null;
     // History enumeration (getJsonAllPages — page below cap, no Link header).
     if (path === `/repos/${REPO}/commits` && u.searchParams.get("path") === INVENTORY_PATH) {
+      if (opts.repoNotFound) return new Response(null, { status: 404 });
       return Response.json(commits);
     }
     // No associated PRs for any fixture commit (GitHub answers 200 []).
@@ -140,18 +181,23 @@ function buildHistory(opts: { unsigned?: boolean; wrongAuthor?: boolean } = {}) 
     if (detail) {
       const c = commits.find((x) => x.sha === detail[2]);
       if (c === undefined) return null;
-      return Response.json({ ...c, files });
+      return Response.json({ ...c, files: filesFor(c.sha) });
     }
     const blob = path.match(/^\/repos\/([^/]+(?:\/[^/]+)?)\/contents\/(.+)$/);
     if (blob) {
       const ref = u.searchParams.get("ref");
       if (blob[1] === REPO && decodeURIComponent(blob[2]) === INVENTORY_PATH) {
-        if (ref === "main") return Response.json({ encoding: "base64", content: b64(docV2) });
+        if (ref === "main") {
+          if (opts.mainBlobMissing) return new Response(null, { status: 404 });
+          if (opts.mainBlobFailure) return new Response("source down", { status: 500 });
+          return Response.json({ encoding: "base64", content: b64(docV2) });
+        }
         if (ref === "c".repeat(40)) return Response.json({ encoding: "base64", content: b64(docV2) });
         if (ref === "a".repeat(40)) return Response.json({ encoding: "base64", content: b64(docV1) });
         return null;
       }
       if (blob[1] === ODR_REPO && decodeURIComponent(blob[2]) === ODR_PATH) {
+        if (opts.odrUnavailable) return new Response("source down", { status: 500 });
         return Response.json({ encoding: "base64", content: Buffer.from(odrText).toString("base64") });
       }
     }
@@ -236,9 +282,16 @@ describe("D6-5: suppression loader — full §7.2 approval verification (finding
   test("a matching digest pin with an UNSIGNED owner commit is REJECTED (commit-unsigned) — the digest proves identity, never approval", async () => {
     const { handler, digestV2 } = buildHistory({ unsigned: true });
     const r = await loadWith(handler, digestV2);
+    // Review round 2, defect 1: the version is NEVER silently skipped — the
+    // load fails closed as history-incomplete, with the failing evidence
+    // identified (rejected kind), and NOTHING is reported as verified.
     expect(r.status).toBe("rejected");
-    expect(r.reasonCode).toBe("commit-unsigned");
+    expect(r.reasonCode).toBe("history-incomplete");
     expect(r.currentVersion).toBeNull();
+    expect(r.historyComplete).toBe(false);
+    expect(r.historyFailure?.kind).toBe("rejected");
+    expect(r.historyFailure?.code).toBe("commit-unsigned");
+    expect(r.reason).toContain("history incomplete");
     expect(r.members.size).toBe(0); // the unverified history contributes NOTHING
   });
 
@@ -246,7 +299,10 @@ describe("D6-5: suppression loader — full §7.2 approval verification (finding
     const { handler, digestV2 } = buildHistory({ wrongAuthor: true });
     const r = await loadWith(handler, digestV2);
     expect(r.status).toBe("rejected");
-    expect(r.reasonCode).toBe("approver-not-allowlisted");
+    expect(r.reasonCode).toBe("history-incomplete");
+    expect(r.historyComplete).toBe(false);
+    expect(r.historyFailure?.code).toBe("approver-not-allowlisted");
+    expect(r.historyFailure?.kind).toBe("rejected");
     expect(r.currentVersion).toBeNull();
   });
 
@@ -256,9 +312,12 @@ describe("D6-5: suppression loader — full §7.2 approval verification (finding
     expect(r.status).toBe("rejected");
     expect(r.reasonCode).toBe("digest-mismatch");
     expect(r.currentVersion).toBeNull();
-    // The PRIOR approved version (v1) was verified against the ODR record:
-    // its membership survives (durable, auditable — §8.6 Cases A/B).
-    expect(r.approvedVersions.length).toBeGreaterThanOrEqual(1);
+    // Review round 2, defects 1+2: the history verified COMPLETELY (the
+    // failure is the current version only) and its verified membership is
+    // returned DIRECTLY from the durable load — usable without any cache.
+    expect(r.historyComplete).toBe(true);
+    expect(r.historyFailure).toBeNull();
+    expect(r.approvedVersions.length).toBe(2);
     expect(r.members.has(canonicalWalletKey(SALVOR_V1)!)).toBe(true);
   });
 
@@ -357,6 +416,8 @@ describe("D6-5: suppression decision (§14.1 items 2–5, D6-OD-10, Cases A/B/C)
       currentVersion: null,
       members: new Set([canonicalWalletKey(SALVOR_V1)!]),
       stale: null,
+      historyComplete: true,
+      historyFailure: null,
       configSummary: null,
       checkedAtUnixMs: 1,
     };
@@ -377,6 +438,8 @@ describe("D6-5: suppression decision (§14.1 items 2–5, D6-OD-10, Cases A/B/C)
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: true,
+      historyFailure: null,
       configSummary: null,
       checkedAtUnixMs: 2,
     };
@@ -405,6 +468,8 @@ describe("D6-5: suppression decision (§14.1 items 2–5, D6-OD-10, Cases A/B/C)
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: true,
+      historyFailure: null,
       configSummary: null,
       checkedAtUnixMs: 3,
     };
@@ -427,6 +492,8 @@ describe("D6-5: suppression decision (§14.1 items 2–5, D6-OD-10, Cases A/B/C)
       currentVersion: null,
       members: new Set(),
       stale: null,
+      historyComplete: null,
+      historyFailure: null,
       configSummary: null,
       checkedAtUnixMs: 4,
     };
@@ -450,6 +517,8 @@ describe("D6-5: suppression decision (§14.1 items 2–5, D6-OD-10, Cases A/B/C)
       currentVersion: null,
       members: new Set([canonicalWalletKey(SALVOR_V1)!]),
       stale: null,
+      historyComplete: true,
+      historyFailure: null,
       configSummary: null,
       checkedAtUnixMs: 5,
     };
@@ -544,6 +613,150 @@ describe("D6-5: applySalvorSuppressionToView (§14.1 item 2 — composes with th
       expect(note).toContain("Console-side control, not on-chain enforcement");
       expect(note.toLowerCase()).not.toMatch(/prevent|block|cannot claim on-chain|stopped on-chain/);
     }
+  });
+});
+
+// -------------------------------------- review round 2: defects 1 + 2 + 3
+
+describe("D6-5 round 2: historical verification fail-closed (defect 1)", () => {
+  test("a historical version with a MISMATCHED deployment scope is rejected — never silently skipped (scope validation, §10.4)", async () => {
+    const { handler } = buildHistory({ v1ScopeMismatch: true });
+    const r = await loadWith(handler, "f".repeat(64)); // pin irrelevant: history fails first
+    expect(r.status).toBe("rejected");
+    expect(r.reasonCode).toBe("history-incomplete");
+    expect(r.historyComplete).toBe(false);
+    expect(r.historyFailure?.kind).toBe("rejected");
+    expect(r.historyFailure?.code).toBe("identity-mismatch");
+    expect(r.historyFailure?.message).toContain("scope");
+    expect(r.historyFailure?.message).toContain("pool_address");
+    // The verified PREFIX (v2, newer than the failure) is returned; the
+    // rejected v1 contributes NOTHING.
+    expect(r.approvedVersions.map((v) => v.version)).toEqual([2]);
+    expect(r.members.has(canonicalWalletKey(SALVOR_V2)!)).toBe(true);
+    expect(r.members.has(canonicalWalletKey(SALVOR_V1)!)).toBe(false);
+    // Defect 2: the verified prefix is used DIRECTLY for suppression — even
+    // with NO last-known-good cache (cold instance).
+    const d = evaluateSuppression(canonicalWalletKey(SALVOR_V2), r, null);
+    expect(d.suppressed).toBe(true);
+    expect(d.reasonCode).toBe("inventory-controlled");
+    expect(d.basis).toBe("approved-history");
+    // The v1 wallet (rejected evidence) is NOT granted membership by history…
+    const d1 = evaluateSuppression(canonicalWalletKey(SALVOR_V1), r, null);
+    expect(d1.suppressed).toBe(false);
+    expect(d1.ambiguousWithhold).toBe(false); // verified membership exists → no ambiguity
+    // …and never-inventory wallets stay outside (D6-OD-10 scoping).
+    const dh = evaluateSuppression(canonicalWalletKey(HOLDER), r, null);
+    expect(dh.suppressed).toBe(false);
+    expect(dh.ambiguousWithhold).toBe(false);
+  });
+
+  test("HISTORICAL approval evidence that cannot be retrieved fails closed as verification-unavailable (distinct from rejected)", async () => {
+    const { handler } = buildHistory({ odrUnavailable: true });
+    const r = await loadWith(handler, "f".repeat(64));
+    expect(r.status).toBe("unverifiable");
+    expect(r.reasonCode).toBe("verification-unavailable");
+    expect(r.historyComplete).toBeNull();
+    expect(r.historyFailure).toBeNull();
+    expect(r.members.size).toBe(0);
+  });
+
+  test("an intermediate DELETION commit is honestly skipped — no version to verify, history stays complete", async () => {
+    const { handler, digestV2 } = buildHistory({ deletionCommit: true });
+    const r = await loadWith(handler, digestV2);
+    expect(r.status).toBe("approved");
+    expect(r.historyComplete).toBe(true);
+    expect(r.historyFailure).toBeNull();
+    expect(r.approvedVersions.map((v) => v.version)).toEqual([2, 1]);
+    expect(r.members.has(canonicalWalletKey(SALVOR_V1)!)).toBe(true);
+    expect(r.members.has(canonicalWalletKey(SALVOR_V2)!)).toBe(true);
+  });
+});
+
+describe("D6-5 round 2: verified historical membership survives current failures (defect 2)", () => {
+  test("current approval REJECTED (digest mismatch) + cold instance: the verified rotation wallet is suppressed DIRECTLY from history — no cache involved", async () => {
+    const { handler } = buildHistory();
+    const r = await loadWith(handler, "f".repeat(64)); // current pin mismatch
+    expect(r.status).toBe("rejected");
+    expect(r.reasonCode).toBe("digest-mismatch");
+    expect(r.historyComplete).toBe(true);
+    // Defect 2 — suppression does NOT depend on the process-local cache:
+    const d = evaluateSuppression(canonicalWalletKey(SALVOR_V1), r, null);
+    expect(d.suppressed).toBe(true);
+    expect(d.reasonCode).toBe("inventory-controlled");
+    expect(d.basis).toBe("approved-history");
+    expect(d.note).toBe(SALVOR_SUPPRESSION_NOTE);
+    // The current version's rotation addition (v2) is ALSO verified history:
+    const d2 = evaluateSuppression(canonicalWalletKey(SALVOR_V2), r, null);
+    expect(d2.suppressed).toBe(true);
+    // Non-inventory wallets keep ordinary behavior (D6-OD-10 scoping):
+    const dh = evaluateSuppression(canonicalWalletKey(HOLDER), r, null);
+    expect(dh.suppressed).toBe(false);
+    expect(dh.ambiguousWithhold).toBe(false);
+  });
+
+  test("current approval UNAVAILABLE (source failure) + verified history: governed wallets stay suppressed, unmatched wallets unchanged", async () => {
+    const { handler } = buildHistory({ mainBlobFailure: true });
+    const r = await loadWith(handler, "f".repeat(64));
+    expect(r.status).toBe("unverifiable");
+    expect(r.reasonCode).toBe("verification-unavailable");
+    expect(r.historyComplete).toBe(true);
+    expect(r.members.has(canonicalWalletKey(SALVOR_V1)!)).toBe(true);
+    const d = evaluateSuppression(canonicalWalletKey(SALVOR_V1), r, null);
+    expect(d.suppressed).toBe(true);
+    expect(d.reasonCode).toBe("inventory-controlled");
+    expect(d.basis).toBe("approved-history");
+    const dh = evaluateSuppression(canonicalWalletKey(HOLDER), r, null);
+    expect(dh.suppressed).toBe(false);
+    expect(dh.ambiguousWithhold).toBe(false);
+  });
+
+  test("verifiable evidence for a wallet's membership is impossible AND no cache exists → ambiguity withheld (§14.1 item 4) — unchanged", () => {
+    // Covered by the existing no-known-good test above; asserted here for the
+    // round-2 contract: no verified membership of ANY kind ⇒ ambiguousWithhold.
+    const undeterminable: SuppressionInventoryLoadResult = {
+      status: "unverifiable",
+      reason: "source down",
+      reasonCode: "verification-unavailable",
+      approvedVersions: [],
+      currentVersion: null,
+      members: new Set(),
+      stale: null,
+      historyComplete: null,
+      historyFailure: null,
+      configSummary: null,
+      checkedAtUnixMs: 9,
+    };
+    const d = evaluateSuppression(canonicalWalletKey(HOLDER), undeterminable, null);
+    expect(d.ambiguousWithhold).toBe(true);
+    expect(d.reasonCode).toBe("inventory-unverifiable-no-known-good");
+  });
+});
+
+describe("D6-5 round 2: source-failure handling inside the loading boundary (defect 3)", () => {
+  test("a GENUINE missing blob on main (healthy source) is a rejection (inventory-absent) — not an exception, not 'unavailable'", async () => {
+    const { handler } = buildHistory({ mainBlobMissing: true });
+    const r = await loadWith(handler, "f".repeat(64));
+    expect(r.status).toBe("rejected");
+    expect(r.reasonCode).toBe("inventory-absent");
+    expect(r.historyComplete).toBe(true); // per-commit blobs verified fine
+    expect(r.members.size).toBe(2);
+  });
+
+  test("a TRANSIENT read failure on the current blob maps to unverifiable with the verified history preserved — never an escaped exception", async () => {
+    const { handler } = buildHistory({ mainBlobFailure: true });
+    const r = await loadWith(handler, "f".repeat(64));
+    expect(r.status).toBe("unverifiable");
+    expect(r.reasonCode).toBe("verification-unavailable");
+    expect(r.historyComplete).toBe(true);
+    expect(r.members.has(canonicalWalletKey(SALVOR_V1)!)).toBe(true);
+  });
+
+  test("a nonexistent repository is verification-unavailable (source problem), distinct from a missing file", async () => {
+    const { handler } = buildHistory({ repoNotFound: true });
+    const r = await loadWith(handler, "f".repeat(64));
+    expect(r.status).toBe("unverifiable");
+    expect(r.reasonCode).toBe("verification-unavailable");
+    expect(r.members.size).toBe(0);
   });
 });
 

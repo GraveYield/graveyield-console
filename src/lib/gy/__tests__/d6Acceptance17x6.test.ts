@@ -263,13 +263,20 @@ interface InventoryChainOptions {
   singleVersion?: boolean;
   /** The decision record names only the CURRENT version. */
   odrNamesCurrentOnly?: boolean;
+  /** v1's document scope does NOT match the configured environment (round 2, defect 1). */
+  v1ScopeMismatch?: boolean;
+  /** The main-ref blob is a genuine 404 (round 2, defect 3). */
+  mainBlobMissing?: boolean;
+  /** The main-ref blob endpoint answers 500 (round 2, defect 3). */
+  mainBlobFailure?: boolean;
 }
 
 function buildInventoryChain(opts: InventoryChainOptions = {}) {
+  const docV1Scope = { cluster: "devnet", pool_address: POOL, lp_mint: MINT, gravevault_program_id: VAULT_PROGRAM, expected_amm_program_id: AMM };
   const docV1 = {
     schema: INVENTORY_SCHEMA_ID,
     version: 1,
-    scope: { cluster: "devnet", pool_address: POOL, lp_mint: MINT, gravevault_program_id: VAULT_PROGRAM, expected_amm_program_id: AMM },
+    scope: opts.v1ScopeMismatch ? { ...docV1Scope, pool_address: pk(0x52).toBase58() } : docV1Scope,
     wallets: [
       { wallet: INVENTORY_WALLET.toBase58(), label: "salvor executor", role: "executor", added_in_version: 1 },
       { wallet: ROTATED_WALLET.toBase58(), label: "salvor executor (v1, rotated out)", role: "executor", added_in_version: 1 },
@@ -281,6 +288,7 @@ function buildInventoryChain(opts: InventoryChainOptions = {}) {
   const docV2 = {
     ...docV1,
     version: 2,
+    scope: docV1Scope,
     wallets: [
       { wallet: INVENTORY_WALLET.toBase58(), label: "salvor executor", role: "executor", added_in_version: 1 },
       { wallet: INVENTORY_NO_LEAF.toBase58(), label: "salvor subwallet", role: "subwallet", added_in_version: 1 },
@@ -328,7 +336,12 @@ function buildInventoryChain(opts: InventoryChainOptions = {}) {
     if (blob) {
       const ref = u.searchParams.get("ref");
       if (blob[1] === INV_REPO && decodeURIComponent(blob[2]) === INV_PATH) {
-        if (ref === "main" || ref === V2_SHA) return Response.json({ encoding: "base64", content: b64(docV2) });
+        if (ref === "main") {
+          if (opts.mainBlobMissing) return new Response(null, { status: 404 });
+          if (opts.mainBlobFailure) return new Response("source down", { status: 500 });
+          return Response.json({ encoding: "base64", content: b64(docV2) });
+        }
+        if (ref === V2_SHA) return Response.json({ encoding: "base64", content: b64(docV2) });
         if (ref === V1_SHA) return Response.json({ encoding: "base64", content: b64(docV1) });
         return null;
       }
@@ -546,7 +559,13 @@ describe("Finding 1 regression — approval verification, not digest matching (�
     installChainAccounts();
     const { body } = await callRoute(NON_INVENTORY_HOLDER);
     expect(body.salvorSuppression?.status).toBe("rejected");
-    expect(body.salvorSuppression?.reasonCode).toBe("commit-unsigned");
+    // Round 2, defect 1: the failing HISTORICAL version is never silently
+    // skipped — the load fails closed as history-incomplete, naming the
+    // rejected evidence.
+    expect(body.salvorSuppression?.reasonCode).toBe("history-incomplete");
+    expect(body.salvorSuppression?.historyComplete).toBe(false);
+    expect(body.salvorSuppression?.historyFailure?.code).toBe("commit-unsigned");
+    expect(body.salvorSuppression?.historyFailure?.kind).toBe("rejected");
     expect(body.salvorSuppression?.currentVersion).toBeNull();
     // Fail closed on ambiguity: NO verified known-good exists (the cache is
     // empty in this fresh scenario order), so the gated source withholds
@@ -569,7 +588,9 @@ describe("Finding 1 regression — approval verification, not digest matching (�
     installChainAccounts();
     const { body } = await callRoute(NON_INVENTORY_HOLDER);
     expect(body.salvorSuppression?.status).toBe("rejected");
-    expect(body.salvorSuppression?.reasonCode).toBe("approver-not-allowlisted");
+    expect(body.salvorSuppression?.reasonCode).toBe("history-incomplete");
+    expect(body.salvorSuppression?.historyFailure?.code).toBe("approver-not-allowlisted");
+    expect(body.salvorSuppression?.historyFailure?.kind).toBe("rejected");
     expect(body.wallet?.preparedClaim).toBeNull();
     expect(preparedClaimCount(body)).toBe(0);
   });
@@ -586,12 +607,13 @@ describe("Finding 1 regression — approval verification, not digest matching (�
       const path = u.pathname;
       const pulls = path.match(/^\/repos\/([^/]+(?:\/[^/]+)?)\/commits\/([0-9a-f]{40})\/pulls$/);
       if (pulls && pulls[1] === INV_REPO) {
-        return Response.json([{ number: 23 }]);
+        return Response.json([{ number: pulls[2] === V2_SHA ? 23 : 24 }]);
       }
       const reviews = path.match(/^\/repos\/([^/]+(?:\/[^/]+)?)\/pulls\/(\d+)\/reviews$/);
       if (reviews && reviews[1] === INV_REPO) {
+        const boundSha = reviews[2] === "23" ? V2_SHA : V1_SHA;
         return Response.json([
-          { id: 1, user: { login: OWNER_LOGIN }, state: "APPROVED", commit_id: V2_SHA, submitted_at: "2026-11-30T01:00:00Z" },
+          { id: 1, user: { login: OWNER_LOGIN }, state: "APPROVED", commit_id: boundSha, submitted_at: "2026-11-30T01:00:00Z" },
         ]);
       }
       return base(call);
@@ -607,6 +629,96 @@ describe("Finding 1 regression — approval verification, not digest matching (�
     expect(body.salvorSuppression?.currentVersion?.signatureVerified).toBe(true);
     expect(body.wallet?.preparedClaim).not.toBeNull(); // gate on, non-inventory holder
     expect(body.salvorSuppression?.suppressionApplied).toBe(false);
+  });
+});
+
+// ==================================== ROUND 2 REGRESSIONS (defects 1–3)
+
+describe("Round 2 regressions — historical verification, membership survival, source failures", () => {
+  test("defect 1: a scope-mismatched HISTORICAL version fails the load closed (history-incomplete); the verified prefix still governs its wallets", async () => {
+    configureRoute("on");
+    const inv = buildInventoryChain({ v1ScopeMismatch: true });
+    configureGovernance(inv.digestV2);
+    installFetch(networkHandler({ inventory: inv }));
+    installChainAccounts();
+    const { res, body } = await callRoute(ROTATED_WALLET);
+    expect(res.status).toBe(200); // no exception escapes the loading boundary
+    expect(body.salvorSuppression?.status).toBe("rejected");
+    expect(body.salvorSuppression?.reasonCode).toBe("history-incomplete");
+    expect(body.salvorSuppression?.historyComplete).toBe(false);
+    expect(body.salvorSuppression?.historyFailure?.code).toBe("identity-mismatch");
+    expect(body.salvorSuppression?.historyFailure?.kind).toBe("rejected");
+    expect(body.salvorSuppression?.currentVersion).toBeNull();
+    // The rejected v1 wallet is NOT granted membership by the failed evidence:
+    expect(body.salvorSuppression?.membershipWalletCount).toBe(3); // v2 only: INVENTORY_WALLET, INVENTORY_NO_LEAF, CLAIMED_HOLDER
+    // The verified-prefix wallets are STILL suppressed directly (defect 2):
+    const current = await callRoute(INVENTORY_WALLET);
+    expect(current.body.salvorSuppression?.suppressionApplied).toBe(true);
+    expect(current.body.salvorSuppression?.suppressionReasonCode).toBe("inventory-controlled");
+    expect(current.body.salvorSuppression?.suppressionBasis).toBe("approved-history");
+    expect(current.body.wallet?.preparedClaim).toBeNull();
+    // Non-inventory wallets keep ordinary behavior (D6-OD-10 scoping):
+    const holder = await callRoute(NON_INVENTORY_HOLDER);
+    expect(holder.body.salvorSuppression?.suppressionApplied).toBe(false);
+    expect(holder.body.wallet?.preparedClaim).not.toBeNull();
+    // The envelope survives client-side validation:
+    const rt = hydrateClaimsPayload(JSON.parse(JSON.stringify(body)), Date.now());
+    expect(rt?.salvorSuppression?.reasonCode).toBe("history-incomplete");
+  });
+
+  test("defect 3: a GENUINE missing blob on main is a rejection (inventory-absent) — the route still answers 200 and the verified history governs", async () => {
+    configureRoute("on");
+    const inv = buildInventoryChain({ mainBlobMissing: true });
+    configureGovernance(inv.digestV2);
+    installFetch(networkHandler({ inventory: inv }));
+    installChainAccounts();
+    const { res, body } = await callRoute(ROTATED_WALLET);
+    expect(res.status).toBe(200);
+    expect(body.salvorSuppression?.status).toBe("rejected");
+    expect(body.salvorSuppression?.reasonCode).toBe("inventory-absent");
+    expect(body.salvorSuppression?.historyComplete).toBe(true); // per-commit evidence verified
+    // Defect 2: the rotation wallet's verified v1 membership governs DIRECTLY:
+    expect(body.salvorSuppression?.suppressionApplied).toBe(true);
+    expect(body.salvorSuppression?.suppressionReasonCode).toBe("inventory-controlled");
+    expect(body.salvorSuppression?.suppressionBasis).toBe("approved-history");
+    expect(body.wallet?.preparedClaim).toBeNull();
+    expect(preparedClaimCount(body)).toBe(0);
+    const rt = hydrateClaimsPayload(JSON.parse(JSON.stringify(body)), Date.now());
+    expect(rt?.salvorSuppression?.status).toBe("rejected");
+  });
+
+  test("defect 3: a transient read failure maps to unverifiable INSIDE the boundary — 200 envelope, verified history governs, non-inventory unchanged", async () => {
+    configureRoute("on");
+    const inv = buildInventoryChain({ mainBlobFailure: true });
+    configureGovernance(inv.digestV2);
+    installFetch(networkHandler({ inventory: inv }));
+    installChainAccounts();
+    const governed = await callRoute(INVENTORY_WALLET);
+    expect(governed.res.status).toBe(200);
+    expect(governed.body.salvorSuppression?.status).toBe("unverifiable");
+    expect(governed.body.salvorSuppression?.reasonCode).toBe("verification-unavailable");
+    expect(governed.body.salvorSuppression?.historyComplete).toBe(true);
+    expect(governed.body.wallet?.preparedClaim).toBeNull();
+    expect(governed.body.salvorSuppression?.suppressionApplied).toBe(true);
+    expect(governed.body.salvorSuppression?.suppressionReasonCode).toBe("inventory-controlled");
+    const holder = await callRoute(NON_INVENTORY_HOLDER);
+    expect(holder.res.status).toBe(200);
+    expect(holder.body.salvorSuppression?.suppressionApplied).toBe(false);
+    expect(holder.body.wallet?.preparedClaim).not.toBeNull();
+    const rt = hydrateClaimsPayload(JSON.parse(JSON.stringify(governed.body)), Date.now());
+    expect(rt?.salvorSuppression?.status).toBe("unverifiable");
+  });
+
+  test("defect 3: a missing blob must NOT be misclassified as verification-unavailable (distinction preserved end-to-end)", async () => {
+    configureRoute("on");
+    const inv = buildInventoryChain({ mainBlobMissing: true });
+    configureGovernance(inv.digestV2);
+    installFetch(networkHandler({ inventory: inv }));
+    installChainAccounts();
+    const { body } = await callRoute(NON_INVENTORY_HOLDER);
+    expect(body.salvorSuppression?.reasonCode).toBe("inventory-absent");
+    expect(body.salvorSuppression?.reasonCode).not.toBe("verification-unavailable");
+    expect(body.salvorSuppression?.historyFailure).toBeNull();
   });
 });
 
@@ -768,11 +880,15 @@ describe("D6-A-6.4 — gate ON, inventory invalid/unapproved (fail closed, D6-OD
     expect(inv2.body.salvorSuppression?.status).toBe("rejected");
     expect(inv2.body.salvorSuppression?.reasonCode).toBe("digest-mismatch");
     expect(inv2.body.wallet?.preparedClaim).toBeNull();
+    // Round 2, defect 2: the wallet's membership is VERIFIED history from
+    // THIS load — suppressed directly (approved-history basis), stronger
+    // than the last-known-good fallback.
     expect(inv2.body.wallet?.amountNote).toBe(
-      `${SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE} Expected pro-rata amount (normative on-chain formula). The final amount is determined on-chain at claim time.`,
+      `${SALVOR_SUPPRESSION_NOTE} Expected pro-rata amount (normative on-chain formula). The final amount is determined on-chain at claim time.`,
     );
-    expect(inv2.body.salvorSuppression?.suppressionReasonCode).toBe("inventory-undeterminable-lkg-match");
-    expect(inv2.body.salvorSuppression?.suppressionBasis).toBe("last-known-good");
+    expect(inv2.body.salvorSuppression?.suppressionReasonCode).toBe("inventory-controlled");
+    expect(inv2.body.salvorSuppression?.suppressionBasis).toBe("approved-history");
+    expect(inv2.body.salvorSuppression?.historyComplete).toBe(true);
     expect(inv2.body.salvorSuppression?.lastKnownGoodSource).toBe("verified-history");
     // A non-inventory holder is NOT suppressed by the last-known-good rule:
     // ordinary behavior is unchanged (§14.1 item 5) — it still receives its
@@ -809,28 +925,38 @@ describe("D6-A-6.4 — gate ON, inventory invalid/unapproved (fail closed, D6-OD
     installChainAccounts();
     const { body } = await callRoute(INVENTORY_WALLET);
     expect(body.salvorSuppression?.status).toBe("rejected");
-    expect(body.salvorSuppression?.reasonCode).toBe("touches-outside-config-d6");
+    expect(body.salvorSuppression?.reasonCode).toBe("history-incomplete");
+    expect(body.salvorSuppression?.historyComplete).toBe(false);
+    expect(body.salvorSuppression?.historyFailure?.code).toBe("touches-outside-config-d6");
+    expect(body.salvorSuppression?.historyFailure?.kind).toBe("rejected");
     expect(body.wallet?.preparedClaim).toBeNull();
   });
 
 
-  test("a decision record that does NOT name the version is rejected (approval-reference-unresolved)", async () => {
+  test("a decision record naming ONLY the current version fails the history closed (approval-reference-unresolved) — prior evidence is never silently skipped", async () => {
     configureRoute("on");
+    // Round 2, defect 1: the ODR names only v2. v1's approval evidence is
+    // therefore UNVERIFIABLE AS RECORDED — the historical version fails
+    // closed (approval-reference-unresolved) instead of being silently
+    // skipped, and the load can no longer report an approved status.
     const inv = buildInventoryChain({ odrNamesCurrentOnly: true });
-    // The CURRENT version (v2) is named; but v1's record resolution for the
-    // HISTORY must fail — build the mismatch on the current version instead:
-    // pin a document whose approval_reference names a version the record does
-    // not carry is the odrNamesCurrentOnly=false variant; here we assert the
-    // happy path still verifies BOTH versions, and separately that the
-    // history enumeration recovers v1 (finding 2). The unresolved-reference
-    // rejection is exercised unit-side (ownerCommit battery).
     configureGovernance(inv.digestV2);
     installFetch(networkHandler({ inventory: inv }));
     installChainAccounts();
     const { body } = await callRoute(INVENTORY_WALLET);
-    expect(body.salvorSuppression?.status).toBe("approved");
+    expect(body.salvorSuppression?.status).toBe("rejected");
+    expect(body.salvorSuppression?.reasonCode).toBe("history-incomplete");
+    expect(body.salvorSuppression?.historyComplete).toBe(false);
+    expect(body.salvorSuppression?.historyFailure?.code).toBe("approval-reference-unresolved");
+    expect(body.salvorSuppression?.historyFailure?.kind).toBe("rejected");
+    expect(body.salvorSuppression?.currentVersion).toBeNull();
+    // The verified PREFIX (v2) is preserved and its wallets still governed:
     expect(body.salvorSuppression?.approvedVersionCount).toBe(1);
+    expect(body.salvorSuppression?.suppressionApplied).toBe(true);
+    expect(body.salvorSuppression?.suppressionReasonCode).toBe("inventory-controlled");
+    expect(body.wallet?.preparedClaim).toBeNull();
   });
+
 
   test("an unreadable verification source fails closed (unverifiable) with the reason surfaced", async () => {
     configureRoute("on");
