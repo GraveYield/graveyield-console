@@ -62,6 +62,14 @@ export interface D6ArtifactReconciliation {
    * digest (disclosed on the alert, never guessed).
    */
   artifactSha256?: string | null;
+  /**
+   * D6-5 remediation (review finding 3, §14.2): the stable-pointer VERSIONED
+   * TAG the artifact resolved through — the pointer identity the §14.2
+   * display requires next to the digest and the D5-gate status. Null when
+   * the source is not the stable-pointer topology (direct path/url sources
+   * have no pointer tag — honest "not applicable", never guessed).
+   */
+  artifactPointerTag?: string | null;
 }
 
 /**
@@ -343,5 +351,20 @@ export async function evaluateArtifactReconciliation(
   // Same-shot freshness re-evaluation with the transport's own rule (clock
   // only moves forward — this can downgrade, never upgrade).
   const payload = effectiveClaimsState(resolution.payload, input.claimsDeps.nowMs);
-  return await d6ReconciliationFromTransport(payload, resolution.artifact, input, resolution.artifactSha256 ?? null);
+  const reconciliation = await d6ReconciliationFromTransport(
+    payload,
+    resolution.artifact,
+    input,
+    resolution.artifactSha256 ?? null,
+  );
+  // D6-5 (§14.2): the stable-pointer tag rides on the SOURCE URI the resolver
+  // served ("repo@versionedTag") — carried through verbatim, never guessed.
+  return { ...reconciliation, artifactPointerTag: pointerTagFromSource(payload.source) };
+}
+
+/** D6-5 (§14.2): the versioned tag of a stable-pointer source URI, else null. */
+export function pointerTagFromSource(source: { kind: string; uri: string | null }): string | null {
+  if (source.kind !== "stable-pointer" || source.uri === null) return null;
+  const at = source.uri.lastIndexOf("@");
+  return at === -1 ? null : source.uri.slice(at + 1);
 }

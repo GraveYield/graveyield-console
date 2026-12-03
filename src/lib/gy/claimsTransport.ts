@@ -126,6 +126,86 @@ export interface ClaimsTransportPayload extends ClaimsTransport {
   distribution: DistributionPublic | null;
   onchain: ClaimsOnchain | null;
   wallet: WalletClaimViewPayload | null;
+  /**
+   * D6-5 (§14.1): the machine-readable Salvor suppression state — what
+   * inventory was loaded, whether the queried wallet was suppressed, and on
+   * what basis. OPTIONAL in the type (resolver-built payloads predate the
+   * route composition) but the route ALWAYS includes it; the client
+   * validator treats undefined/null as null. Fail-closed validation below;
+   * an object that claims a state it does not carry rejects the WHOLE
+   * payload.
+   */
+  salvorSuppression?: SalvorSuppressionPayloadShape | null;
+}
+
+/**
+ * D6-5 — the suppression state object served by the claims route
+ * (mirrors d6/suppression.SalvorSuppressionPayload). Validated strictly on
+ * hydration: an object that claims a state it does not carry rejects the
+ * WHOLE payload (fail-closed, same discipline as every other half).
+ */
+export interface SalvorSuppressionPayloadShape {
+  status: "approved" | "rejected" | "missing" | "unverifiable";
+  reason: string | null;
+  /** D6-0 rejection taxonomy code (null when approved / missing). */
+  reasonCode:
+    | "inventory-absent"
+    | "inventory-invalid"
+    | "allowlist-absent"
+    | "commit-not-found"
+    | "touches-outside-config-d6"
+    | "commit-unsigned"
+    | "approver-not-allowlisted"
+    | "approval-reference-unresolved"
+    | "digest-mismatch"
+    | "identity-mismatch"
+    | "inventory-stale-halt"
+    | "commit-timestamp-invalid"
+    | "history-incomplete"
+    | "verification-unavailable"
+    | null;
+  /** §7.2 approval evidence — the newest verified version (approved loads only). */
+  currentVersion: {
+    inventoryId: string;
+    version: number;
+    commitSha: string;
+    approverLogin: string;
+    signatureVerified: boolean;
+    approvalReference: string;
+    verifiedAt: string;
+  } | null;
+  approvedVersionCount: number | null;
+  membershipWalletCount: number | null;
+  /** D6-5 defect 1: history completeness — false when a version failed, null when unverifiable. */
+  historyComplete: boolean | null;
+  historyFailure: {
+    commitSha: string;
+    kind: "rejected" | "unavailable";
+    code: string;
+    message: string;
+  } | null;
+  stale: boolean | null;
+  configSummary: {
+    repo: string;
+    path: string;
+    decisionRecordRepo: string;
+    freshnessDays: number;
+    stalePolicy: "warn" | "halt";
+    allowlistSize: number;
+  } | null;
+  lastKnownGoodInventoryId: string | null;
+  lastKnownGoodCheckedAtUnixMs: number | null;
+  /** Where the fallback set came from — never presented as durable history. */
+  lastKnownGoodSource: "verified-history" | "process-cache" | null;
+  checkedAtUnixMs: number;
+  suppressionApplied: boolean;
+  suppressionReasonCode:
+    | "inventory-controlled"
+    | "inventory-undeterminable-lkg-match"
+    | "inventory-unverifiable-no-known-good"
+    | "inventory-history-incomplete-unresolved"
+    | null;
+  suppressionBasis: "approved-history" | "last-known-good" | null;
 }
 
 /** Honest data-state mapping — single source of truth for UI badges. */
@@ -300,8 +380,284 @@ function validateDistribution(d: unknown): DistributionPublic {
   };
 }
 
-function validateWalletClaim(w: unknown): WalletClaimViewPayload {
-  if (!isObj(w)) throw new Error("wallet must be an object");
+/**
+ * D6-5 — strict client-side validation of the route's `salvorSuppression`
+ * state. Honesty invariants (remediation edition): `suppressionApplied: true`
+ * REQUIRES a machine reason code and a basis; an approved inventory REQUIRES
+ * the §7.2 approval evidence (newest verified version with approver + commit
+ * + signature result + decision reference); an "applied" suppression while
+ * `status === "missing"` is dishonest (no configured governance ⇒ no
+ * suppression scope, §8.6 Case C); and an approval record MUST carry a
+ * verified-signature or owner-review approver — a digest alone is never
+ * approval (§7.2). Any violation rejects the WHOLE payload (fail-closed,
+ * like every other half).
+ */
+function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
+  if (!isObj(v)) throw new Error("salvorSuppression must be an object");
+  const STATUSES = ["approved", "rejected", "missing", "unverifiable"] as const;
+  if (typeof v.status !== "string" || !STATUSES.includes(v.status as "approved")) {
+    throw new Error("salvorSuppression.status invalid");
+  }
+  const status = v.status as SalvorSuppressionPayloadShape["status"];
+  const reason = v.reason === null ? null : optStr(v.reason);
+  if (reason === undefined) throw new Error("salvorSuppression.reason must be null or a string");
+  const REJECTION_CODES = [
+    "inventory-absent",
+    "inventory-invalid",
+    "allowlist-absent",
+    "commit-not-found",
+    "touches-outside-config-d6",
+    "commit-unsigned",
+    "approver-not-allowlisted",
+    "approval-reference-unresolved",
+    "digest-mismatch",
+    "identity-mismatch",
+    "inventory-stale-halt",
+    "commit-timestamp-invalid",
+    "history-incomplete",
+    "verification-unavailable",
+  ] as const;
+  const reasonCode =
+    v.reasonCode === null || v.reasonCode === undefined
+      ? null
+      : (v.reasonCode as SalvorSuppressionPayloadShape["reasonCode"]);
+  if (reasonCode !== null && !REJECTION_CODES.includes(reasonCode)) {
+    throw new Error("salvorSuppression.reasonCode invalid");
+  }
+  // §7.2 approval evidence: the newest verified version record (its
+  // approver is an OWNER account — D6-OD-14 — with the signature result
+  // disclosed; a digest-only record can never validate).
+  let currentVersion: SalvorSuppressionPayloadShape["currentVersion"] = null;
+  if (v.currentVersion !== null && v.currentVersion !== undefined) {
+    if (!isObj(v.currentVersion)) throw new Error("salvorSuppression.currentVersion must be an object or null");
+    const cv = v.currentVersion as Record<string, unknown>;
+    const inventoryId = optStr(cv.inventoryId);
+    const commitSha = optStr(cv.commitSha);
+    const approverLogin = optStr(cv.approverLogin);
+    const approvalReference = optStr(cv.approvalReference);
+    const verifiedAt = optStr(cv.verifiedAt);
+    const version = optFinite(cv.version);
+    if (
+      inventoryId === null ||
+      inventoryId.length !== 64 ||
+      commitSha === null ||
+      approverLogin === null ||
+      approvalReference === null ||
+      verifiedAt === null ||
+      version === null ||
+      typeof cv.signatureVerified !== "boolean"
+    ) {
+      throw new Error("salvorSuppression.currentVersion evidence incomplete — approval cannot be claimed");
+    }
+    currentVersion = {
+      inventoryId,
+      version,
+      commitSha,
+      approverLogin,
+      signatureVerified: cv.signatureVerified,
+      approvalReference,
+      verifiedAt,
+    };
+  }
+  if (status === "approved") {
+    if (currentVersion === null) {
+      throw new Error("an approved inventory MUST carry its §7.2 approval record (approver + commit + decision reference)");
+    }
+    // NOTE: `signatureVerified: false` is a legitimate approval posture —
+    // D6-0 §7.2 item 2 path (b) approves through an exact-commit-bound
+    // owner REVIEW (the commit itself may be unsigned). The record
+    // discloses the mechanism; the loader verified it server-side.
+  } else if (currentVersion !== null) {
+    throw new Error("a non-approved inventory must NOT claim a current approved version");
+  }
+  if ((status === "unverifiable" || status === "rejected") && reason === null) {
+    throw new Error(`a ${status} inventory must carry its honest reason`);
+  }
+  const approvedVersionCount =
+    v.approvedVersionCount === null || v.approvedVersionCount === undefined
+      ? null
+      : optFinite(v.approvedVersionCount);
+  if (approvedVersionCount === undefined) throw new Error("salvorSuppression.approvedVersionCount invalid");
+  const membershipWalletCount =
+    v.membershipWalletCount === null || v.membershipWalletCount === undefined
+      ? null
+      : optFinite(v.membershipWalletCount);
+  if (membershipWalletCount === undefined) throw new Error("salvorSuppression.membershipWalletCount invalid");
+  // D6-5 (review round 2, defect 1): history completeness is disclosed, and
+  // an INCOMPLETE history must never ride with an approved current version.
+  const historyComplete = v.historyComplete === null || v.historyComplete === undefined ? null : v.historyComplete;
+  if (historyComplete !== null && typeof historyComplete !== "boolean") {
+    throw new Error("salvorSuppression.historyComplete must be a boolean or null");
+  }
+  let historyFailure: SalvorSuppressionPayloadShape["historyFailure"] = null;
+  if (v.historyFailure !== null && v.historyFailure !== undefined) {
+    if (!isObj(v.historyFailure)) throw new Error("salvorSuppression.historyFailure must be an object or null");
+    const hf = v.historyFailure as Record<string, unknown>;
+    const commitSha = optStr(hf.commitSha);
+    const code = optStr(hf.code);
+    const message = optStr(hf.message);
+    if (commitSha === null || code === null || message === null || (hf.kind !== "rejected" && hf.kind !== "unavailable")) {
+      throw new Error("salvorSuppression.historyFailure evidence incomplete");
+    }
+    historyFailure = { commitSha, kind: hf.kind, code, message };
+  }
+  if (historyFailure !== null && historyComplete !== false) {
+    throw new Error("a history failure REQUIRES historyComplete === false (an incomplete history is never verified)");
+  }
+  if (status === "approved" && historyComplete !== true) {
+    throw new Error("an approved inventory requires a COMPLETE verified history (historyComplete === true)");
+  }
+  if (status === "unverifiable" && historyComplete !== null && historyComplete !== true && historyFailure !== null) {
+    throw new Error("an unverifiable load must not carry a rejected-history failure (distinction preserved)");
+  }
+  const stale = v.stale === null || v.stale === undefined ? null : v.stale;
+  if (stale !== null && typeof stale !== "boolean") throw new Error("salvorSuppression.stale must be a boolean or null");
+  let configSummary: SalvorSuppressionPayloadShape["configSummary"] = null;
+  if (v.configSummary !== null && v.configSummary !== undefined) {
+    if (!isObj(v.configSummary)) throw new Error("salvorSuppression.configSummary must be an object or null");
+    const cs = v.configSummary as Record<string, unknown>;
+    const repo = optStr(cs.repo);
+    const path = optStr(cs.path);
+    const decisionRecordRepo = optStr(cs.decisionRecordRepo);
+    const freshnessDays = optFinite(cs.freshnessDays);
+    if (
+      repo === null ||
+      path === null ||
+      decisionRecordRepo === null ||
+      freshnessDays === null ||
+      (cs.stalePolicy !== "warn" && cs.stalePolicy !== "halt") ||
+      typeof cs.allowlistSize !== "number"
+    ) {
+      throw new Error("salvorSuppression.configSummary incomplete");
+    }
+    configSummary = {
+      repo,
+      path,
+      decisionRecordRepo,
+      freshnessDays,
+      stalePolicy: cs.stalePolicy,
+      allowlistSize: cs.allowlistSize,
+    };
+  }
+  const lkgId = v.lastKnownGoodInventoryId === null ? null : optStr(v.lastKnownGoodInventoryId);
+  if (lkgId === undefined) throw new Error("salvorSuppression.lastKnownGoodInventoryId must be null or a string");
+  const lkgAt =
+    v.lastKnownGoodCheckedAtUnixMs === null || v.lastKnownGoodCheckedAtUnixMs === undefined
+      ? null
+      : optFinite(v.lastKnownGoodCheckedAtUnixMs);
+  if (lkgAt === undefined) throw new Error("salvorSuppression.lastKnownGoodCheckedAtUnixMs invalid");
+  const LKG_SOURCES = ["verified-history", "process-cache"] as const;
+  const lkgSource =
+    v.lastKnownGoodSource === null || v.lastKnownGoodSource === undefined
+      ? null
+      : (v.lastKnownGoodSource as SalvorSuppressionPayloadShape["lastKnownGoodSource"]);
+  if (lkgSource !== null && !LKG_SOURCES.includes(lkgSource)) {
+    throw new Error("salvorSuppression.lastKnownGoodSource invalid");
+  }
+  if (lkgSource === "verified-history" && lkgAt === null) {
+    throw new Error("a verified-history fallback cache must carry its verification stamp");
+  }
+  const checkedAtUnixMs = optFinite(v.checkedAtUnixMs);
+  if (checkedAtUnixMs === null || checkedAtUnixMs <= 0) {
+    throw new Error("salvorSuppression.checkedAtUnixMs must be a positive unix ms");
+  }
+  if (typeof v.suppressionApplied !== "boolean") throw new Error("salvorSuppression.suppressionApplied must be a boolean");
+  const REASONS = [
+    "inventory-controlled",
+    "inventory-undeterminable-lkg-match",
+    "inventory-unverifiable-no-known-good",
+    "inventory-history-incomplete-unresolved",
+  ] as const;
+  const suppressionReasonCode =
+    v.suppressionReasonCode === null
+      ? null
+      : (v.suppressionReasonCode as SalvorSuppressionPayloadShape["suppressionReasonCode"]);
+  if (suppressionReasonCode !== null && !REASONS.includes(suppressionReasonCode)) {
+    throw new Error("salvorSuppression.suppressionReasonCode invalid");
+  }
+  const BASIS = ["approved-history", "last-known-good"] as const;
+  const suppressionBasis =
+    v.suppressionBasis === null
+      ? null
+      : (v.suppressionBasis as SalvorSuppressionPayloadShape["suppressionBasis"]);
+  if (suppressionBasis !== null && !BASIS.includes(suppressionBasis)) {
+    throw new Error("salvorSuppression.suppressionBasis invalid");
+  }
+  if (v.suppressionApplied !== (suppressionReasonCode !== null)) {
+    throw new Error("salvorSuppression honesty violation: applied ⇔ a machine reason code exists");
+  }
+  if (
+    suppressionReasonCode !== null &&
+    suppressionReasonCode !== "inventory-unverifiable-no-known-good" &&
+    suppressionReasonCode !== "inventory-history-incomplete-unresolved"
+  ) {
+    if (v.suppressionApplied !== (suppressionBasis !== null)) {
+      throw new Error("salvorSuppression honesty violation: applied ⇔ a basis exists");
+    }
+  }
+  if (
+    suppressionReasonCode === "inventory-controlled" &&
+    status !== "approved" &&
+    !(
+      (status === "rejected" || status === "unverifiable") &&
+      (membershipWalletCount ?? 0) > 0 &&
+      (approvedVersionCount ?? 0) > 0
+    )
+  ) {
+    throw new Error(
+      "inventory-controlled suppression requires an approved load OR verified approved-version membership from this load (defect 2: durable history, not cache-only)",
+    );
+  }
+  if (
+    suppressionReasonCode === "inventory-undeterminable-lkg-match" &&
+    (status === "approved" || status === "missing")
+  ) {
+    throw new Error("last-known-good suppression requires an UNDETERMINABLE inventory status (D6-OD-10)");
+  }
+  if (suppressionReasonCode === "inventory-unverifiable-no-known-good" && (status === "approved" || status === "missing")) {
+    throw new Error("ambiguous-wallet withholding requires an undeterminable inventory status (§14.1 item 4)");
+  }
+  // Review round 3 (blocking finding): unresolved-membership withholding is
+  // ONLY meaningful under an INCOMPLETE verified history — with a complete
+  // history, unmatched wallets are established non-members (§8.6 Case C) and
+  // must NOT be withheld.
+  if (suppressionReasonCode === "inventory-history-incomplete-unresolved") {
+    if (status === "approved" || status === "missing") {
+      throw new Error("unresolved-membership withholding requires an undeterminable inventory status (§14.1 item 4)");
+    }
+    if (historyComplete !== false) {
+      throw new Error(
+        "unresolved-membership withholding requires historyComplete === false (a complete history establishes non-membership)",
+      );
+    }
+  }
+  if (suppressionReasonCode === "inventory-unverifiable-no-known-good" && historyComplete === false) {
+    throw new Error(
+      "no-known-good withholding must not be reported when the history is INCOMPLETE (use inventory-history-incomplete-unresolved)",
+    );
+  }
+  return {
+    status,
+    reason,
+    reasonCode,
+    currentVersion,
+    approvedVersionCount,
+    membershipWalletCount,
+    historyComplete,
+    historyFailure,
+    stale,
+    configSummary,
+    lastKnownGoodInventoryId: lkgId,
+    lastKnownGoodCheckedAtUnixMs: lkgAt,
+    lastKnownGoodSource: lkgSource,
+    checkedAtUnixMs,
+    suppressionApplied: v.suppressionApplied,
+    suppressionReasonCode,
+    suppressionBasis,
+  };
+}
+
+function validateWalletClaim(w: unknown): WalletClaimViewPayload {  if (!isObj(w)) throw new Error("wallet must be an object");
   if (typeof w.wallet !== "string" || w.wallet.length < 32) throw new Error("wallet.wallet invalid");
   if (typeof w.poolAddress !== "string") throw new Error("wallet.poolAddress must be a string (may be empty)");
   if (w.claimRecordPda !== null && w.claimRecordPda !== undefined && typeof w.claimRecordPda !== "string") {
@@ -501,6 +857,10 @@ function hydrateClaimsPayloadInner(json: unknown, nowMs: number): ClaimsTranspor
   // (live RPC), so they may still ride along. Either half being
   // present-but-invalid poisons the whole envelope (fail-closed — a
   // half-broken payload is not data).
+  // D6-5: the suppression state is validated in BOTH paths — it is an
+  // independent data plane too (an inventory verdict rides even when the
+  // artifact is missing/corrupt).
+  const salvorSuppression = validateOptStrict(json.salvorSuppression, validateSalvorSuppression);
   if (artifactState === "missing" || artifactState === "corrupt") {
     if (json.distribution !== null && json.distribution !== undefined) throw new Error("payload rejected by the client-side gate");
     const mcWallet = validateOptStrict(json.wallet, validateWalletClaim);
@@ -517,6 +877,7 @@ function hydrateClaimsPayloadInner(json: unknown, nowMs: number): ClaimsTranspor
       distribution: null,
       onchain: validateOptStrict(json.onchain, validateOnchain),
       wallet: mcWallet,
+      salvorSuppression,
     };
   }
 
@@ -546,6 +907,7 @@ function hydrateClaimsPayloadInner(json: unknown, nowMs: number): ClaimsTranspor
     distribution,
     onchain: validateOptStrict(json.onchain, validateOnchain),
     wallet,
+    salvorSuppression,
   };
 }
 

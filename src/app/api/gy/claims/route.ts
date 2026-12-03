@@ -25,8 +25,21 @@
 // preparedClaim = null with the gate note; the artifact itself still
 // resolves, verifies and displays. The gate is read from the server
 // environment on every request; nothing in the request or the client can
-// open it. Server-side Salvor suppression is a later stage (D6-5); until it
-// is deployed and accepted, this gate is what holds claim preparation off.
+// open it.
+//
+// SALVOR SUPPRESSION (D6-5, GY-D6-SPEC-002 v1.16-draft §14.1): server-side
+// enforcement, NOT UI hiding. On every request the route loads the approved
+// Salvor inventory by digest (§7.4 fail-closed rules) and, for the queried
+// wallet, strips `preparedClaim` when the wallet is inventory-controlled —
+// with the exact §14.1 note that this is a Console-side control, not on-chain
+// enforcement. Suppression composes with the gate strip (both apply) and is
+// effective REGARDLESS of the gate state. Fail closed (§14.1 item 4,
+// D6-OD-10): when inventory status is undeterminable, wallets matched by the
+// last known-good approved digest are still suppressed, with the reason
+// surfaced; a prepared instruction is never served for an ambiguous wallet.
+// When no inventory is configured, no suppression scope exists (§8.6 Case C)
+// and wallet behavior is unchanged. A detected claim is never hidden by any
+// of this: suppression touches ONLY `preparedClaim`/`amountNote`.
 //
 // The route NEVER caches (force-dynamic + no-store), NEVER polls upstream on
 // its own, NEVER writes artifacts, and NEVER serves an artifact that failed
@@ -40,7 +53,16 @@ import {
   enforceActionableClaimsSourcePolicy,
   isClaimsActionabilityGateInvalid,
   resolveClaimsSource,
+  CLAIMS_ACTIONABILITY_GATE_NOTE,
 } from "@/lib/gy/claimsSource";
+import {
+  applySalvorSuppressionToView,
+  canonicalWalletKey,
+  evaluateSuppression,
+  loadSuppressionInventory,
+  type LastKnownGoodMembership,
+  type SalvorSuppressionPayload,
+} from "@/lib/gy/d6/suppression";
 import {
   canonicalQueryWallet,
   walletClaimView,
@@ -56,6 +78,16 @@ import { PROGRAM_IDS } from "@/lib/gy/data";
 // fresh check. Each request is a real evaluation of the configured source.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+// D6-5 (§14.1 item 4, D6-OD-10): the LAST KNOWN-GOOD verified membership,
+// held at module scope per server instance as a disclosed FALLBACK for
+// transient verification-source unavailability ONLY. The durable, auditable
+// source of approved-version membership is the OWNER'S VERIFIED REPOSITORY
+// HISTORY (§7.2 item 5 / §8.6 Cases A/B — read fresh by the loader on every
+// request); this cache is never presented as durable history (the payload
+// discloses lastKnownGoodSource). Produced ONLY by an approved load; any
+// load failure leaves it intact.
+let lastKnownGoodSuppressionInventory: LastKnownGoodMembership | null = null;
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -78,6 +110,79 @@ export async function GET(request: Request): Promise<Response> {
   if (isClaimsActionabilityGateInvalid(actionabilityGate)) {
     console.warn(
       "[gy/claims] GY_CLAIMS_ACTIONABILITY_GATE is neither \"on\" nor \"off\" — failing closed to off (stable-pointer claim preparation is disabled).",
+    );
+  }
+
+  // D6-5 (§14.1 item 1 + §7.2 — the finding-1 remediation): the approved
+  // Salvor inventory is verified on EVERY request by the authoritative D6-0
+  // owner-commit procedure (signature + D6-OD-14 allowlist or exact-bound
+  // owner review, config/d6/ paths, resolvable decision record, digest pin,
+  // scope binding, freshness). A matching digest alone is NEVER approval.
+  // The verified approved-version HISTORY (current + prior versions, §8.6
+  // Cases A/B) supplies the suppression scope; an approved load refreshes
+  // the disclosed last-known-good fallback cache, every other status leaves
+  // it intact.
+  let suppressionLoad: Awaited<ReturnType<typeof loadSuppressionInventory>>;
+  try {
+    suppressionLoad = await loadSuppressionInventory({
+      GY_D6_APPROVER_ALLOWLIST: process.env.GY_D6_APPROVER_ALLOWLIST ?? null,
+      GY_D6_INVENTORY_DIGEST: process.env.GY_D6_INVENTORY_DIGEST ?? null,
+      GY_D6_INVENTORY_GITHUB_REPO: process.env.GY_D6_INVENTORY_GITHUB_REPO ?? null,
+      GY_D6_INVENTORY_PATH: process.env.GY_D6_INVENTORY_PATH ?? null,
+      GY_D6_INVENTORY_DECISION_RECORD_REPO: process.env.GY_D6_INVENTORY_DECISION_RECORD_REPO ?? null,
+      GY_D6_INVENTORY_FRESHNESS_DAYS: process.env.GY_D6_INVENTORY_FRESHNESS_DAYS ?? null,
+      GY_D6_INVENTORY_STALE_POLICY: process.env.GY_D6_INVENTORY_STALE_POLICY ?? null,
+      GY_D6_INVENTORY_SCOPE_CLUSTER: process.env.GY_D6_INVENTORY_SCOPE_CLUSTER ?? null,
+      GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: process.env.GY_D6_INVENTORY_SCOPE_POOL_ADDRESS ?? null,
+      GY_D6_INVENTORY_SCOPE_LP_MINT: process.env.GY_D6_INVENTORY_SCOPE_LP_MINT ?? null,
+      GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID ?? null,
+      GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID ?? null,
+      GY_D6_INVENTORY_GITHUB_TOKEN: process.env.GY_D6_INVENTORY_GITHUB_TOKEN ?? null,
+    }, { nowMs: Date.now(), fetchImpl: fetch });
+  } catch (e) {
+    // D6-5 (review round 2, defect 3): a suppressed exception here would
+    // escape as an unhandled route failure (HTTP 500) — forbidden. Fail
+    // closed INSIDE the approval/loading boundary: the diagnostic state is
+    // `unverifiable` with no verified membership, the ordinary claims
+    // envelope still renders, and the decision falls through to the
+    // last-known-good / ambiguity rules below.
+    console.error(
+      `[gy/claims] suppression inventory load threw unexpectedly (fail closed, unverifiable): ${e instanceof Error ? e.message : String(e)}`,
+    );
+    suppressionLoad = {
+      status: "unverifiable",
+      reason: `inventory verification failed unexpectedly (${e instanceof Error ? e.message.slice(0, 200) : String(e)}) — inventory status is undeterminable; fail closed (§7.2, D6-OD-10)`,
+      reasonCode: "verification-unavailable",
+      approvedVersions: [],
+      currentVersion: null,
+      members: new Set(),
+      stale: null,
+      historyComplete: null,
+      historyFailure: null,
+      configSummary: null,
+      checkedAtUnixMs: Date.now(),
+    };
+  }
+  if (suppressionLoad.status === "approved") {
+    // A verified approved load IS the durable evidence — the cache records
+    // it with source "verified-history".
+    lastKnownGoodSuppressionInventory =
+      suppressionLoad.members.size > 0
+        ? {
+            members: suppressionLoad.members,
+            checkedAtUnixMs: suppressionLoad.checkedAtUnixMs,
+            source: "verified-history",
+          }
+        : lastKnownGoodSuppressionInventory;
+  }
+  const suppressionDecision = evaluateSuppression(
+    wallet !== null ? canonicalWalletKey(wallet) : null,
+    suppressionLoad,
+    lastKnownGoodSuppressionInventory,
+  );
+  if (suppressionDecision.suppressed || suppressionDecision.ambiguousWithhold) {
+    console.warn(
+      `[gy/claims] Salvor suppression applied (${suppressionDecision.reasonCode}, basis ${suppressionDecision.basis ?? "ambiguous-withhold"}) — preparedClaim stripped for the queried wallet (Console-side control, not on-chain enforcement).`,
     );
   }
 
@@ -202,6 +307,52 @@ export async function GET(request: Request): Promise<Response> {
     console.error(`[gy/claims] corrupt artifact (${resolution.payload.reasonCode}): ${resolution.payload.reason}`);
   }
 
-  const payload = { ...resolution.payload, onchain, wallet: walletView };
+  // D6-5 (§14.1 item 2): suppression composes with the source-kind strip —
+  // applied AFTER the gate policy, effective regardless of the gate state.
+  // When the gate ALSO stripped this view, both honest notes ride. A
+  // detected claim is never hidden: only `preparedClaim`/`amountNote` change.
+  let suppressionActuallyApplied = false;
+  if (walletView !== null) {
+    const carriedPreparedClaim = walletView.preparedClaim !== null;
+    const gateStripped =
+      walletView.preparedClaim === null && walletView.amountNote === CLAIMS_ACTIONABILITY_GATE_NOTE;
+    walletView = applySalvorSuppressionToView(
+      walletView,
+      suppressionDecision,
+      gateStripped ? CLAIMS_ACTIONABILITY_GATE_NOTE : null,
+    );
+    suppressionActuallyApplied =
+      suppressionDecision.suppressed ||
+      (suppressionDecision.ambiguousWithhold && carriedPreparedClaim && walletView.preparedClaim === null);
+  }
+
+  // D6-5: the machine-readable suppression state — what was verified, from
+  // where, whether the queried wallet was suppressed, and on what basis
+  // (§8.5 machine reasons; §14.1 item 4 "reason surfaced"; §7.2 approval
+  // evidence disclosed, never implied).
+  const salvorSuppression: SalvorSuppressionPayload = {
+    status: suppressionLoad.status,
+    reason: suppressionLoad.reason,
+    reasonCode: suppressionLoad.reasonCode,
+    currentVersion: suppressionLoad.currentVersion,
+    approvedVersionCount: suppressionLoad.approvedVersions.length,
+    membershipWalletCount: suppressionLoad.members.size,
+    historyComplete: suppressionLoad.historyComplete,
+    historyFailure: suppressionLoad.historyFailure,
+    stale: suppressionLoad.stale,
+    configSummary: suppressionLoad.configSummary,
+    // Identity of the newest verified approved version — the "known-good"
+    // inventory the fail-closed scope derives from (null when nothing is
+    // verifiable).
+    lastKnownGoodInventoryId: suppressionLoad.approvedVersions[0]?.inventoryId ?? null,
+    lastKnownGoodCheckedAtUnixMs: lastKnownGoodSuppressionInventory?.checkedAtUnixMs ?? null,
+    lastKnownGoodSource: lastKnownGoodSuppressionInventory?.source ?? null,
+    checkedAtUnixMs: suppressionLoad.checkedAtUnixMs,
+    suppressionApplied: suppressionActuallyApplied,
+    suppressionReasonCode: suppressionDecision.reasonCode,
+    suppressionBasis: suppressionDecision.basis,
+  };
+
+  const payload = { ...resolution.payload, onchain, wallet: walletView, salvorSuppression };
   return Response.json(payload, { headers: { "cache-control": "no-store" } });
 }
