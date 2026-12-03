@@ -25,6 +25,7 @@ import {
   loadSuppressionInventory,
   loadSuppressionVerificationConfig,
   SALVOR_SUPPRESSION_NOTE,
+  SALVOR_SUPPRESSION_UNRESOLVED_HISTORY_NOTE,
   SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE,
   SALVOR_SUPPRESSION_AMBIGUOUS_NOTE,
   type LastKnownGoodMembership,
@@ -640,14 +641,56 @@ describe("D6-5 round 2: historical verification fail-closed (defect 1)", () => {
     expect(d.suppressed).toBe(true);
     expect(d.reasonCode).toBe("inventory-controlled");
     expect(d.basis).toBe("approved-history");
-    // The v1 wallet (rejected evidence) is NOT granted membership by history…
+    // Round 3 (blocking finding): the history is INCOMPLETE — versions older
+    // than the failing one were never examined, so NO unmatched wallet is
+    // established as a non-member. The v1 wallet (rejected evidence) gets no
+    // verified membership AND is unresolved…
     const d1 = evaluateSuppression(canonicalWalletKey(SALVOR_V1), r, null);
     expect(d1.suppressed).toBe(false);
-    expect(d1.ambiguousWithhold).toBe(false); // verified membership exists → no ambiguity
-    // …and never-inventory wallets stay outside (D6-OD-10 scoping).
+    expect(d1.ambiguousWithhold).toBe(true);
+    expect(d1.reasonCode).toBe("inventory-history-incomplete-unresolved");
+    expect(d1.note).toBe(SALVOR_SUPPRESSION_UNRESOLVED_HISTORY_NOTE);
+    // …and so is the never-inventory wallet (Case C does NOT apply — its
+    // non-membership is not established by an incomplete history).
     const dh = evaluateSuppression(canonicalWalletKey(HOLDER), r, null);
     expect(dh.suppressed).toBe(false);
-    expect(dh.ambiguousWithhold).toBe(false);
+    expect(dh.ambiguousWithhold).toBe(true);
+    expect(dh.reasonCode).toBe("inventory-history-incomplete-unresolved");
+  });
+
+  test("round 3: incomplete history + CACHED last-known-good — unmatched wallets are still unresolved; LKG matches stay suppressed", async () => {
+    const { handler } = buildHistory({ v1ScopeMismatch: true });
+    const r = await loadWith(handler, "f".repeat(64));
+    // A prior complete verified load cached SALVOR_V1's membership (the
+    // disclosed last-known-good fallback, D6-OD-10):
+    const lkg = {
+      inventoryId: "lkg".padEnd(64, "0"),
+      verifiedAtUnixMs: 1,
+      checkedAtUnixMs: 1,
+      source: "verified-history" as const,
+      members: new Set([canonicalWalletKey(SALVOR_V1)!]),
+    };
+    // LKG match → suppressed (D6-OD-10):
+    const dl = evaluateSuppression(canonicalWalletKey(SALVOR_V1), r, lkg);
+    expect(dl.suppressed).toBe(true);
+    expect(dl.reasonCode).toBe("inventory-undeterminable-lkg-match");
+    expect(dl.basis).toBe("last-known-good");
+    // Unmatched wallet → STILL unresolved despite the cache (the incomplete
+    // history cannot establish non-membership):
+    const dh = evaluateSuppression(canonicalWalletKey(HOLDER), r, lkg);
+    expect(dh.suppressed).toBe(false);
+    expect(dh.ambiguousWithhold).toBe(true);
+    expect(dh.reasonCode).toBe("inventory-history-incomplete-unresolved");
+  });
+
+  test("round 3: complete verified history + current rejection — unmatched wallets are established non-members (ordinary behavior preserved)", async () => {
+    const { handler } = buildHistory();
+    const r = await loadWith(handler, "f".repeat(64)); // digest-mismatch, history COMPLETE
+    expect(r.historyComplete).toBe(true);
+    const dh = evaluateSuppression(canonicalWalletKey(HOLDER), r, null);
+    expect(dh.suppressed).toBe(false);
+    expect(dh.ambiguousWithhold).toBe(false); // Case C: non-membership established
+    expect(dh.reasonCode).toBeNull();
   });
 
   test("HISTORICAL approval evidence that cannot be retrieved fails closed as verification-unavailable (distinct from rejected)", async () => {

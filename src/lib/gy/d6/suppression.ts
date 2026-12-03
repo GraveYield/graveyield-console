@@ -101,11 +101,26 @@ export const SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE =
 export const SALVOR_SUPPRESSION_AMBIGUOUS_NOTE =
   "inventory approval could not be verified and no owner-approved inventory version is verifiable in this deployment; claim preparation is withheld for ambiguous wallets served through the gated stable-pointer source until an owner-approved inventory is verifiable (fail closed, §7.5/§14.1 item 4). This is a Console-side control, not on-chain enforcement.";
 
+/**
+ * §14.1 item 4 (review round 3): the verified history is INCOMPLETE — a
+ * historical version's approval evidence failed verification, so versions
+ * older than the failure point were never examined. For a wallet NOT in the
+ * verified prefix (and not covered by the last-known-good fallback), membership
+ * is UNRESOLVED: an incomplete history cannot establish that the wallet was
+ * never included in an older approved inventory (§8.6 Case C applies only to
+ * wallets established as never included via a COMPLETE verified history). A
+ * prepared instruction is never served for such a wallet on the gated
+ * stable-pointer source (§14.5). Machine reason:
+ * `inventory-history-incomplete-unresolved`.
+ */
+export const SALVOR_SUPPRESSION_UNRESOLVED_HISTORY_NOTE =
+  "the owner-approved inventory history is incomplete (a historical version's approval evidence failed verification), so this wallet's inventory membership is unresolved; claim preparation is withheld for wallets whose membership is unresolved, served through the gated stable-pointer source, until a complete owner-approved inventory history is verifiable (fail closed, §7.5/§14.1 item 4). This is a Console-side control, not on-chain enforcement.";
 /** Machine-readable suppression reason codes (§8.5 vocabulary discipline). */
 export type SalvorSuppressionReasonCode =
   | "inventory-controlled"
   | "inventory-undeterminable-lkg-match"
   | "inventory-unverifiable-no-known-good"
+  | "inventory-history-incomplete-unresolved"
   | null;
 
 // ---------------------------------------------------------------------------
@@ -548,8 +563,14 @@ export function canonicalWalletKey(wallet: string): string | null {
  *                                     the disclosed last-known-good fallback
  *                                     cache covers the rest (basis
  *                                     `last-known-good`); wallets matched by
- *                                     NEITHER keep ordinary behavior
- *                                     (§14.1 item 5); when NO verified
+ *                                     NEITHER keep ordinary behavior ONLY
+ *                                     when the verified history is COMPLETE
+ *                                     (an incomplete history establishes no
+ *                                     non-membership — review round 3:
+ *                                     unmatched wallets under an incomplete
+ *                                     history are withheld with reason
+ *                                     `inventory-history-incomplete-unresolved`,
+ *                                     §14.1 item 4); when NO verified
  *                                     membership of any kind exists,
  *                                     `ambiguousWithhold` is set (fail
  *                                     closed — §14.1 item 4).
@@ -617,8 +638,29 @@ export function evaluateSuppression(
       ambiguousWithhold: false,
     };
   }
+  if (current.historyComplete === false) {
+    // Review round 3 (blocking finding): the verified history is INCOMPLETE —
+    // versions older than the failing one were never examined, so an
+    // unmatched wallet could still be a member of an older approved
+    // inventory. Unmatched membership is UNRESOLVED: preparation is withheld
+    // on the gated stable-pointer source (§14.1 item 4). §8.6 Case C's
+    // "ordinary behavior" applies only to wallets established as never
+    // included via a COMPLETE verified history — an incomplete history
+    // establishes no non-membership, and verified prefix members and LKG
+    // matches above stay suppressed.
+    return {
+      suppressed: false,
+      reasonCode: "inventory-history-incomplete-unresolved",
+      note: SALVOR_SUPPRESSION_UNRESOLVED_HISTORY_NOTE,
+      basis: null,
+      ambiguousWithhold: true,
+    };
+  }
   if (verifiedFromThisLoad || lkgUsable) {
-    // D6-OD-10 scoping: unmatched wallets keep ordinary behavior (§14.1 item 5).
+    // D6-OD-10 scoping — known non-members ONLY: with a COMPLETE verified
+    // history (or a complete last-known-good picture), every approved version
+    // was verified, so an unmatched wallet is established as never included
+    // in an approved inventory and keeps ordinary behavior (§14.1 item 5).
     return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
   // No verified membership of any kind exists: EVERY wallet is ambiguous —

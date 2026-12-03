@@ -203,6 +203,7 @@ export interface SalvorSuppressionPayloadShape {
     | "inventory-controlled"
     | "inventory-undeterminable-lkg-match"
     | "inventory-unverifiable-no-known-good"
+    | "inventory-history-incomplete-unresolved"
     | null;
   suppressionBasis: "approved-history" | "last-known-good" | null;
 }
@@ -565,6 +566,7 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
     "inventory-controlled",
     "inventory-undeterminable-lkg-match",
     "inventory-unverifiable-no-known-good",
+    "inventory-history-incomplete-unresolved",
   ] as const;
   const suppressionReasonCode =
     v.suppressionReasonCode === null
@@ -584,7 +586,11 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
   if (v.suppressionApplied !== (suppressionReasonCode !== null)) {
     throw new Error("salvorSuppression honesty violation: applied ⇔ a machine reason code exists");
   }
-  if (suppressionReasonCode !== null && suppressionReasonCode !== "inventory-unverifiable-no-known-good") {
+  if (
+    suppressionReasonCode !== null &&
+    suppressionReasonCode !== "inventory-unverifiable-no-known-good" &&
+    suppressionReasonCode !== "inventory-history-incomplete-unresolved"
+  ) {
     if (v.suppressionApplied !== (suppressionBasis !== null)) {
       throw new Error("salvorSuppression honesty violation: applied ⇔ a basis exists");
     }
@@ -610,6 +616,25 @@ function validateSalvorSuppression(v: unknown): SalvorSuppressionPayloadShape {
   }
   if (suppressionReasonCode === "inventory-unverifiable-no-known-good" && (status === "approved" || status === "missing")) {
     throw new Error("ambiguous-wallet withholding requires an undeterminable inventory status (§14.1 item 4)");
+  }
+  // Review round 3 (blocking finding): unresolved-membership withholding is
+  // ONLY meaningful under an INCOMPLETE verified history — with a complete
+  // history, unmatched wallets are established non-members (§8.6 Case C) and
+  // must NOT be withheld.
+  if (suppressionReasonCode === "inventory-history-incomplete-unresolved") {
+    if (status === "approved" || status === "missing") {
+      throw new Error("unresolved-membership withholding requires an undeterminable inventory status (§14.1 item 4)");
+    }
+    if (historyComplete !== false) {
+      throw new Error(
+        "unresolved-membership withholding requires historyComplete === false (a complete history establishes non-membership)",
+      );
+    }
+  }
+  if (suppressionReasonCode === "inventory-unverifiable-no-known-good" && historyComplete === false) {
+    throw new Error(
+      "no-known-good withholding must not be reported when the history is INCOMPLETE (use inventory-history-incomplete-unresolved)",
+    );
   }
   return {
     status,

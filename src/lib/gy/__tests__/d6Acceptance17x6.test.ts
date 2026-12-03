@@ -81,6 +81,7 @@ import {
   SALVOR_SUPPRESSION_NOTE,
   SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE,
   SALVOR_SUPPRESSION_AMBIGUOUS_NOTE,
+  SALVOR_SUPPRESSION_UNRESOLVED_HISTORY_NOTE,
 } from "../d6/suppression";
 import { hydrateClaimsPayload, type ClaimsTransportPayload } from "../claimsTransport";
 import { PROGRAM_IDS } from "../data";
@@ -567,16 +568,18 @@ describe("Finding 1 regression — approval verification, not digest matching (�
     expect(body.salvorSuppression?.historyFailure?.code).toBe("commit-unsigned");
     expect(body.salvorSuppression?.historyFailure?.kind).toBe("rejected");
     expect(body.salvorSuppression?.currentVersion).toBeNull();
-    // Fail closed on ambiguity: NO verified known-good exists (the cache is
-    // empty in this fresh scenario order), so the gated source withholds
-    // preparation from EVERY wallet — a prepared instruction is never served
-    // for an ambiguous wallet (§14.1 item 4).
+    // Round 3 (blocking finding): the history is INCOMPLETE — the unsigned
+    // historical version was never examined beyond its rejection, so every
+    // unmatched wallet's membership is UNRESOLVED (an incomplete history
+    // establishes no non-membership). The gated source withholds preparation
+    // with the unresolved-history reason (§14.1 item 4).
     expect(body.wallet?.preparedClaim).toBeNull();
     expect(body.wallet?.amountNote).toBe(
-      `${SALVOR_SUPPRESSION_AMBIGUOUS_NOTE} Expected pro-rata amount (normative on-chain formula). The final amount is determined on-chain at claim time.`,
+      `${SALVOR_SUPPRESSION_UNRESOLVED_HISTORY_NOTE} Expected pro-rata amount (normative on-chain formula). The final amount is determined on-chain at claim time.`,
     );
     expect(body.salvorSuppression?.suppressionApplied).toBe(true);
-    expect(body.salvorSuppression?.suppressionReasonCode).toBe("inventory-unverifiable-no-known-good");
+    expect(body.salvorSuppression?.suppressionReasonCode).toBe("inventory-history-incomplete-unresolved");
+    expect(body.salvorSuppression?.suppressionBasis).toBeNull();
     expect(preparedClaimCount(body)).toBe(0);
   });
 
@@ -657,13 +660,20 @@ describe("Round 2 regressions — historical verification, membership survival, 
     expect(current.body.salvorSuppression?.suppressionReasonCode).toBe("inventory-controlled");
     expect(current.body.salvorSuppression?.suppressionBasis).toBe("approved-history");
     expect(current.body.wallet?.preparedClaim).toBeNull();
-    // Non-inventory wallets keep ordinary behavior (D6-OD-10 scoping):
+    // Round 3 (blocking finding): with an INCOMPLETE history, non-inventory
+    // wallets are NOT established non-members — their membership is
+    // unresolved, so preparation is withheld on the gated source.
     const holder = await callRoute(NON_INVENTORY_HOLDER);
-    expect(holder.body.salvorSuppression?.suppressionApplied).toBe(false);
-    expect(holder.body.wallet?.preparedClaim).not.toBeNull();
+    expect(holder.body.salvorSuppression?.suppressionApplied).toBe(true);
+    expect(holder.body.salvorSuppression?.suppressionReasonCode).toBe("inventory-history-incomplete-unresolved");
+    expect(holder.body.salvorSuppression?.suppressionBasis).toBeNull();
+    expect(holder.body.wallet?.preparedClaim).toBeNull();
+    expect(holder.body.wallet?.amountNote).toContain("membership is unresolved");
     // The envelope survives client-side validation:
     const rt = hydrateClaimsPayload(JSON.parse(JSON.stringify(body)), Date.now());
     expect(rt?.salvorSuppression?.reasonCode).toBe("history-incomplete");
+    const rtHolder = hydrateClaimsPayload(JSON.parse(JSON.stringify(holder.body)), Date.now());
+    expect(rtHolder?.salvorSuppression?.suppressionReasonCode).toBe("inventory-history-incomplete-unresolved");
   });
 
   test("defect 3: a GENUINE missing blob on main is a rejection (inventory-absent) — the route still answers 200 and the verified history governs", async () => {
