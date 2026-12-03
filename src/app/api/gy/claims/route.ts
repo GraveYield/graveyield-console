@@ -60,6 +60,7 @@ import {
   canonicalWalletKey,
   evaluateSuppression,
   loadSuppressionInventory,
+  type LastKnownGoodMembership,
   type SalvorSuppressionPayload,
 } from "@/lib/gy/d6/suppression";
 import {
@@ -78,19 +79,15 @@ import { PROGRAM_IDS } from "@/lib/gy/data";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-// D6-5 (§14.1 item 4, D6-OD-10): the LAST KNOWN-GOOD approved inventory,
-// held at module scope per server instance. When the current load fails
-// (file error, digest mismatch, schema rejection), fail-closed suppression
-// still applies to wallets matched by this set, with the reason surfaced.
-// Process-memory scope is an honest limitation, disclosed in the payload
-// (lastKnownGoodInventoryId/lastKnownGoodCheckedAtUnixMs): a fresh instance
-// without a first approved load has no last-known-good set — the durable
-// monitoring record remains PostgreSQL (§13.1).
-let lastKnownGoodSuppressionInventory: {
-  inventoryId: string;
-  members: ReadonlySet<string>;
-  checkedAtUnixMs: number;
-} | null = null;
+// D6-5 (§14.1 item 4, D6-OD-10): the LAST KNOWN-GOOD verified membership,
+// held at module scope per server instance as a disclosed FALLBACK for
+// transient verification-source unavailability ONLY. The durable, auditable
+// source of approved-version membership is the OWNER'S VERIFIED REPOSITORY
+// HISTORY (§7.2 item 5 / §8.6 Cases A/B — read fresh by the loader on every
+// request); this cache is never presented as durable history (the payload
+// discloses lastKnownGoodSource). Produced ONLY by an approved load; any
+// load failure leaves it intact.
+let lastKnownGoodSuppressionInventory: LastKnownGoodMembership | null = null;
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -116,31 +113,53 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  // D6-5 (§14.1 item 1): the approved Salvor inventory is loaded BY DIGEST
-  // with the §7.4 fail-closed rules, on every request. An approved load
-  // refreshes the last-known-good set; every other status leaves it intact.
+  // D6-5 (§14.1 item 1 + §7.2 — the finding-1 remediation): the approved
+  // Salvor inventory is verified on EVERY request by the authoritative D6-0
+  // owner-commit procedure (signature + D6-OD-14 allowlist or exact-bound
+  // owner review, config/d6/ paths, resolvable decision record, digest pin,
+  // scope binding, freshness). A matching digest alone is NEVER approval.
+  // The verified approved-version HISTORY (current + prior versions, §8.6
+  // Cases A/B) supplies the suppression scope; an approved load refreshes
+  // the disclosed last-known-good fallback cache, every other status leaves
+  // it intact.
   const suppressionLoad = await loadSuppressionInventory(
     {
-      GY_D6_SUPPRESSION_INVENTORY_PATH: process.env.GY_D6_SUPPRESSION_INVENTORY_PATH ?? null,
-      GY_D6_SUPPRESSION_INVENTORY_DIGEST: process.env.GY_D6_SUPPRESSION_INVENTORY_DIGEST ?? null,
+      GY_D6_APPROVER_ALLOWLIST: process.env.GY_D6_APPROVER_ALLOWLIST ?? null,
+      GY_D6_INVENTORY_DIGEST: process.env.GY_D6_INVENTORY_DIGEST ?? null,
+      GY_D6_INVENTORY_GITHUB_REPO: process.env.GY_D6_INVENTORY_GITHUB_REPO ?? null,
+      GY_D6_INVENTORY_PATH: process.env.GY_D6_INVENTORY_PATH ?? null,
+      GY_D6_INVENTORY_DECISION_RECORD_REPO: process.env.GY_D6_INVENTORY_DECISION_RECORD_REPO ?? null,
+      GY_D6_INVENTORY_FRESHNESS_DAYS: process.env.GY_D6_INVENTORY_FRESHNESS_DAYS ?? null,
+      GY_D6_INVENTORY_STALE_POLICY: process.env.GY_D6_INVENTORY_STALE_POLICY ?? null,
+      GY_D6_INVENTORY_SCOPE_CLUSTER: process.env.GY_D6_INVENTORY_SCOPE_CLUSTER ?? null,
+      GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: process.env.GY_D6_INVENTORY_SCOPE_POOL_ADDRESS ?? null,
+      GY_D6_INVENTORY_SCOPE_LP_MINT: process.env.GY_D6_INVENTORY_SCOPE_LP_MINT ?? null,
+      GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID ?? null,
+      GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID ?? null,
+      GY_D6_INVENTORY_GITHUB_TOKEN: process.env.GY_D6_INVENTORY_GITHUB_TOKEN ?? null,
     },
-    { nowMs: Date.now(), readFile: async (p) => new Uint8Array(await readFile(p)) },
+    { nowMs: Date.now(), fetchImpl: fetch },
   );
   if (suppressionLoad.status === "approved") {
-    lastKnownGoodSuppressionInventory = {
-      inventoryId: suppressionLoad.inventoryId as string,
-      members: suppressionLoad.members,
-      checkedAtUnixMs: suppressionLoad.checkedAtUnixMs,
-    };
+    // A verified approved load IS the durable evidence — the cache records
+    // it with source "verified-history".
+    lastKnownGoodSuppressionInventory =
+      suppressionLoad.members.size > 0
+        ? {
+            members: suppressionLoad.members,
+            checkedAtUnixMs: suppressionLoad.checkedAtUnixMs,
+            source: "verified-history",
+          }
+        : lastKnownGoodSuppressionInventory;
   }
   const suppressionDecision = evaluateSuppression(
     wallet !== null ? canonicalWalletKey(wallet) : null,
     suppressionLoad,
     lastKnownGoodSuppressionInventory,
   );
-  if (suppressionDecision.suppressed) {
+  if (suppressionDecision.suppressed || suppressionDecision.ambiguousWithhold) {
     console.warn(
-      `[gy/claims] Salvor suppression applied (${suppressionDecision.reasonCode}) — preparedClaim stripped for the queried wallet (Console-side control, not on-chain enforcement).`,
+      `[gy/claims] Salvor suppression applied (${suppressionDecision.reasonCode}, basis ${suppressionDecision.basis ?? "ambiguous-withhold"}) — preparedClaim stripped for the queried wallet (Console-side control, not on-chain enforcement).`,
     );
   }
 
@@ -269,7 +288,9 @@ export async function GET(request: Request): Promise<Response> {
   // applied AFTER the gate policy, effective regardless of the gate state.
   // When the gate ALSO stripped this view, both honest notes ride. A
   // detected claim is never hidden: only `preparedClaim`/`amountNote` change.
+  let suppressionActuallyApplied = false;
   if (walletView !== null) {
+    const carriedPreparedClaim = walletView.preparedClaim !== null;
     const gateStripped =
       walletView.preparedClaim === null && walletView.amountNote === CLAIMS_ACTIONABILITY_GATE_NOTE;
     walletView = applySalvorSuppressionToView(
@@ -277,21 +298,32 @@ export async function GET(request: Request): Promise<Response> {
       suppressionDecision,
       gateStripped ? CLAIMS_ACTIONABILITY_GATE_NOTE : null,
     );
+    suppressionActuallyApplied =
+      suppressionDecision.suppressed ||
+      (suppressionDecision.ambiguousWithhold && carriedPreparedClaim && walletView.preparedClaim === null);
   }
 
-  // D6-5: the machine-readable suppression state — what was loaded, whether
-  // the queried wallet was suppressed, and on what basis (§8.5 machine
-  // reasons; §14.1 item 4 "reason surfaced").
+  // D6-5: the machine-readable suppression state — what was verified, from
+  // where, whether the queried wallet was suppressed, and on what basis
+  // (§8.5 machine reasons; §14.1 item 4 "reason surfaced"; §7.2 approval
+  // evidence disclosed, never implied).
   const salvorSuppression: SalvorSuppressionPayload = {
     status: suppressionLoad.status,
     reason: suppressionLoad.reason,
-    inventoryId: suppressionLoad.inventoryId,
-    inventoryVersion: suppressionLoad.inventoryVersion,
-    walletCount: suppressionLoad.walletCount,
-    lastKnownGoodInventoryId: lastKnownGoodSuppressionInventory?.inventoryId ?? null,
+    reasonCode: suppressionLoad.reasonCode,
+    currentVersion: suppressionLoad.currentVersion,
+    approvedVersionCount: suppressionLoad.approvedVersions.length,
+    membershipWalletCount: suppressionLoad.members.size,
+    stale: suppressionLoad.stale,
+    configSummary: suppressionLoad.configSummary,
+    // Identity of the newest verified approved version — the "known-good"
+    // inventory the fail-closed scope derives from (null when nothing is
+    // verifiable).
+    lastKnownGoodInventoryId: suppressionLoad.approvedVersions[0]?.inventoryId ?? null,
     lastKnownGoodCheckedAtUnixMs: lastKnownGoodSuppressionInventory?.checkedAtUnixMs ?? null,
+    lastKnownGoodSource: lastKnownGoodSuppressionInventory?.source ?? null,
     checkedAtUnixMs: suppressionLoad.checkedAtUnixMs,
-    suppressionApplied: suppressionDecision.suppressed,
+    suppressionApplied: suppressionActuallyApplied,
     suppressionReasonCode: suppressionDecision.reasonCode,
     suppressionBasis: suppressionDecision.basis,
   };

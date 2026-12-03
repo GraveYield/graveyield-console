@@ -29,10 +29,19 @@ export interface D6WatchlistClaimEvidence {
   /** authoritative | provisional (only authoritative rows source transitions) */
   evidenceClass: string;
   contextSlot: string | null;
+  /**
+   * The ClaimRecord's OWN fields (§14.1 item 3 — finding-3 remediation):
+   * slot, timestamp, and amount decoded from the record. The governing
+   * context slot is context, never a substitute for this evidence.
+   */
   claimedAtSlot: string | null;
   claimedAtTs: string | null;
   claimRecordPda: string | null;
   claimRecordPresent: boolean | null;
+  /** Decoded ClaimRecord amount in lamports (from claim_record_data). */
+  claimRecordAmountLamports: string | null;
+  /** Decoded ClaimRecord LP balance at snapshot (from claim_record_data). */
+  claimRecordLpBalanceAtSnapshot: string | null;
   recordAnomaly: boolean;
   recordAnomalyDetail: string | null;
   observedAt: string;
@@ -121,6 +130,8 @@ export interface D6WatchlistRunSummary {
   artifactStatus: string | null;
   /** D6-5 (§14.2): the SHA-256 of the artifact the run reconciled against. */
   artifactSha256: string | null;
+  /** D6-5 (§14.2): the stable-pointer tag the artifact reconciled through. */
+  artifactPointerTag: string | null;
   /** D6-5 (§14.2/§11.5): the owner-recorded D5 acceptance ref the run used. */
   d5AcceptanceRef: string | null;
   /** D6-5 (§9.7/F22): the run's recorded freshness assurance level. */
@@ -211,6 +222,7 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
           oc.claimed_at_ts        AS claim_claimed_at_ts,
           oc.claim_record_pda     AS claim_record_pda,
           oc.claim_record_present AS claim_record_present,
+          oc.claim_record_data    AS claim_record_data,
           oc.record_anomaly       AS claim_record_anomaly,
           oc.record_anomaly_detail AS claim_record_anomaly_detail,
           oc.observed_at          AS claim_observed_at,
@@ -264,6 +276,18 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
                   r.claim_record_present === null || r.claim_record_present === undefined
                     ? null
                     : Boolean(r.claim_record_present),
+                claimRecordAmountLamports:
+                  r.claim_record_data !== null &&
+                  typeof r.claim_record_data === "object" &&
+                  (r.claim_record_data as Record<string, unknown>).amountLamports !== undefined
+                    ? String((r.claim_record_data as Record<string, unknown>).amountLamports)
+                    : null,
+                claimRecordLpBalanceAtSnapshot:
+                  r.claim_record_data !== null &&
+                  typeof r.claim_record_data === "object" &&
+                  (r.claim_record_data as Record<string, unknown>).lpBalanceAtSnapshot !== undefined
+                    ? String((r.claim_record_data as Record<string, unknown>).lpBalanceAtSnapshot)
+                    : null,
                 recordAnomaly: Boolean(r.claim_record_anomaly),
                 recordAnomalyDetail: (r.claim_record_anomaly_detail as string | null) ?? null,
                 observedAt: new Date(r.claim_observed_at as Date).toISOString(),
@@ -328,7 +352,7 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
       const runRows = await sql`
         SELECT run_id, run_key, run_kind, started_at, finished_at, outcome, cluster,
                inventory_id, inventory_status, artifact_status, artifact_sha256,
-               d5_acceptance_ref, freshness_assurance
+               artifact_pointer_tag, d5_acceptance_ref, freshness_assurance
         FROM d6_monitor_runs
         ORDER BY started_at DESC
         LIMIT 1`;
@@ -345,6 +369,7 @@ export function createD6WatchlistReader(sql: Sql, options: D6WatchlistReaderOpti
             inventoryStatus: (runRows[0].inventory_status as string | null) ?? null,
             artifactStatus: (runRows[0].artifact_status as string | null) ?? null,
             artifactSha256: (runRows[0].artifact_sha256 as string | null) ?? null,
+            artifactPointerTag: (runRows[0].artifact_pointer_tag as string | null) ?? null,
             d5AcceptanceRef: (runRows[0].d5_acceptance_ref as string | null) ?? null,
             freshnessAssurance: (runRows[0].freshness_assurance as string | null) ?? null,
           }

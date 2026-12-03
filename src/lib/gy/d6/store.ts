@@ -68,6 +68,8 @@ export interface D6RunCompletion {
   inventoryStatus?: string | null;
   artifactSha256?: string | null;
   artifactStatus?: string | null;
+  /** D6-5 (§14.2): the stable-pointer tag the artifact reconciled through. */
+  artifactPointerTag?: string | null;
   d5AcceptanceRef?: string | null;
   providerFreshness?: Record<string, unknown> | null;
   freshnessAssurance?: "relative-only";
@@ -453,6 +455,7 @@ export function createD6Store(url: string, options: D6StoreOptions = {}): D6Stor
           inventory_status = COALESCE(${completion.inventoryStatus ?? null}, inventory_status),
           artifact_sha256 = COALESCE(${completion.artifactSha256 ?? null}, artifact_sha256),
           artifact_status = COALESCE(${completion.artifactStatus ?? null}, artifact_status),
+          artifact_pointer_tag = COALESCE(${completion.artifactPointerTag ?? null}, artifact_pointer_tag),
           d5_acceptance_ref = COALESCE(${completion.d5AcceptanceRef ?? null}, d5_acceptance_ref),
           provider_freshness = COALESCE(${jsonParam(sql, completion.providerFreshness ?? null)}, provider_freshness),
           freshness_assurance = COALESCE(${completion.freshnessAssurance ?? null}, freshness_assurance),

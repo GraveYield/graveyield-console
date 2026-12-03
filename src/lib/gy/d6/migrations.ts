@@ -272,4 +272,19 @@ export const D6_MIGRATIONS: readonly D6Migration[] = [
     name: "002-retention-publish-intent (crash-window recovery: publication-intent marker)",
     sql: MIGRATION_002_RETENTION_PUBLISH_INTENT,
   },
+  {
+    id: 3,
+    name: "003-run-artifact-pointer-tag (D6-5 §14.2: the stable-pointer tag the run's artifact reconciled against)",
+    sql: `
+-- D6-5 remediation (review finding 3): spec §14.2 requires the watchlist to
+-- display artifact reconciliation "with the artifact digest, pointer tag, and
+-- D5-gate status". The pointer tag was resolved by the reconciler but never
+-- recorded, so the display could not satisfy the requirement without inventing
+-- it. ADDITIVE, NULLABLE: no existing row or query changes meaning; D6-1..D6-4
+-- behavior is preserved (the column is written only when the run's artifact
+-- arrived through the stable-pointer topology; direct path/url artifacts keep
+-- NULL — honest "not applicable", never guessed).
+ALTER TABLE d6_monitor_runs ADD COLUMN IF NOT EXISTS artifact_pointer_tag TEXT;
+`,
+  },
 ];

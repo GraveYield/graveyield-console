@@ -1150,6 +1150,15 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
       // with the remaining wallets"). The run is completed honestly as
       // incomplete for the affected wallets.
       const failedWallets: Array<{ wallet: string; error: string }> = [];
+      // D6-5 (§14.2): the run-level artifact identity — digest, pointer tag,
+      // and status — captured from THIS run's governing reconciliations so
+      // the watchlist display can show the digest/pointer-tag/D5-gate triple
+      // alongside the per-wallet evidence (§14.2; review finding 3). First
+      // non-null reconciliation wins (the artifact is run-scoped); nulls
+      // stay null — never guessed.
+      let runArtifactSha256: string | null = null;
+      let runArtifactStatus: string | null = null;
+      let runArtifactPointerTag: string | null = null;
 
       for (const wallet of wallets) {
         // Composition: from the governing (successful) attempt when one exists;
@@ -1160,6 +1169,14 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
         let composed: D6ClassificationResult | null = null;
         if (composedSource !== null) {
           const reconciliation = deps.reconcileWallet ? await deps.reconcileWallet(wallet) : null;
+          if (
+            reconciliation !== null &&
+            runArtifactStatus === null
+          ) {
+            runArtifactSha256 = reconciliation.artifactSha256 ?? null;
+            runArtifactStatus = reconciliation.status === "not-evaluated" ? "not-loaded" : reconciliation.status;
+            runArtifactPointerTag = reconciliation.artifactPointerTag ?? null;
+          }
           composed = composeClassification({
             run: composedSource,
             reconciliation,
@@ -1269,6 +1286,9 @@ async function runD6TickOnce(deps: D6TickDeps): Promise<D6TickResult> {
         ...outcomeBase,
         outcome,
         finishedAt: new Date(clock()),
+        artifactSha256: runArtifactSha256,
+        artifactStatus: runArtifactStatus,
+        artifactPointerTag: runArtifactPointerTag,
         providerFreshness: lastFreshness,
         errorSummary,
       });

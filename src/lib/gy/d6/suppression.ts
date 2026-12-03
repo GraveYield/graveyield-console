@@ -1,61 +1,76 @@
-// D6-5 — server-side Salvor suppression inventory (GY-D6-SPEC-002 v1.16-draft
-// §14.1, §7.4, §8.6 Case C; owner decision D6-OD-10).
+// D6-5 — server-side Salvor suppression loader + decision (GY-D6-SPEC-002
+// v1.16-draft §14.1, §7.2/§7.4/§7.5, §8.6 Cases A/B/C; D6-OD-3/10/14).
 //
 // UI-only hiding is insufficient: the CLAIMS ROUTE enforces suppression
-// server-side. This module is the route-side inventory loader + decision
-// logic that answers one question per queried wallet: is THIS wallet a
-// governed Salvor watchlist wallet, and must its prepared claim instruction
-// be stripped?
+// server-side. This module answers one question per queried wallet: is THIS
+// wallet a governed Salvor watchlist wallet (current or any PRIOR approved
+// inventory version), and must its prepared claim instruction be stripped?
 //
-// SCOPE AND APPROVAL BOUNDARY (§7.2/§7.4 — read carefully):
-//   * Approval authority is the D6-0 owner-commit verification loader
-//     (salvor-bots/monitor/src/d6/ownerCommit.ts — §7.2 §7.4 fail-closed
-//     rules). THIS module does NOT re-implement owner-commit verification:
-//     the route loads the approved inventory BY DIGEST (§14.1 item 1) — the
-//     document must parse under the D6-0 strict schema, carry the verbatim
-//     completeness attestation, and match the owner-pinned digest
-//     (GY_D6_SUPPRESSION_INVENTORY_DIGEST) exactly. Any mismatch ⇒ the
-//     inventory status is `unverifiable` (fail closed) — a digest proves
-//     byte identity, never approval, so an unpinned load is never trusted.
-//   * Document semantics (strict schema, attestation, whole-document
-//     rejection on duplicates/malformation, canonical digest) are PORTED
-//     from the D6-0 contract (`salvor-bots/monitor/src/d6/inventory.ts`) —
-//     the two repositories share no package boundary, and the port is
-//     byte-for-byte in semantics (same schema id, same attestation text,
-//     same rejection codes).
-//   * Fail closed (§14.1 item 4, D6-OD-10): when inventory status cannot be
-//     determined (load error, digest mismatch, schema rejection), wallets
-//     matched by the LAST KNOWN-GOOD approved digest are still suppressed,
-//     with the reason surfaced; a prepared instruction is never served for
-//     an ambiguous wallet.
-//   * Scope boundary (§8.6 Case C): when NO inventory is configured, wallets
-//     are simply outside D6's suppression scope — behavior is unchanged and
-//     no suppression is claimed. Wallets never named in an approved
-//     inventory are never suppressed as watchlist wallets, and no watchlist
-//     membership is invented for them.
+// APPROVAL BOUNDARY (§7.2 — the finding-1 remediation):
+//   A matching pinned digest is NEVER treated as proof of owner approval.
+//   Approval is verified on EVERY load by the authoritative D6-0 owner-commit
+//   verification mechanism (ownerCommit.ts — a verbatim-semantics port, not a
+//   weaker parallel path): strict schema, verbatim completeness attestation,
+//   §10.4 scope binding, the introducing commit on main, config/d6/-only
+//   paths, cryptographically verified commit by a D6-OD-14 allowlisted OWNER
+//   account (or an exact-commit-bound allowlisted owner review), a resolvable
+//   approval_reference naming the version, the digest pin, and the D6-OD-3
+//   freshness budget. ANY failing step ⇒ approval not verifiable ⇒ fail
+//   closed (§7.5). Engineering identities hold NO approver authority and
+//   D6-OD-14 is not amended by this module.
 //
-// READ-ONLY by construction: no RPC calls, no signers, no instruction
-// builders, no transactions, no network. File reads are injected.
+// PRIOR-VERSION MEMBERSHIP (§8.6 Cases A/B — the finding-2 remediation):
+//   The verified APPROVED-VERSION HISTORY (every commit on main touching the
+//   inventory path whose blob passed the same §7.2 verification) contributes
+//   its membership to a UNION with the current version. Rotation NEVER
+//   silently drops historical membership (§8.6 rows 9–10: history is
+//   immutable; §14.1 F23 scope note: suppression covers "current or any
+//   prior approved version"). This union is read from the owner's
+//   repository history — a DURABLE, AUDITABLE source — never from
+//   process-local memory; the in-process copy of the last verified union is
+//   a disclosed FALLBACK cache only, never presented as durable history.
+//
+// FAIL-CLOSED DECISION (D6-OD-10):
+//   - verified membership match ⇒ suppressed (basis `approved-history`),
+//     reason `inventory-controlled`, effective regardless of the
+//     actionability gate.
+//   - current verification undeterminable ⇒ suppression persists for
+//     wallets matched by the last-known-good verified membership, with the
+//     reason surfaced; unmatched wallets keep ordinary behavior (§14.1
+//     item 5).
+//   - undeterminable with NO verified known-good membership at all ⇒ EVERY
+//     wallet is ambiguous: preparation is withheld on the gated
+//     stable-pointer source (the only source permitted to carry a prepared
+//     instruction) — a prepared instruction is never served for an
+//     ambiguous wallet (§14.1 item 4).
+//   - no governance configured at all ⇒ no suppression scope exists (§8.6
+//     Case C): behavior unchanged, nothing claimed.
+//
+// READ-ONLY by construction: read-only GitHub REST GETs (no RPC, no chain
+// access, no signers, no instruction builders, no writes).
 
-import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
 
-import { isBase58_32Bytes } from "./config";
+import {
+  createGitHubOwnerCommitSource,
+  verifyApprovedVersionHistory,
+  verifyInventoryApproval,
+  type D6ApprovedVersionHistory,
+  type D6InventoryVerificationConfig,
+  type D6InventoryVersionRecord,
+  type InventoryRejectionCode,
+} from "./ownerCommit";
 
-/** The contract name — the schema identity string carried by the document. */
-export const INVENTORY_SCHEMA_ID = "gy.d6-salvor-inventory.v1";
-
-/** Wallet roles (spec §7.3) — identical to the D6-0 contract. */
-export const D6_WALLET_ROLES = ["executor", "subwallet", "other"] as const;
-export type D6WalletRole = (typeof D6_WALLET_ROLES)[number];
-
-/**
- * The fixed completeness attestation text (spec §7.2 item 4, per DR-003
- * §5.2) — byte-identical to the D6-0 contract. Any alteration rejects the
- * document whole.
- */
-export const D6_COMPLETENESS_ATTESTATION_TEXT =
-  "The project owner attests that the enumerated wallet set is the complete set of Salvor-controlled wallets and sub-wallets relevant to the named pool and cluster as of the effective date, per DR-003 §5.2.";
+// Parser surface re-exported for the route/tests (the contract now lives in
+// inventory.ts, mirroring the D6-0 module layout).
+export {
+  canonicalDigest,
+  canonicalJsonBytes,
+  D6_COMPLETENESS_ATTESTATION_TEXT,
+  INVENTORY_SCHEMA_ID,
+  parseInventoryDocument,
+} from "./inventory";
+export type { D6InventoryParseResult } from "./inventory";
 
 /**
  * The exact §14.1 suppression note. It rides on every suppressed wallet view
@@ -68,322 +83,117 @@ export const SALVOR_SUPPRESSION_NOTE =
 /**
  * The §14.1 item 4 fail-closed note — shown when inventory status is
  * undeterminable and the wallet is suppressed via the last known-good
- * digest (D6-OD-10). Machine reason: `inventory-undeterminable-lkg-match`.
+ * verified membership (D6-OD-10). Machine reason:
+ * `inventory-undeterminable-lkg-match`.
  */
 export const SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE =
-  "inventory status could not be determined; claim preparation is suppressed for wallets matched by the last known-good inventory digest (fail closed, D6-OD-10). This is a Console-side control, not on-chain enforcement.";
+  "inventory status could not be determined; claim preparation is suppressed for wallets matched by the last known-good approved inventory (fail closed, D6-OD-10). This is a Console-side control, not on-chain enforcement.";
+
+/**
+ * The §14.1 item 4 ambiguity note — shown when inventory approval cannot be
+ * verified AND no owner-approved inventory version has ever been verified in
+ * this deployment, so EVERY wallet's membership is undeterminable. A
+ * prepared instruction is never served for an ambiguous wallet (§14.1 item
+ * 4); the withhold applies to the gated stable-pointer source (the only
+ * source permitted to carry a prepared instruction, §14.5). Machine reason:
+ * `inventory-unverifiable-no-known-good`.
+ */
+export const SALVOR_SUPPRESSION_AMBIGUOUS_NOTE =
+  "inventory approval could not be verified and no owner-approved inventory version is verifiable in this deployment; claim preparation is withheld for ambiguous wallets served through the gated stable-pointer source until an owner-approved inventory is verifiable (fail closed, §7.5/§14.1 item 4). This is a Console-side control, not on-chain enforcement.";
 
 /** Machine-readable suppression reason codes (§8.5 vocabulary discipline). */
 export type SalvorSuppressionReasonCode =
   | "inventory-controlled"
   | "inventory-undeterminable-lkg-match"
+  | "inventory-unverifiable-no-known-good"
   | null;
 
-export interface D6InventoryScope {
-  cluster: string;
-  pool_address: string;
-  lp_mint: string;
-  gravevault_program_id: string;
-  expected_amm_program_id: string;
+// ---------------------------------------------------------------------------
+// Configuration (owner/operator supply — never invented)
+// ---------------------------------------------------------------------------
+
+export interface SuppressionLoadEnv {
+  /** D6-OD-14 allowlist: owner GitHub accounts, comma-separated. */
+  GY_D6_APPROVER_ALLOWLIST: string | null;
+  /** Owner-pinned digest (SHA-256 hex) of the approved canonical bytes. */
+  GY_D6_INVENTORY_DIGEST: string | null;
+  /** Repo carrying the owner's verified inventory commits (D6-OD-1). */
+  GY_D6_INVENTORY_GITHUB_REPO: string | null;
+  /** Inventory path in that repo (D6-OD-1 approved location default). */
+  GY_D6_INVENTORY_PATH: string | null;
+  /** Repo holding the owner decision record (default: salvor-bots). */
+  GY_D6_INVENTORY_DECISION_RECORD_REPO: string | null;
+  /** D6-OD-3 freshness budget in days (default 30). */
+  GY_D6_INVENTORY_FRESHNESS_DAYS: string | null;
+  /** D6-OD-3 stale policy: warn (default) | halt. */
+  GY_D6_INVENTORY_STALE_POLICY: string | null;
+  /** §7.3/§10.4 scope binding (mandatory fields + optional AMM pin). */
+  GY_D6_INVENTORY_SCOPE_CLUSTER: string | null;
+  GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: string | null;
+  GY_D6_INVENTORY_SCOPE_LP_MINT: string | null;
+  GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID: string | null;
+  GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID: string | null;
+  /** OPTIONAL GitHub token (rate-limit headroom; server-side only). */
+  GY_D6_INVENTORY_GITHUB_TOKEN: string | null;
 }
 
-export interface D6InventoryWalletEntry {
-  wallet: string;
-  label: string;
-  role: D6WalletRole;
-  added_in_version: number;
-  notes?: string;
-}
+/** D6-OD-1 approved location constants — coordinates, never owner data. */
+export const D6_INVENTORY_DEFAULT_REPO = "GraveYield/graveyield-console";
+export const D6_INVENTORY_DEFAULT_PATH = "config/d6/salvor-inventory.v1.json";
+export const D6_INVENTORY_DEFAULT_DECISION_RECORD_REPO = "GraveYield/salvor-bots";
 
-export interface D6InventoryAttestation {
-  text: string;
-  effective_date: string;
-}
+/** D6-OD-3 approved defaults. */
+export const D6_INVENTORY_DEFAULT_FRESHNESS_DAYS = 30;
+export const D6_INVENTORY_DEFAULT_STALE_POLICY = "warn" as const;
 
-export interface D6InventoryDocument {
-  schema: typeof INVENTORY_SCHEMA_ID;
-  version: number;
-  scope: D6InventoryScope;
-  wallets: D6InventoryWalletEntry[];
-  attestation: D6InventoryAttestation;
-  approval_reference: string;
-}
-
-export type D6InventoryRejectionCode =
-  | "not-json"
-  | "schema-unsupported"
-  | "schema-missing"
-  | "extra-key"
-  | "version-invalid"
-  | "scope-invalid"
-  | "scope-identity-conflated"
-  | "wallet-invalid"
-  | "wallet-duplicate"
-  | "attestation-missing"
-  | "attestation-altered"
-  | "approval-reference-invalid";
-
-export interface D6InventoryRejection {
-  ok: false;
-  /** §7.4: every document-level rejection rejects the document WHOLE. */
-  wholeDocumentRejected: true;
-  code: D6InventoryRejectionCode;
-  message: string;
-}
-
-export interface D6InventoryParsed {
-  ok: true;
-  doc: D6InventoryDocument;
-  /** SHA-256 over the canonical bytes — the inventory identity. */
-  digest: string;
-  /** True when the wallet list is empty (§7.4: valid, coverage zero). */
-  emptyWalletList: boolean;
-}
-
-export type D6InventoryParseResult = D6InventoryParsed | D6InventoryRejection;
-
-const TOP_LEVEL_KEYS = new Set([
-  "schema",
-  "version",
-  "scope",
-  "wallets",
-  "attestation",
-  "approval_reference",
-]);
-const SCOPE_KEYS = new Set([
-  "cluster",
-  "pool_address",
-  "lp_mint",
-  "gravevault_program_id",
-  "expected_amm_program_id",
-]);
-const WALLET_KEYS = new Set(["wallet", "label", "role", "added_in_version", "notes"]);
-const ATTESTATION_KEYS = new Set(["text", "effective_date"]);
-
-function hasExactlyKeys(obj: Record<string, unknown>, allowed: Set<string>): boolean {
-  for (const k of Object.keys(obj)) if (!allowed.has(k)) return false;
-  return true;
-}
-
-function missingKeys(obj: Record<string, unknown>, required: Iterable<string>): string[] {
-  return [...required].filter((k) => !(k in obj));
-}
-
-/** Deterministic canonical JSON: recursively sorted keys, no whitespace. */
-export function canonicalJsonBytes(value: unknown): Buffer {
-  const canonicalize = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(canonicalize);
-    if (v !== null && typeof v === "object") {
-      const out: Record<string, unknown> = {};
-      for (const k of Object.keys(v as Record<string, unknown>).sort())
-        out[k] = canonicalize((v as Record<string, unknown>)[k]);
-      return out;
-    }
-    return v;
-  };
-  return Buffer.from(JSON.stringify(canonicalize(value)), "utf8");
-}
-
-/** SHA-256 over the canonical bytes — the inventory identity / digest. */
-export function canonicalDigest(value: unknown): string {
-  return createHash("sha256").update(canonicalJsonBytes(value)).digest("hex");
-}
-
-function reject(code: D6InventoryRejectionCode, message: string): D6InventoryRejection {
-  return { ok: false, wholeDocumentRejected: true, code, message };
-}
-
-function validateAddress(value: unknown, what: string): string | null {
-  if (typeof value !== "string" || !isBase58_32Bytes(value)) {
-    return `${what}: must be a base58 string decoding to exactly 32 bytes`;
-  }
-  return null;
-}
-
-function validateIsoDate(value: unknown, what: string): string | null {
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-    Number.isNaN(Date.parse(`${value}T00:00:00Z`))
-  ) {
-    return `${what}: must be an ISO date (YYYY-MM-DD)`;
-  }
-  return null;
+/**
+ * Is D6 suppression governance configured AT ALL? Only the two owner-supply
+ * credentials count: the D6-OD-14 allowlist and the digest pin. Coordinates
+ * have safe project defaults (D6-OD-1); scope envs are verified inputs. When
+ * NOTHING is configured the route is in the §8.6 Case C posture: no
+ * suppression scope exists and no verification calls are made.
+ */
+export function isSuppressionGovernanceConfigured(env: SuppressionLoadEnv): boolean {
+  return (
+    (env.GY_D6_APPROVER_ALLOWLIST !== null && env.GY_D6_APPROVER_ALLOWLIST.trim() !== "") ||
+    (env.GY_D6_INVENTORY_DIGEST !== null && env.GY_D6_INVENTORY_DIGEST.trim() !== "")
+  );
 }
 
 /**
- * Canonical membership key: the decoded 32 bytes as hex. Two base58 strings
- * that decode to the same bytes are the SAME wallet — membership is decided
- * on bytes, never on string equality (§7.3 duplicate rule, generalized).
+ * Build the §7.2 verification config from the environment. Returns null when
+ * governance is not configured (Case C). Throws nothing: incomplete configs
+ * are surfaced by the verification procedure itself as specific D6-0
+ * rejection codes (e.g. `allowlist-absent`).
  */
-function membershipKey(wallet: string): string {
-  return Buffer.from(new PublicKey(wallet).toBytes()).toString("hex");
-}
-
-/**
- * Parse and validate an inventory document (strict D6-0 schema). Accepts
- * raw bytes/JSON text. Returns either a fully validated document with its
- * canonical digest, or a whole-document rejection. This function NEVER
- * approves anything — approval binding is the owner-pinned digest comparison
- * plus, upstream of this module, the D6-0 owner-commit verification.
- */
-export function parseInventoryDocument(raw: string | Buffer | unknown): D6InventoryParseResult {
-  let json: unknown;
-  if (typeof raw === "string" || Buffer.isBuffer(raw)) {
-    try {
-      json = JSON.parse(raw.toString("utf8"));
-    } catch {
-      return reject("not-json", "document is not valid JSON");
-    }
-  } else {
-    json = raw;
-  }
-  if (json === null || typeof json !== "object" || Array.isArray(json)) {
-    return reject("schema-missing", "document must be a JSON object");
-  }
-  const obj = json as Record<string, unknown>;
-  if (!hasExactlyKeys(obj, TOP_LEVEL_KEYS)) {
-    return reject("extra-key", `top-level keys must be exactly: ${[...TOP_LEVEL_KEYS].join(", ")}`);
-  }
-  const missing = missingKeys(obj, TOP_LEVEL_KEYS);
-  if (missing.includes("attestation")) {
-    return reject(
-      "attestation-missing",
-      "attestation is a mandatory schema field; an inventory lacking the attestation is rejected whole (§7.2 item 4)",
-    );
-  }
-  if (missing.length > 0) {
-    return reject("schema-missing", `missing top-level key(s): ${missing.join(", ")}`);
-  }
-
-  if (obj.schema !== INVENTORY_SCHEMA_ID) {
-    return reject(
-      "schema-unsupported",
-      `unsupported schema: ${JSON.stringify(obj.schema)} (expected ${INVENTORY_SCHEMA_ID})`,
-    );
-  }
-
-  const version = obj.version;
-  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
-    return reject("version-invalid", "version must be an integer >= 1");
-  }
-
-  const scope = obj.scope;
-  if (scope === null || typeof scope !== "object" || Array.isArray(scope)) {
-    return reject("scope-invalid", "scope must be an object");
-  }
-  const scopeObj = scope as Record<string, unknown>;
-  if (!hasExactlyKeys(scopeObj, SCOPE_KEYS)) {
-    return reject("scope-invalid", `scope keys must be exactly: ${[...SCOPE_KEYS].join(", ")}`);
-  }
-  const scopeErrors = [
-    ...(typeof scopeObj.cluster === "string" && scopeObj.cluster !== ""
-      ? []
-      : ["scope.cluster: must be a non-empty string"]),
-    validateAddress(scopeObj.pool_address, "scope.pool_address"),
-    validateAddress(scopeObj.lp_mint, "scope.lp_mint"),
-    validateAddress(scopeObj.gravevault_program_id, "scope.gravevault_program_id"),
-    validateAddress(scopeObj.expected_amm_program_id, "scope.expected_amm_program_id"),
-  ].filter((e): e is string => e !== null);
-  if (scopeErrors.length > 0) {
-    return reject("scope-invalid", scopeErrors.join("; "));
-  }
-  if (scopeObj.gravevault_program_id === scopeObj.expected_amm_program_id) {
-    return reject(
-      "scope-identity-conflated",
-      "scope.gravevault_program_id and scope.expected_amm_program_id must be distinct identities (§7.3/§10): the loader rejects a document that conflates them",
-    );
-  }
-
-  if (!Array.isArray(obj.wallets)) {
-    return reject("wallet-invalid", "wallets must be an array");
-  }
-  const seen = new Set<string>();
-  for (const w of obj.wallets) {
-    if (w === null || typeof w !== "object" || Array.isArray(w)) {
-      return reject("wallet-invalid", "each wallet entry must be an object");
-    }
-    const wObj = w as Record<string, unknown>;
-    if (!hasExactlyKeys(wObj, WALLET_KEYS)) {
-      return reject(
-        "wallet-invalid",
-        `wallet entry keys must be exactly: ${[...WALLET_KEYS].join(", ")} (no extras)`,
-      );
-    }
-    const walletErrors = [
-      validateAddress(wObj.wallet, "wallet"),
-      typeof wObj.label === "string" && wObj.label !== ""
-        ? null
-        : "label: must be a non-empty string",
-      typeof wObj.role === "string" && (D6_WALLET_ROLES as readonly string[]).includes(wObj.role)
-        ? null
-        : `role: must be one of ${D6_WALLET_ROLES.join(" | ")}`,
-      typeof wObj.added_in_version === "number" &&
-      Number.isInteger(wObj.added_in_version) &&
-      wObj.added_in_version >= 1 &&
-      wObj.added_in_version <= version
-        ? null
-        : `added_in_version: must be an integer between 1 and the document version (${version})`,
-      wObj.notes === undefined || typeof wObj.notes === "string"
-        ? null
-        : "notes: must be a string when present",
-    ].filter((e): e is string => e !== null);
-    if (walletErrors.length > 0) {
-      return reject("wallet-invalid", walletErrors.join("; "));
-    }
-    const key = membershipKey(wObj.wallet as string);
-    if (seen.has(key)) {
-      return reject(
-        "wallet-duplicate",
-        "two entries resolve to the same 32 bytes after base58 canonicalization — the whole document is rejected (never partial-load)",
-      );
-    }
-    seen.add(key);
-  }
-
-  const att = obj.attestation;
-  if (att === null || typeof att !== "object" || Array.isArray(att)) {
-    return reject(
-      "attestation-missing",
-      "attestation is a mandatory schema field; an inventory lacking the attestation is rejected whole",
-    );
-  }
-  const attObj = att as Record<string, unknown>;
-  if (!hasExactlyKeys(attObj, ATTESTATION_KEYS)) {
-    return reject(
-      "attestation-missing",
-      `attestation keys must be exactly: ${[...ATTESTATION_KEYS].join(", ")}`,
-    );
-  }
-  const dateError = validateIsoDate(attObj.effective_date, "attestation.effective_date");
-  if (dateError !== null) {
-    return reject("attestation-missing", dateError);
-  }
-  if (attObj.text !== D6_COMPLETENESS_ATTESTATION_TEXT) {
-    return reject(
-      "attestation-altered",
-      "attestation.text does not match the fixed completeness attestation — the document is rejected whole (§7.2 item 4, §7.4)",
-    );
-  }
-
-  if (typeof obj.approval_reference !== "string" || obj.approval_reference.trim() === "") {
-    return reject(
-      "approval-reference-invalid",
-      "approval_reference must be a non-empty string naming an owner decision record",
-    );
-  }
-
-  const doc = json as unknown as D6InventoryDocument;
+export function loadSuppressionVerificationConfig(env: SuppressionLoadEnv): D6InventoryVerificationConfig | null {
+  if (!isSuppressionGovernanceConfigured(env)) return null;
+  const allowlist = (env.GY_D6_APPROVER_ALLOWLIST ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  const staleRaw = (env.GY_D6_INVENTORY_STALE_POLICY ?? D6_INVENTORY_DEFAULT_STALE_POLICY).trim().toLowerCase();
+  const freshnessRaw = Number.parseInt(env.GY_D6_INVENTORY_FRESHNESS_DAYS ?? "", 10);
   return {
-    ok: true,
-    doc,
-    digest: canonicalDigest(json),
-    emptyWalletList: doc.wallets.length === 0,
+    approverAllowlist: allowlist,
+    inventoryDigest: env.GY_D6_INVENTORY_DIGEST?.trim().toLowerCase() || null,
+    inventoryGithubRepo: env.GY_D6_INVENTORY_GITHUB_REPO?.trim() || D6_INVENTORY_DEFAULT_REPO,
+    inventoryPath: env.GY_D6_INVENTORY_PATH?.trim() || D6_INVENTORY_DEFAULT_PATH,
+    inventoryFreshnessDays:
+      Number.isInteger(freshnessRaw) && freshnessRaw > 0 ? freshnessRaw : D6_INVENTORY_DEFAULT_FRESHNESS_DAYS,
+    stalePolicy: staleRaw === "halt" ? "halt" : "warn",
+    scope: {
+      cluster: env.GY_D6_INVENTORY_SCOPE_CLUSTER?.trim() || "",
+      poolAddress: env.GY_D6_INVENTORY_SCOPE_POOL_ADDRESS?.trim() || "",
+      lpMint: env.GY_D6_INVENTORY_SCOPE_LP_MINT?.trim() || "",
+      gravevaultProgramId: env.GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID?.trim() || "",
+      expectedAmmProgramId: env.GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID?.trim() || null,
+    },
   };
 }
 
 // ---------------------------------------------------------------------------
-// The suppression load + decision
+// The per-load §7.2 verification + prior-version history (findings 1 + 2)
 // ---------------------------------------------------------------------------
 
 /** Inventory status vocabulary — mirrors §13.2 d6_monitor_runs.inventory_status. */
@@ -393,45 +203,56 @@ export interface SuppressionInventoryLoadResult {
   status: SuppressionInventoryStatus;
   /** Honest reason when the status is not `approved`; null when approved. */
   reason: string | null;
-  /** Canonical digest of the loaded document (approved or rejected-with-digest). */
-  inventoryId: string | null;
-  /** Document version when parsed; null when unparseable. */
-  inventoryVersion: number | null;
-  /** Wallet count when parsed; null when unparseable. */
-  walletCount: number | null;
-  /** Membership keys (hex of the 32 decoded bytes) — approved loads only. */
+  /** D6-0 rejection taxonomy code (null when approved / missing). */
+  reasonCode: InventoryRejectionCode | null;
+  /**
+   * The verified approved-version records — the CURRENT version (when the
+   * current verification approved it) plus every PRIOR approved version
+   * recovered from the owner's verified repository history (§8.6 Cases
+   * A/B). Empty when nothing is verifiable.
+   */
+  approvedVersions: ReadonlyArray<D6InventoryVersionRecord>;
+  /** The current approved version, when the current load is approved. */
+  currentVersion: D6InventoryVersionRecord | null;
+  /** §8.6 Cases A/B union membership (canonical hex keys). Approved loads only. */
   members: ReadonlySet<string>;
+  /** Current-version freshness flag (D6-OD-3 warn budget); null when n/a. */
+  stale: boolean | null;
+  /** The verification configuration summary actually used (disclosed). */
+  configSummary: {
+    repo: string;
+    path: string;
+    decisionRecordRepo: string;
+    freshnessDays: number;
+    stalePolicy: "warn" | "halt";
+    allowlistSize: number;
+  } | null;
   /** Server clock (unix ms) at load time — the route's "checked at". */
   checkedAtUnixMs: number;
 }
 
-export interface SuppressionLoadEnv {
-  /** Absolute path to the owner-approved inventory document on disk. */
-  GY_D6_SUPPRESSION_INVENTORY_PATH: string | null;
-  /** Owner-pinned canonical digest (SHA-256 hex) of the approved document. */
-  GY_D6_SUPPRESSION_INVENTORY_DIGEST: string | null;
-}
-
 /**
- * Load the suppression inventory with the §7.4 fail-closed rules. One load
- * per route request (the route is force-dynamic and re-evaluates every
- * upstream fact per request; a small local file read is consistent with
- * that discipline and with §7.2's "executed by the loader at every load").
+ * Load the suppression inventory with the FULL §7.2 approval verification on
+ * every load (the finding-1 remediation): a matching digest alone is never
+ * approval. One load per route request (the route is force-dynamic and
+ * re-evaluates every upstream fact per request; §7.2 item 3 — "executed by
+ * the loader at every load").
  *
  * Statuses:
- *   - `approved`      — document parsed, attestation intact, digest EQUALS
- *                       the owner-pinned digest. Only then is `members`
- *                       populated.
- *   - `unverifiable`  — document parsed but the digest pin is missing or
- *                       does not match: a digest proves byte identity, never
- *                       approval — an unpinned or mismatched load is never
- *                       trusted (§7.4 "approval not verifiable").
- *   - `rejected`      — schema/attestation/duplicate rejection: the document
- *                       is invalid WHOLE (§7.4).
- *   - `missing`       — no inventory path configured: NO suppression scope
- *                       exists yet (§8.6 Case C — wallets outside any
- *                       approved inventory are outside D6's scope entirely;
- *                       this is the not-yet-governed posture, not a failure).
+ *   - `approved`      — the CURRENT version passed the full §7.2 procedure;
+ *                       membership = union(current, all prior approved
+ *                       versions recovered from the verified history).
+ *   - `rejected`      — the current verification failed with a specific D6-0
+ *                       reason code (allowlist-absent, commit-unsigned,
+ *                       approver-not-allowlisted, digest-mismatch,
+ *                       inventory-absent, …). Membership from the verified
+ *                       HISTORY still applies (Cases A/B + D6-OD-10).
+ *   - `unverifiable`  — the verification SOURCE itself was unavailable
+ *                       (network/API); completeness of history cannot be
+ *                       established, so nothing is verified this load. The
+ *                       route falls back to its last-known-good cache.
+ *   - `missing`       — no governance configured (no allowlist, no digest
+ *                       pin): NO suppression scope exists (§8.6 Case C).
  *
  * This function never throws and never invents wallet membership.
  */
@@ -439,86 +260,182 @@ export async function loadSuppressionInventory(
   env: SuppressionLoadEnv,
   io: {
     nowMs: number;
-    readFile: (path: string) => Promise<Uint8Array>;
+    fetchImpl?: typeof fetch;
   },
 ): Promise<SuppressionInventoryLoadResult> {
-  const { GY_D6_SUPPRESSION_INVENTORY_PATH: path, GY_D6_SUPPRESSION_INVENTORY_DIGEST: pinned } = env;
-  if (path === null || path.trim() === "") {
+  const config = loadSuppressionVerificationConfig(env);
+  if (config === null) {
     return {
       status: "missing",
       reason:
-        "GY_D6_SUPPRESSION_INVENTORY_PATH is not configured: no approved Salvor inventory is loaded, so no wallet is treated as inventory-controlled (§8.6 Case C — suppression scope does not exist)",
-      inventoryId: null,
-      inventoryVersion: null,
-      walletCount: null,
+        "D6 inventory governance is not configured (no GY_D6_APPROVER_ALLOWLIST and no GY_D6_INVENTORY_DIGEST): no approved Salvor inventory is verifiable, so no wallet is treated as inventory-controlled (§8.6 Case C — suppression scope does not exist)",
+      reasonCode: null,
+      approvedVersions: [],
+      currentVersion: null,
       members: new Set(),
+      stale: null,
+      configSummary: null,
       checkedAtUnixMs: io.nowMs,
     };
   }
+  const repo = config.inventoryGithubRepo as string;
+  const decisionRecordRepo = env.GY_D6_INVENTORY_DECISION_RECORD_REPO?.trim() || D6_INVENTORY_DEFAULT_DECISION_RECORD_REPO;
+  const summary = {
+    repo,
+    path: config.inventoryPath,
+    decisionRecordRepo,
+    freshnessDays: config.inventoryFreshnessDays,
+    stalePolicy: config.stalePolicy,
+    allowlistSize: config.approverAllowlist.length,
+  };
 
-  let bytes: Uint8Array;
-  try {
-    bytes = await io.readFile(path);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return {
-      status: "unverifiable",
-      reason: `inventory document could not be read (${msg.slice(0, 160)}) — inventory status is undeterminable (fail closed, §14.1 item 4)`,
-      inventoryId: null,
-      inventoryVersion: null,
-      walletCount: null,
-      members: new Set(),
-      checkedAtUnixMs: io.nowMs,
-    };
-  }
+  const source = createGitHubOwnerCommitSource({
+    repo,
+    decisionRecordRepo,
+    decisionRecordPaths: ["docs/specs/D6_Owner_Decision_Record.md"],
+    token: env.GY_D6_INVENTORY_GITHUB_TOKEN?.trim() || undefined,
+    fetchImpl: io.fetchImpl,
+  });
 
-  const parsed = parseInventoryDocument(Buffer.from(bytes));
-  if (!parsed.ok) {
+  // 0. Defense in depth — mirror D6-0 verifyInventoryApproval step 0 EXACTLY
+  //    so config gaps surface with the D6-0 taxonomy codes before any
+  //    network call (the allowlist must be non-empty — D6-OD-14 — and the
+  //    digest pin must exist; engineering never invents either).
+  if (config.approverAllowlist.length === 0) {
     return {
       status: "rejected",
-      reason: `inventory document rejected WHOLE (${parsed.code}): ${parsed.message.slice(0, 200)} (§7.4)`,
-      inventoryId: null,
-      inventoryVersion: null,
-      walletCount: null,
-      members: new Set(),
-      checkedAtUnixMs: io.nowMs,
-    };
-  }
-
-  const digest = parsed.digest;
-  if (pinned === null || pinned.trim() === "") {
-    return {
-      status: "unverifiable",
       reason:
-        "GY_D6_SUPPRESSION_INVENTORY_DIGEST is not pinned: a digest proves byte identity, never approval — an unpinned inventory load is never trusted (§7.2/§7.4, fail closed)",
-      inventoryId: digest,
-      inventoryVersion: parsed.doc.version,
-      walletCount: parsed.doc.wallets.length,
+        "allowlist-absent: owner approver allowlist (D6-OD-14) is absent or empty — fail closed; the owner must supply the allowlist before inventory verification can run",
+      reasonCode: "allowlist-absent",
+      approvedVersions: [],
+      currentVersion: null,
       members: new Set(),
+      stale: null,
+      configSummary: summary,
       checkedAtUnixMs: io.nowMs,
     };
   }
-  if (pinned.trim().toLowerCase() !== digest) {
+  if (config.inventoryDigest === null) {
     return {
-      status: "unverifiable",
-      reason: `inventory digest mismatch: the document on disk (${digest.slice(0, 12)}…) does not match the owner-pinned digest (${pinned.trim().slice(0, 12)}…) — approval not verifiable (§7.4, fail closed)`,
-      inventoryId: digest,
-      inventoryVersion: parsed.doc.version,
-      walletCount: parsed.doc.wallets.length,
+      status: "rejected",
+      reason:
+        "allowlist-absent: owner-supplied verification inputs are missing (pinned digest) — fail closed; these cannot be invented by engineering",
+      reasonCode: "allowlist-absent",
+      approvedVersions: [],
+      currentVersion: null,
       members: new Set(),
+      stale: null,
+      configSummary: summary,
       checkedAtUnixMs: io.nowMs,
     };
   }
 
+  // 1. The approved-version HISTORY (durable, auditable — §8.6 Cases A/B).
+  //    A source failure here is `verification-unavailable`: the completeness
+  //    of history cannot be established, so NOTHING is verified this load.
+  let history: D6ApprovedVersionHistory | null = null;
+  try {
+    history = await verifyApprovedVersionHistory({ config, source, nowIso: () => new Date(io.nowMs).toISOString() });
+  } catch (e) {
+    return {
+      status: "unverifiable",
+      reason: `approved-version history could not be verified (${e instanceof Error ? e.message.slice(0, 200) : String(e)}) — inventory status is undeterminable; fail closed (§7.2, D6-OD-10)`,
+      reasonCode: "verification-unavailable",
+      approvedVersions: [],
+      currentVersion: null,
+      members: new Set(),
+      stale: null,
+      configSummary: summary,
+      checkedAtUnixMs: io.nowMs,
+    };
+  }
+
+  // 2. The CURRENT version: full §7.2 verification against main's blob.
+  const readInventoryFile = () => source.getBlobAt(config.inventoryPath, "main");
+  const verification = await verifyInventoryApproval({
+    config,
+    readInventoryFile,
+    source,
+    nowIso: () => new Date(io.nowMs).toISOString(),
+  });
+
+  if (verification.status === "approved") {
+    const members = new Set(history.membership);
+    for (const w of verification.wallets) {
+      members.add(Buffer.from(new PublicKey(w.wallet).toBytes()).toString("hex"));
+    }
+    return {
+      status: "approved",
+      reason: null,
+      reasonCode: null,
+      approvedVersions: [
+        verification.record,
+        ...history.versions.filter((v) => v.inventoryId !== verification.record.inventoryId),
+      ],
+      currentVersion: verification.record,
+      members,
+      stale: verification.stale,
+      configSummary: summary,
+      checkedAtUnixMs: io.nowMs,
+    };
+  }
+
+  // Rejected / unverifiable current load: the durable verified HISTORY still
+  // defines the fail-closed suppression scope (§8.6 Cases A/B; D6-OD-10).
+  const status: SuppressionInventoryStatus =
+    verification.reasonCode === "verification-unavailable" ? "unverifiable" : "rejected";
   return {
-    status: "approved",
-    reason: null,
-    inventoryId: digest,
-    inventoryVersion: parsed.doc.version,
-    walletCount: parsed.doc.wallets.length,
-    members: new Set(parsed.doc.wallets.map((w) => membershipKey(w.wallet))),
+    status,
+    reason: `${verification.reasonCode}: ${verification.message}`,
+    reasonCode: verification.reasonCode,
+    approvedVersions: history.versions,
+    currentVersion: null,
+    members: new Set(history.membership),
+    stale: null,
+    configSummary: summary,
     checkedAtUnixMs: io.nowMs,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Per-request decision (pure; last-known-good is injected)
+// ---------------------------------------------------------------------------
+
+/**
+ * The caller-held last-known-good verified membership. Produced ONLY from a
+ * successful load (verified history); held per server instance as a
+ * disclosed FALLBACK for transient verification-source unavailability. It is
+ * never presented as durable history — the durable source is the owner's
+ * verified repository history itself.
+ */
+export interface LastKnownGoodMembership {
+  members: ReadonlySet<string>;
+  checkedAtUnixMs: number;
+  /** Where the set came from: a verified load or a prior in-process load. */
+  source: "verified-history" | "process-cache";
+}
+
+export interface SuppressionDecision {
+  /** True ⇔ the queried wallet's prepared claim must be stripped. */
+  suppressed: boolean;
+  /** Machine-readable reason code (§8.5 discipline); null when not suppressed. */
+  reasonCode: SalvorSuppressionReasonCode;
+  /** The exact note for the suppressed wallet; null when not suppressed. */
+  note: string | null;
+  /**
+   * Which membership fact produced the decision: the verified approved
+   * history (current + prior versions, Cases A/B), or the last-known-good
+   * fallback (D6-OD-10).
+   */
+  basis: "approved-history" | "last-known-good" | null;
+  /**
+   * True when inventory approval is undeterminable AND no verified
+   * known-good membership exists: EVERY wallet is ambiguous and the gated
+   * stable-pointer source must withhold preparation (§14.1 item 4 — a
+   * prepared instruction is never served for an ambiguous wallet). The
+   * route applies this to stable-pointer wallet views only.
+   */
+  ambiguousWithhold: boolean;
 }
 
 /**
@@ -528,44 +445,29 @@ export async function loadSuppressionInventory(
  * a wallet view for such a wallet, so there is nothing to suppress).
  */
 export function canonicalWalletKey(wallet: string): string | null {
-  return isBase58_32Bytes(wallet) ? membershipKey(wallet) : null;
-}
-
-// ---------------------------------------------------------------------------
-// Per-request decision (pure; last-known-good is injected)
-// ---------------------------------------------------------------------------
-
-export interface SuppressionDecision {
-  /** True ⇔ the queried wallet's prepared claim must be stripped. */
-  suppressed: boolean;
-  /** Machine-readable reason code (§8.5 discipline); null when not suppressed. */
-  reasonCode: SalvorSuppressionReasonCode;
-  /** The exact §14.1 note for the suppressed wallet; null when not suppressed. */
-  note: string | null;
-  /**
-   * Which membership fact produced the decision: the current approved load,
-   * or the last known-good digest match (fail-closed fallback, D6-OD-10).
-   */
-  basis: "current-inventory" | "last-known-good" | null;
+  try {
+    return Buffer.from(new PublicKey(wallet).toBytes()).toString("hex");
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Evaluate ONE queried wallet against the loaded inventory state and the
- * caller-held last known-good approved membership (§14.1 item 4, D6-OD-10):
+ * Evaluate ONE queried wallet against the loaded verification state and the
+ * caller-held last-known-good membership (§14.1 items 2–5, §8.6 Cases
+ * A/B/C, D6-OD-10):
  *
- *   - current load `approved`      → suppress exactly the member wallets
- *                                     (basis `current-inventory`).
+ *   - current load `approved`      → suppress exactly the UNION members
+ *                                     (current + every prior approved
+ *                                     version — basis `approved-history`).
  *   - current load undeterminable  → suppress wallets matched by the LAST
- *                                     KNOWN-GOOD approved digest (basis
+ *                                     KNOWN-GOOD verified membership (basis
  *                                     `last-known-good`), with the
- *                                     undeterminable note + reason; wallets
- *                                     NOT matched by the last known-good
- *                                     set are NOT suppressed (their
- *                                     non-inventory behavior is unchanged,
- *                                     §14.1 item 5 — D6-OD-10's approved
- *                                     default scopes the fail-closed
- *                                     suppression to last-known-good
- *                                     matches, never to everyone).
+ *                                     undeterminable note + reason;
+ *                                     wallets NOT matched keep ordinary
+ *                                     behavior (§14.1 item 5); when NO
+ *                                     known-good exists, `ambiguousWithhold`
+ *                                     is set (fail closed — §14.1 item 4).
  *   - current load `missing`       → no suppression scope exists (§8.6 Case
  *                                     C): nobody is suppressed on this
  *                                     basis, and no suppression is claimed.
@@ -577,77 +479,133 @@ export interface SuppressionDecision {
 export function evaluateSuppression(
   walletKey: string | null,
   current: SuppressionInventoryLoadResult,
-  lastKnownGood: { inventoryId: string; members: ReadonlySet<string>; checkedAtUnixMs: number } | null,
+  lastKnownGood: LastKnownGoodMembership | null,
 ): SuppressionDecision {
   if (walletKey === null) {
-    return { suppressed: false, reasonCode: null, note: null, basis: null };
+    return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
   if (current.status === "approved") {
     if (current.members.has(walletKey)) {
-      return { suppressed: true, reasonCode: "inventory-controlled", note: SALVOR_SUPPRESSION_NOTE, basis: "current-inventory" };
+      return {
+        suppressed: true,
+        reasonCode: "inventory-controlled",
+        note: SALVOR_SUPPRESSION_NOTE,
+        basis: "approved-history",
+        ambiguousWithhold: false,
+      };
     }
-    return { suppressed: false, reasonCode: null, note: null, basis: null };
+    return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
   if (current.status === "missing") {
-    // §8.6 Case C: no approved inventory exists → no suppression scope.
-    return { suppressed: false, reasonCode: null, note: null, basis: null };
+    // §8.6 Case C: no governance configured → no suppression scope.
+    return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
-  // rejected | unverifiable ⇒ inventory status undeterminable (fail closed).
-  if (lastKnownGood !== null && lastKnownGood.members.has(walletKey)) {
-    return {
-      suppressed: true,
-      reasonCode: "inventory-undeterminable-lkg-match",
-      note: SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE,
-      basis: "last-known-good",
-    };
+  // rejected | unverifiable ⇒ inventory approval undeterminable (fail closed).
+  const lkg = lastKnownGood;
+  if (lkg !== null && lkg.members.size > 0) {
+    if (lkg.members.has(walletKey)) {
+      return {
+        suppressed: true,
+        reasonCode: "inventory-undeterminable-lkg-match",
+        note: SALVOR_SUPPRESSION_UNDETERMINABLE_NOTE,
+        basis: "last-known-good",
+        ambiguousWithhold: false,
+      };
+    }
+    // D6-OD-10 scoping: unmatched wallets keep ordinary behavior (§14.1 item 5).
+    return { suppressed: false, reasonCode: null, note: null, basis: null, ambiguousWithhold: false };
   }
-  return { suppressed: false, reasonCode: null, note: null, basis: null };
+  // No verified known-good membership exists at all: EVERY wallet is
+  // ambiguous — preparation is withheld on the gated source (§14.1 item 4).
+  return {
+    suppressed: false,
+    reasonCode: "inventory-unverifiable-no-known-good",
+    note: SALVOR_SUPPRESSION_AMBIGUOUS_NOTE,
+    basis: null,
+    ambiguousWithhold: true,
+  };
 }
 
+// ---------------------------------------------------------------------------
+// Route payload + view strip
+// ---------------------------------------------------------------------------
+
 /**
- * Apply the suppression decision to a computed wallet view (§14.1 item 2):
+ * Apply a suppression decision to a computed wallet view (§14.1 item 2):
  * `preparedClaim` is stripped (null) and the view's note carries the exact
- * §14.1 explanation. This composes with the existing source-kind strip
- * (§14.1: "both apply") — when the actionability gate ALSO stripped this
- * view (stable-pointer, gate off), both honest notes ride: the suppression
- * note first (it names the wallet-level policy), then the gate note.
+ * honest explanation. Composes with the gate strip (§14.1: "both apply").
  *
- * The input view is never mutated; a non-suppressed decision returns the
- * view unchanged. A suppressed view keeps every other field — grounding,
- * entry, proof, claim-record evidence — so the wallet remains fully
- * displayed (only claim PREPARATION is disabled).
+ * Two strip paths:
+ *   - `decision.suppressed` — a verified inventory wallet (any prior or
+ *     current approved version): stripped on EVERY source kind (the wallet
+ *     is governed regardless of how the artifact arrived).
+ *   - `decision.ambiguousWithhold` — undeterminable approval with no
+ *     known-good: stripped ONLY when the view actually carries a prepared
+ *     instruction (i.e. the gated stable-pointer source with the gate on —
+ *     the only path that can, §14.5).
+ *
+ * The input view is never mutated. A stripped view keeps every other
+ * field — grounding, entry, proof, claim-record evidence — so the wallet
+ * remains fully displayed (only claim PREPARATION is disabled).
  */
 export function applySalvorSuppressionToView(
   view: import("../claimsContract").WalletClaimView,
   decision: SuppressionDecision,
   gateStrippedNote: string | null,
 ): import("../claimsContract").WalletClaimView {
-  if (!decision.suppressed) return view;
-  // `gateStrippedNote` is passed by the route ONLY when the actionability
-  // gate actually stripped this view (its amountNote IS the gate note) —
-  // both honest notes then ride, suppression first.
-  const composedNote =
-    gateStrippedNote !== null ? `${decision.note} ${gateStrippedNote}` : (decision.note as string);
+  const priorNote = view.amountNote;
+  const strip = decision.suppressed || (decision.ambiguousWithhold && view.preparedClaim !== null);
+  if (!strip) return view;
+  const parts: string[] = [];
+  if (decision.note !== null) parts.push(decision.note);
+  if (priorNote !== null && priorNote !== gateStrippedNote) parts.push(priorNote);
+  if (gateStrippedNote !== null) parts.push(gateStrippedNote);
   return {
     ...view,
     preparedClaim: null,
-    amountNote: composedNote,
+    amountNote: parts.join(" "),
   };
 }
 
 /**
  * The machine-readable suppression state carried by the claims-route payload
  * (top-level `salvorSuppression`). It always answers honestly: what was
- * loaded, whether the queried wallet was suppressed, and on what basis.
+ * verified, from where, whether the queried wallet was suppressed, and on
+ * what basis.
  */
 export interface SalvorSuppressionPayload {
   status: SuppressionInventoryStatus;
   reason: string | null;
-  inventoryId: string | null;
-  inventoryVersion: number | null;
-  walletCount: number | null;
+  /** D6-0 rejection taxonomy code (null when approved / missing). */
+  reasonCode: InventoryRejectionCode | null;
+  /** Newest verified version (null when nothing is verifiable). */
+  currentVersion: {
+    inventoryId: string;
+    version: number;
+    commitSha: string;
+    approverLogin: string;
+    signatureVerified: boolean;
+    approvalReference: string;
+    verifiedAt: string;
+  } | null;
+  /** Count of verified approved versions (current + prior, Cases A/B). */
+  approvedVersionCount: number;
+  /** Verified union membership size (canonical 32-byte keys). */
+  membershipWalletCount: number;
+  /** Current-version freshness flag (D6-OD-3); null when n/a. */
+  stale: boolean | null;
+  configSummary: {
+    repo: string;
+    path: string;
+    decisionRecordRepo: string;
+    freshnessDays: number;
+    stalePolicy: "warn" | "halt";
+    allowlistSize: number;
+  } | null;
   lastKnownGoodInventoryId: string | null;
   lastKnownGoodCheckedAtUnixMs: number | null;
+  /** Where the fallback set came from — never presented as durable history. */
+  lastKnownGoodSource: "verified-history" | "process-cache" | null;
   checkedAtUnixMs: number;
   /** Queried wallet only: whether suppression stripped its prepared claim. */
   suppressionApplied: boolean;

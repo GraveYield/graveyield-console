@@ -39,6 +39,8 @@ import {
   type WatchlistWalletDisplay,
 } from "@/lib/gy/d6/watchlistDisplay";
 import type {
+  D6WatchlistClaimEvidence,
+  D6WatchlistReconciliationEvidence,
   D6WatchlistSnapshot,
 } from "@/lib/gy/d6/watchlist";
 
@@ -88,7 +90,18 @@ function FactRow({ label, value, mono = true }: { label: string; value: React.Re
   );
 }
 
-function WalletCard({ w }: { w: WatchlistWalletDisplay }) {
+function WalletCard({
+  w,
+  claimEvidence,
+  reconciliation,
+  pointerTag,
+}: {
+  w: WatchlistWalletDisplay;
+  claimEvidence: D6WatchlistClaimEvidence | null;
+  reconciliation: D6WatchlistReconciliationEvidence | null;
+  /** The run-level stable-pointer tag (§14.2) — null when not recorded. */
+  pointerTag: string | null;
+}) {
   const meta = STATE_META[w.displayState] ?? STATE_META["unavailable"]!;
   return (
     <Card
@@ -122,23 +135,65 @@ function WalletCard({ w }: { w: WatchlistWalletDisplay }) {
           </div>
         )}
 
-        <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-          {/* Dimension 1 — claim evidence (§14.2). */}
-          <div className="rounded-md border border-white/10 p-2">
-            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              claim evidence (dimension 1)
-            </div>
-            <FactRow label="state" value={w.claimEvidence ?? "—"} />
-            <FactRow label="governing slot" value={w.governingContextSlot ?? "—"} />
+        {/* Dimension 1 — claim evidence (§14.2), with the ClaimRecord's OWN
+            fields rendered PROMINENTLY on claimed rows (§14.1 item 3 —
+            finding-3 remediation): slot, timestamp, amount. The governing
+            context slot is context, never a substitute for this evidence. */}
+        <div
+          className={cn(
+            "rounded-md border p-2",
+            w.displayState === "claimed" ? "border-red-500/40 bg-red-500/[0.07]" : "border-white/10",
+          )}
+        >
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            claim evidence (dimension 1) — {w.claimEvidence ?? "—"}
           </div>
-          {/* Dimension 2 — artifact reconciliation (§14.2). */}
-          <div className="rounded-md border border-white/10 p-2">
-            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              artifact reconciliation (dimension 2)
-            </div>
-            <FactRow label="state" value={w.artifactReconciliation ?? "—"} />
-            <FactRow label="reason" value={w.reasonCode ?? "—"} />
+          <FactRow label="claim record PDA" value={claimEvidence?.claimRecordPda ?? "—"} />
+          <FactRow
+            label="claimed at slot (record)"
+            value={claimEvidence?.claimedAtSlot ?? "—"}
+          />
+          <FactRow
+            label="claimed at time (record)"
+            value={claimEvidence?.claimedAtTs !== null && claimEvidence?.claimedAtTs !== undefined
+              ? new Date(Number(claimEvidence.claimedAtTs) * 1000).toISOString().replace("T", " ").slice(0, 19) + "Z"
+              : "—"}
+          />
+          <FactRow
+            label="claimed amount (record)"
+            value={claimEvidence?.claimRecordAmountLamports !== null && claimEvidence?.claimRecordAmountLamports !== undefined
+              ? `${claimEvidence.claimRecordAmountLamports} lamports`
+              : "—"}
+          />
+          <FactRow label="record LP balance (snapshot)" value={claimEvidence?.claimRecordLpBalanceAtSnapshot ?? "—"} />
+          <FactRow label="provider" value={claimEvidence?.providerId ?? "—"} />
+          <FactRow label="commitment" value={claimEvidence?.commitment ?? "—"} />
+          <FactRow label="evidence class" value={claimEvidence?.evidenceClass ?? "—"} />
+          <FactRow label="governing context slot" value={w.governingContextSlot ?? "—"} />
+          {claimEvidence?.recordAnomaly && (
+            <p className="mt-1 text-[11px] leading-relaxed text-amber-200">
+              record anomaly: {claimEvidence.recordAnomalyDetail ?? "flagged"}
+            </p>
+          )}
+        </div>
+        {/* Dimension 2 — artifact reconciliation (§14.2): state, reason, and
+            the digest / pointer tag / D5-gate triple. */}
+        <div className="rounded-md border border-white/10 p-2">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            artifact reconciliation (dimension 2)
           </div>
+          <FactRow label="state" value={w.artifactReconciliation ?? "—"} />
+          <FactRow label="reason" value={w.reasonCode ?? "—"} />
+          <FactRow label="artifact digest" value={shortDigest(reconciliation?.artifactSha256 ?? null)} />
+          <FactRow
+            label="pointer tag"
+            value={
+              reconciliation !== null && reconciliation.artifactSha256 === null
+                ? "n/a (no artifact identity)"
+                : (pointerTag ?? "not recorded this run")
+            }
+          />
+          <FactRow label="leaf present" value={reconciliation?.leafPresent === null || reconciliation?.leafPresent === undefined ? "—" : reconciliation.leafPresent ? "yes" : "no"} />
         </div>
         {w.reasonDetail !== null && (
           <p className="text-[11px] leading-relaxed text-slate-500">{w.reasonDetail}</p>
@@ -289,6 +344,14 @@ export function Watchlist() {
                     <FactRow label="artifact status" value={snapshot.latestRun.artifactStatus ?? "—"} />
                     <FactRow label="artifact digest" value={shortDigest(snapshot.latestRun.artifactSha256)} />
                     <FactRow
+                      label="pointer tag"
+                      value={
+                        snapshot.latestRun.artifactSha256 === null
+                          ? "n/a (no artifact identity)"
+                          : (snapshot.latestRun.artifactPointerTag ?? "not recorded this run")
+                      }
+                    />
+                    <FactRow
                       label="D5 gate"
                       value={snapshot.latestRun.d5AcceptanceRef ?? "pending owner acceptance reference (§11.5)"}
                     />
@@ -309,9 +372,18 @@ export function Watchlist() {
 
               {/* Wallets (§14.2 display, §14.3 claim prominence). */}
               <div className="space-y-3">
-                {display.wallets.map((w) => (
-                  <WalletCard key={w.wallet} w={w} />
-                ))}
+                {display.wallets.map((w) => {
+                  const raw = snapshot.wallets.find((e) => e.wallet === w.wallet) ?? null;
+                  return (
+                    <WalletCard
+                      key={w.wallet}
+                      w={w}
+                      claimEvidence={raw?.claimEvidenceObservation ?? null}
+                      reconciliation={raw?.reconciliationObservation ?? null}
+                      pointerTag={snapshot.latestRun?.artifactPointerTag ?? null}
+                    />
+                  );
+                })}
               </div>
             </>
           )}
