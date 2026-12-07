@@ -20,13 +20,14 @@ const root = path.resolve();
 //     documented deployment shape); a fixed host allowlist would break
 //     legitimate deploys. ws:/wss: keeps local dev HMR working.
 //   · img-src data: covers the wallet adapters' extension-provided icons.
+const isDev = process.env.NODE_ENV === "development";
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self'",
-  "connect-src 'self' https: ws: wss:",
+  isDev ? "connect-src 'self' https: ws: wss:" : "connect-src 'self' https: wss:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -35,6 +36,7 @@ const CSP = [
 
 const securityHeaders = [
   { key: "Content-Security-Policy", value: CSP },
+  { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
   // Backward-compatible framing refusal alongside frame-ancestors.
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
