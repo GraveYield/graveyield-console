@@ -75,6 +75,19 @@ export async function POST(request: Request): Promise<Response> {
       { status: 400, headers: { "cache-control": "no-store" } },
     );
   }
+  const hasControlChars = (s: string): boolean => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x20 || c === 0x7f) return true;
+    }
+    return false;
+  };
+  if (alertKey.length > 256 || operator.length > 128 || hasControlChars(alertKey) || hasControlChars(operator)) {
+    return Response.json(
+      { status: "invalid", reason: "alertKey (max 256) and operator (max 128) must be bounded printable strings" },
+      { status: 400, headers: { "cache-control": "no-store" } },
+    );
+  }
 
   const databaseUrl = process.env.GY_D6_DATABASE_URL?.trim() ?? "";
   if (!databaseUrl) {
@@ -107,8 +120,9 @@ export async function POST(request: Request): Promise<Response> {
       await store.close().catch(() => {});
     }
   } catch (e) {
+    console.error(`[gy/d6/alerts/ack] store write failed: ${e instanceof Error ? e.message : String(e)}`);
     return Response.json(
-      { status: "unavailable", reason: `store write failed: ${e instanceof Error ? e.message : String(e)}` },
+      { status: "unavailable", reason: "store write failed (internal database error — see server logs)" },
       { status: 503, headers: { "cache-control": "no-store" } },
     );
   }

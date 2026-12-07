@@ -55,12 +55,14 @@ export async function GET(): Promise<Response> {
     }
   } catch (e) {
     // A store read failure is an explicit envelope state, never fabricated
-    // data and never a silent empty answer.
+    // data and never a silent empty answer. Log the raw driver error server-
+    // side only so database host/role/schema details are never leaked publicly.
+    console.error(`[gy/d6/watchlist] D6 store read failed: ${e instanceof Error ? e.message : String(e)}`);
     return Response.json(
       {
         status: "unavailable",
-        reason: `D6 store read failed: ${e instanceof Error ? e.message : String(e)}`,
-        disclosures: ["the store error is surfaced verbatim; no data is invented to cover the gap"],
+        reason: "D6 store read failed (internal database error — see server logs)",
+        disclosures: ["database connectivity failed; no data is invented to cover the gap"],
         latestRun: null,
         wallets: [],
         alerts: [],
