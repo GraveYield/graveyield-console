@@ -536,6 +536,12 @@ async function runDrill(manifestPath: string, reportPath: string): Promise<void>
       alerts: plannedAlerts,
     });
 
+    if (!writeRes.classificationInserted || !writeRes.transitionInserted) {
+      throw new Error(
+        `Expected classification and transition to persist (classificationInserted=${writeRes.classificationInserted}, transitionInserted=${writeRes.transitionInserted}, refusal=${writeRes.transitionRefusal})`,
+      );
+    }
+
     await store.completeRun(runId, {
       outcome: "completed",
       finishedAt: new Date(),

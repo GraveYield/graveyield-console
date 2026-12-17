@@ -77,7 +77,7 @@ jobs:
 
           echo "Waiting for local-fork validator to reach finalized slot >= 1..."
           READY=0
-          for _ in $(seq 1 60); do
+          for _ in $(seq 1 90); do
             SLOT=$(curl -sS -X POST "${DRILL_RPC_URL}" \
               -H "Content-Type: application/json" \
               -d '{"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"finalized"}]}' \
@@ -97,6 +97,17 @@ jobs:
 
           bun run tools/d6-a-6-10-local-fork-drill.ts \
             --run-drill /tmp/d6-drill/drill-manifest.json /tmp/d6-drill/d6-a-6-10-drill-report.json
+
+          REPORT_SHA=$(sha256sum /tmp/d6-drill/d6-a-6-10-drill-report.json | awk '{print $1}')
+          {
+            echo "## D6-A-6.10 Live Local-Fork Drill"
+            echo "- Verdict: \`$(jq -r '.verdict' /tmp/d6-drill/d6-a-6-10-drill-report.json)\`"
+            echo "- Report SHA-256: \`${REPORT_SHA}\`"
+            echo "- Validator Genesis: \`$(jq -r '.validator_genesis_hash' /tmp/d6-drill/d6-a-6-10-drill-report.json)\`"
+            echo "- Finalized Slot: \`$(jq -r '.validator_finalized_slot' /tmp/d6-drill/d6-a-6-10-drill-report.json)\`"
+            echo "- Classification: \`$(jq -r '.classification' /tmp/d6-drill/d6-a-6-10-drill-report.json)\` (authoritative=\`$(jq -r '.classification_authoritative' /tmp/d6-drill/d6-a-6-10-drill-report.json)\`)"
+            echo "- Alert: \`$(jq -r '.alert_kind' /tmp/d6-drill/d6-a-6-10-drill-report.json)\` (\`$(jq -r '.alert_priority' /tmp/d6-drill/d6-a-6-10-drill-report.json)\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload immutable D6-A-6.10 drill evidence report
         if: always()
