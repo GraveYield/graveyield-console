@@ -359,7 +359,15 @@ async function runDrill(manifestPath: string, reportPath: string): Promise<void>
     throw new Error(`Observation aborted unexpectedly: ${obsRun.aborted.reasonCode} (${obsRun.aborted.detail})`);
   }
   const presentRows = obsRun.observations.filter(
-    (r) => r.responseStatus === "ok" && r.claimEvidence === "record-present" && r.record?.kind === "validated",
+    (r) =>
+      r.responseStatus === "ok" &&
+      r.claimEvidence === "record-present" &&
+      r.record !== null &&
+      r.record.ownerMatches &&
+      r.record.discriminatorOk &&
+      r.record.decodedOk &&
+      r.record.poolFieldMatches === true &&
+      r.record.holderFieldMatches === true,
   );
   if (presentRows.length !== 2) {
     throw new Error(
@@ -407,7 +415,14 @@ async function runDrill(manifestPath: string, reportPath: string): Promise<void>
     });
 
     const obsInserts: D6ObservationInsert[] = obsRun.observations.map((row) => {
-      const rec = row.record?.kind === "validated" ? row.record.record : null;
+      const rec = row.record;
+      const validRec =
+        rec !== null &&
+        rec.ownerMatches &&
+        rec.discriminatorOk &&
+        rec.decodedOk &&
+        rec.poolFieldMatches === true &&
+        rec.holderFieldMatches === true;
       return {
         runId,
         wallet: row.wallet,
@@ -427,25 +442,24 @@ async function runDrill(manifestPath: string, reportPath: string): Promise<void>
         errorDetail: row.reasonDetail,
         claimRecordPda: manifest.claimRecordPda,
         claimRecordPresent: row.claimEvidence === "record-present",
-        claimRecordOwnerValid: rec !== null,
-        claimRecordDiscriminatorValid: rec !== null,
-        claimRecordData: rec
+        claimRecordOwnerValid: rec ? rec.ownerMatches : null,
+        claimRecordDiscriminatorValid: rec ? rec.discriminatorOk : null,
+        claimRecordData: validRec
           ? {
-              pool_address: rec.poolAddress.toBase58(),
-              lp_holder: rec.lpHolder.toBase58(),
-              amount_lamports: rec.amountLamports.toString(),
-              lp_balance_at_snapshot: rec.lpBalanceAtSnapshot.toString(),
-              claimed_at_slot: rec.claimedAtSlot.toString(),
-              claimed_at_ts: rec.claimedAtTs.toString(),
-              bump: rec.bump,
+              pool_address: manifest.poolAddress,
+              lp_holder: manifest.suppressedSalvorWallet,
+              amount_lamports: rec.amountLamports,
+              lp_balance_at_snapshot: rec.lpBalanceAtSnapshot,
+              claimed_at_slot: rec.claimedAtSlot,
+              claimed_at_ts: rec.claimedAtTs,
             }
           : null,
-        claimedAtSlot: rec ? rec.claimedAtSlot : null,
-        claimedAtTs: rec ? rec.claimedAtTs : null,
-        recordAnomaly: false,
-        recordAnomalyDetail: null,
-        poolRegistryPresent: row.registry?.present ?? null,
-        poolRegistryAmmProgramId: row.registry?.ammProgramId ?? null,
+        claimedAtSlot: rec?.claimedAtSlot ? BigInt(rec.claimedAtSlot) : null,
+        claimedAtTs: rec?.claimedAtTs ? BigInt(rec.claimedAtTs) : null,
+        recordAnomaly: (rec?.anomalies.length ?? 0) > 0,
+        recordAnomalyDetail: rec && rec.anomalies.length > 0 ? rec.anomalies.join("; ") : null,
+        poolRegistryPresent: row.registry ? row.registry.found : null,
+        poolRegistryAmmProgramId: row.registry?.decoded?.ammProgramId ?? null,
         artifactSha256: null,
         artifactStatus: "unavailable",
         leafPresent: null,
@@ -453,7 +467,7 @@ async function runDrill(manifestPath: string, reportPath: string): Promise<void>
         genesisHash: row.genesisHash,
         gravevaultProgramId: manifest.gravevaultProgramId,
         expectedAmmProgramId: manifest.expectedAmmProgramId,
-        identityOk: row.genesisStatus === "ok",
+        identityOk: row.genesisStatus === "verified",
         inventoryId: manifest.inventoryDigest,
         inventoryStatus: "approved",
         observedAt: new Date(row.observedAtUnixMs),
