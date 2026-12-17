@@ -1,0 +1,108 @@
+name: D6-A-6.10 Live Local-Fork Drill
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d6-a-6-10-drill-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: 1.3.14
+  AGAVE_VERSION: v2.1.21
+
+jobs:
+  d6-a-6-10-local-fork-drill:
+    name: D6-A-6.10 live local-fork drill (solana-test-validator + PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gy_d6_drill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DRILL_RPC_URL: http://127.0.0.1:8899
+      DRILL_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gy_d6_drill
+      GY_CLAIMS_ACTIONABILITY_GATE: "OFF"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Install Agave solana-test-validator
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://release.anza.xyz/${AGAVE_VERSION}/install" -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare local-fork PoolRegistry and ClaimRecord accounts
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/d6-drill
+          bun run tools/d6-a-6-10-local-fork-drill.ts --prepare-accounts /tmp/d6-drill
+
+      - name: Start local solana-test-validator and execute D6-A-6.10 drill
+        run: |
+          set -euo pipefail
+          POOL_PDA=$(jq -r '.poolRegistryPda' /tmp/d6-drill/drill-manifest.json)
+          CLAIM_PDA=$(jq -r '.claimRecordPda' /tmp/d6-drill/drill-manifest.json)
+
+          solana-test-validator \
+            --reset \
+            --quiet \
+            --ledger /tmp/d6-drill/ledger \
+            --account "${POOL_PDA}" /tmp/d6-drill/pool-registry.json \
+            --account "${CLAIM_PDA}" /tmp/d6-drill/claim-record.json \
+            > /tmp/d6-drill/validator.log 2>&1 &
+          VALIDATOR_PID=$!
+          trap 'kill "${VALIDATOR_PID}" 2>/dev/null || true' EXIT
+
+          echo "Waiting for local-fork validator to reach finalized slot >= 1..."
+          READY=0
+          for _ in $(seq 1 60); do
+            SLOT=$(curl -sS -X POST "${DRILL_RPC_URL}" \
+              -H "Content-Type: application/json" \
+              -d '{"jsonrpc":"2.0","id":1,"method":"getSlot","params":[{"commitment":"finalized"}]}' \
+              | jq -r '.result // -1' 2>/dev/null || echo "-1")
+            if [ "${SLOT}" -ge 1 ] 2>/dev/null; then
+              echo "Local-fork validator finalized slot=${SLOT}"
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "${READY}" -ne 1 ]; then
+            echo "ERROR: solana-test-validator did not reach finalized slot >= 1"
+            cat /tmp/d6-drill/validator.log || true
+            exit 1
+          fi
+
+          bun run tools/d6-a-6-10-local-fork-drill.ts \
+            --run-drill /tmp/d6-drill/drill-manifest.json /tmp/d6-drill/d6-a-6-10-drill-report.json
+
+      - name: Upload immutable D6-A-6.10 drill evidence report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d6-a-6-10-local-fork-drill-report
+          path: /tmp/d6-drill/d6-a-6-10-drill-report.json
+          retention-days: 90
+          if-no-files-found: error
