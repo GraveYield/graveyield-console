@@ -51,7 +51,11 @@ export function parseDotEnv(raw: string): Record<string, string> {
     if (trimmed === "" || trimmed.startsWith("#")) continue;
     const eq = trimmed.indexOf("=");
     if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
+    let key = trimmed.slice(0, eq).trim();
+    if (key.startsWith("export ")) {
+      key = key.slice("export ".length).trim();
+    }
+    if (key === "") continue;
     let val = trimmed.slice(eq + 1).trim();
     if (
       (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
@@ -75,11 +79,13 @@ export function validateStagedOwnerInputs(
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  // 1. Preserve GY_CLAIMS_ACTIONABILITY_GATE=OFF during Track 2 / B2 staging.
-  const gateRaw = (env.GY_CLAIMS_ACTIONABILITY_GATE ?? "").trim().toLowerCase();
+  // 1. Preserve GY_CLAIMS_ACTIONABILITY_GATE=off during Track 2 / B2 staging.
+  //    Match canonical claimsGate.ts contract: only lowercase "off" (or unset/blank)
+  //    is valid without triggering route-level misconfiguration warnings.
+  const gateRaw = (env.GY_CLAIMS_ACTIONABILITY_GATE ?? "").trim();
   if (gateRaw !== "" && gateRaw !== "off") {
     errors.push(
-      `GY_CLAIMS_ACTIONABILITY_GATE must remain "off" (or unset) during B2 staging — got ${JSON.stringify(env.GY_CLAIMS_ACTIONABILITY_GATE)}`,
+      `GY_CLAIMS_ACTIONABILITY_GATE must remain lowercase "off" (or unset) during B2 staging — got ${JSON.stringify(env.GY_CLAIMS_ACTIONABILITY_GATE)}`,
     );
   }
 
@@ -133,9 +139,25 @@ export function validateStagedOwnerInputs(
     errors.push(
       "suppression governance env incomplete: set GY_D6_APPROVER_ALLOWLIST, GY_D6_INVENTORY_DIGEST, and GY_D6_INVENTORY_SCOPE_*",
     );
+  } else {
+    if (supCfg.approverAllowlist.length === 0) {
+      errors.push("GY_D6_APPROVER_ALLOWLIST is empty (D6-OD-14 requires at least one owner GitHub login)");
+    }
+    if (supCfg.scope.cluster === "") {
+      errors.push("GY_D6_INVENTORY_SCOPE_CLUSTER is required for §7.3/§10.4 scope binding");
+    }
+    if (supCfg.scope.poolAddress === "") {
+      errors.push("GY_D6_INVENTORY_SCOPE_POOL_ADDRESS is required for §7.3/§10.4 scope binding");
+    }
+    if (supCfg.scope.lpMint === "") {
+      errors.push("GY_D6_INVENTORY_SCOPE_LP_MINT is required for §7.3/§10.4 scope binding");
+    }
+    if (supCfg.scope.gravevaultProgramId === "") {
+      errors.push("GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID is required for §7.3/§10.4 scope binding");
+    }
   }
 
-  // 6. Cross-bind inventory canonical digest & scope against staged env.
+  // 6. Cross-bind inventory canonical digest & scope against staged env (observation + suppression).
   if (parsed.ok) {
     const pinnedDigest = (env.GY_D6_INVENTORY_DIGEST ?? "").trim().toLowerCase();
     if (pinnedDigest !== parsed.digest) {
@@ -144,8 +166,9 @@ export function validateStagedOwnerInputs(
       );
     }
 
+    const s = parsed.doc.scope;
+
     if (obsCfg.ok) {
-      const s = parsed.doc.scope;
       const c = obsCfg.config;
       if (s.cluster !== c.cluster) {
         errors.push(`scope.cluster (${s.cluster}) !== GY_D6_CLUSTER (${c.cluster})`);
@@ -164,6 +187,29 @@ export function validateStagedOwnerInputs(
       if (c.expectedAmmProgramId !== null && s.expected_amm_program_id !== c.expectedAmmProgramId) {
         errors.push(
           `scope.expected_amm_program_id (${s.expected_amm_program_id}) !== GY_D6_EXPECTED_AMM_PROGRAM_ID (${c.expectedAmmProgramId})`,
+        );
+      }
+    }
+
+    if (supCfg !== null) {
+      const ss = supCfg.scope;
+      if (ss.cluster !== "" && s.cluster !== ss.cluster) {
+        errors.push(`scope.cluster (${s.cluster}) !== GY_D6_INVENTORY_SCOPE_CLUSTER (${ss.cluster})`);
+      }
+      if (ss.poolAddress !== "" && s.pool_address !== ss.poolAddress) {
+        errors.push(`scope.pool_address (${s.pool_address}) !== GY_D6_INVENTORY_SCOPE_POOL_ADDRESS (${ss.poolAddress})`);
+      }
+      if (ss.lpMint !== "" && s.lp_mint !== ss.lpMint) {
+        errors.push(`scope.lp_mint (${s.lp_mint}) !== GY_D6_INVENTORY_SCOPE_LP_MINT (${ss.lpMint})`);
+      }
+      if (ss.gravevaultProgramId !== "" && s.gravevault_program_id !== ss.gravevaultProgramId) {
+        errors.push(
+          `scope.gravevault_program_id (${s.gravevault_program_id}) !== GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID (${ss.gravevaultProgramId})`,
+        );
+      }
+      if (ss.expectedAmmProgramId !== null && s.expected_amm_program_id !== ss.expectedAmmProgramId) {
+        errors.push(
+          `scope.expected_amm_program_id (${s.expected_amm_program_id}) !== GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID (${ss.expectedAmmProgramId})`,
         );
       }
     }
@@ -267,7 +313,7 @@ export function emitStagingTemplates(outDir: string): {
   const inventoryTemplatePath = join(outDir, "salvor-inventory.v1.template.json");
   const envTemplatePath = join(outDir, "d6.staging.env.template");
   writeFileSync(inventoryTemplatePath, JSON.stringify(inventoryTemplate, null, 2) + "\n");
-  writeFileSync(envTemplatePath, envTemplate);
+  writeFileSync(envTemplatePath, envTemplate, { mode: 0o600 });
   return { inventoryTemplatePath, envTemplatePath };
 }
 

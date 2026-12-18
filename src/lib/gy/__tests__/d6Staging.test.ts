@@ -128,13 +128,46 @@ describe("Track 2 / B2 — owner activation input staging validator", () => {
     expect(res.errors.some((e) => e.includes("RETIRED"))).toBe(true);
   });
 
-  test("parseDotEnv strips comments, blank lines, and matching quotes", () => {
+  test("rejects uppercase GY_CLAIMS_ACTIONABILITY_GATE=OFF (matches claimsGate strict lowercase contract)", () => {
+    const doc = buildValidInventory();
+    const digest = canonicalDigest(doc);
+    const env = { ...buildValidEnv(digest), GY_CLAIMS_ACTIONABILITY_GATE: "OFF" };
+    const res = validateStagedOwnerInputs(JSON.stringify(doc), env);
+    expect(res.ok).toBe(false);
+    expect(res.errors.some((e) => e.includes("GY_CLAIMS_ACTIONABILITY_GATE"))).toBe(true);
+  });
+
+  test("rejects empty GY_D6_APPROVER_ALLOWLIST even when digest is set", () => {
+    const doc = buildValidInventory();
+    const digest = canonicalDigest(doc);
+    const env = { ...buildValidEnv(digest), GY_D6_APPROVER_ALLOWLIST: "" };
+    const res = validateStagedOwnerInputs(JSON.stringify(doc), env);
+    expect(res.ok).toBe(false);
+    expect(res.errors.some((e) => e.includes("GY_D6_APPROVER_ALLOWLIST"))).toBe(true);
+  });
+
+  test("rejects missing or mismatched GY_D6_INVENTORY_SCOPE_* values", () => {
+    const doc = buildValidInventory();
+    const digest = canonicalDigest(doc);
+
+    const missingPool = { ...buildValidEnv(digest), GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: "" };
+    const resMissing = validateStagedOwnerInputs(JSON.stringify(doc), missingPool);
+    expect(resMissing.ok).toBe(false);
+    expect(resMissing.errors.some((e) => e.includes("GY_D6_INVENTORY_SCOPE_POOL_ADDRESS"))).toBe(true);
+
+    const mismatchedPool = { ...buildValidEnv(digest), GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: pk("other-pool") };
+    const resMismatch = validateStagedOwnerInputs(JSON.stringify(doc), mismatchedPool);
+    expect(resMismatch.ok).toBe(false);
+    expect(resMismatch.errors.some((e) => e.includes("GY_D6_INVENTORY_SCOPE_POOL_ADDRESS"))).toBe(true);
+  });
+
+  test("parseDotEnv strips comments, blank lines, export prefix, and matching quotes", () => {
     const parsed = parseDotEnv(
       [
         "# comment",
         "",
         'GY_CLAIMS_ACTIONABILITY_GATE="off"',
-        `GY_D6_D5_ACCEPTANCE_REF='${CANONICAL_D5_ACCEPTANCE_REF}'`,
+        `export GY_D6_D5_ACCEPTANCE_REF='${CANONICAL_D5_ACCEPTANCE_REF}'`,
         "GY_D6_CLUSTER=devnet",
       ].join("\n"),
     );
