@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 2346 nodes · 5088 edges · 134 communities (100 shown, 34 thin omitted)
+- 2346 nodes · 5086 edges · 133 communities (99 shown, 34 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 261 edges (avg confidence: 0.92)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ce76cc46`
+- Built from commit: `07754b48`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -20,7 +20,7 @@
 - d6Runner.test.ts
 - runner.ts
 - cn
-- shell.tsx
+- page.tsx
 - snapshotV2Compat.test.ts
 - stablePointerResolver.ts
 - claims.tsx
@@ -35,7 +35,7 @@
 - ci.yml
 - observation.ts
 - health.ts
-- page.tsx
+- overview.tsx
 - d6HealthCoordination.test.ts
 - claimsStablePointerResolver.ts
 - d6Suppression.test.ts
@@ -48,7 +48,6 @@
 - pdas.ts
 - store.ts
 - inventory.ts
-- protocol.tsx
 - accountDecoders.ts
 - package.json
 - snapshotContract.ts
@@ -150,7 +149,7 @@
 - sonner@^2.0.6
 
 ## God Nodes (most connected - your core abstractions)
-1. `cn()` - 67 edges
+1. `cn()` - 66 edges
 2. `PoolSheet()` - 34 edges
 3. `runD6TickOnce()` - 34 edges
 4. `overrides` - 34 edges
@@ -176,7 +175,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (134 total, 34 thin omitted)
+## Communities (133 total, 34 thin omitted)
 
 ### Community 0 - "fleetContract.ts"
 Cohesion: 0.07
@@ -199,12 +198,12 @@ Cohesion: 0.12
 Nodes (22): D6AlertPipeline, planLatencyBudgetAlert(), planProviderFreshnessAlert(), D6ObservationConfig, D6CoordinationConfig, D6HealthSinkConfig, claimEvidenceFromRows(), classificationInsertFromResult() (+14 more)
 
 ### Community 5 - "cn"
-Cohesion: 0.15
-Nodes (25): react, Protocol(), FactRow(), isUnavailable(), PRIORITY_TONE, shortAddr(), shortDigest(), STATE_META (+17 more)
+Cohesion: 0.11
+Nodes (33): react, ALL_ERRORS, IndexerHealthSummary, PDAS, Protocol(), SCANNER_ERRORS, SCANNER_IX, VAULT_ERRORS (+25 more)
 
-### Community 6 - "shell.tsx"
-Cohesion: 0.29
-Nodes (8): BrandMark(), INSTALL_SUGGESTIONS, NAV, NavList(), Shell(), shortAddr(), TopBar(), WalletButton()
+### Community 6 - "page.tsx"
+Cohesion: 0.23
+Nodes (10): GraveYieldConsole(), BrandMark(), INSTALL_SUGGESTIONS, NAV, NavList(), Shell(), shortAddr(), TopBar() (+2 more)
 
 ### Community 7 - "snapshotV2Compat.test.ts"
 Cohesion: 0.13
@@ -216,7 +215,7 @@ Nodes (24): DEFAULT_FETCH_TIMEOUT_MS, SnapshotResolverStage, CHECKSUM_ASSET_NAME
 
 ### Community 9 - "claims.tsx"
 Cohesion: 0.21
-Nodes (26): GraveYieldConsole(), Claims(), ClaimsBanner(), epochLabel(), FactRow(), rootsMatch(), STATE_META, TxStatusRow() (+18 more)
+Nodes (25): Claims(), ClaimsBanner(), epochLabel(), FactRow(), rootsMatch(), STATE_META, TxStatusRow(), WalletClaimCard() (+17 more)
 
 ### Community 10 - "with"
 Cohesion: 0.05
@@ -262,9 +261,9 @@ Nodes (33): D4. Delivery pipeline (mechanisms 1–3 and 5) — at-least-once, D6
 Cohesion: 0.12
 Nodes (15): D6CoordinationHealth, D6DatabaseHealth, D6HealthDeliveryAttemptResult, D6HealthDeliveryState, D6HealthDeps, D6HealthEvent, D6HealthEventKind, D6HealthPriority (+7 more)
 
-### Community 21 - "page.tsx"
-Cohesion: 0.10
-Nodes (30): KIND_STYLE, Overview(), IndexerHealthSummary, ViewId, CRIT_TONE, KpiCard(), SplitBar(), TONE_CHIP (+22 more)
+### Community 21 - "overview.tsx"
+Cohesion: 0.09
+Nodes (28): KIND_STYLE, Overview(), CRIT_TONE, KpiCard(), SplitBar(), TONE_CHIP, TONE_DOT, CardHeader() (+20 more)
 
 ### Community 22 - "d6HealthCoordination.test.ts"
 Cohesion: 0.09
@@ -313,10 +312,6 @@ Nodes (19): D6_MIGRATIONS, D6Migration, D6ClassificationInsert, D6ObservationIns
 ### Community 33 - "inventory.ts"
 Cohesion: 0.10
 Nodes (26): ATTESTATION_KEYS, canonicalDigest(), canonicalJsonBytes(), canonicalize(), D6_WALLET_ROLES, D6InventoryAttestation, D6InventoryDocument, D6InventoryParsed (+18 more)
-
-### Community 34 - "protocol.tsx"
-Cohesion: 0.13
-Nodes (17): Protocol operations & transaction UX — 2026-10-31 (P4.5), ALL_ERRORS, PDAS, SCANNER_ERRORS, SCANNER_IX, VAULT_ERRORS, VAULT_IX, CopyChip() (+9 more)
 
 ### Community 35 - "accountDecoders.ts"
 Cohesion: 0.16
@@ -367,8 +362,8 @@ Cohesion: 0.14
 Nodes (18): classify(), D6_CLUSTERS, D6_GENESIS_HASH_TABLE, D6_HEAD_LAG_TOLERANCE_SLOTS, D6ConfigError, D6ConfigErrorKind, D6ConfigLoadResult, fail() (+10 more)
 
 ### Community 47 - "protocolLive.ts"
-Cohesion: 0.09
-Nodes (32): B.1 — A1 (audit finding 5.1) [HIGH] — pool token orientation, B.3 — A3 (audit finding 5.10) [LOW] — criteriaOf hardening, B.4 — A4 (audit finding 5.9) [LOW] — vault instruction reference, B.5 — A5 (audit finding 5.13) [LOW] — score presentation, B.6 — A6 (audit finding 5.7) [LOW] — global footer, B.7 — B1 (audit finding 5.4) [MEDIUM] — unified RPC configuration, B.8 — B2 (audit finding 5.5) [MEDIUM] — genesis-hash cluster verification, B.9 Modification summary (+24 more)
+Cohesion: 0.07
+Nodes (42): Protocol operations & transaction UX — 2026-10-31 (P4.5), B.1 — A1 (audit finding 5.1) [HIGH] — pool token orientation, B.3 — A3 (audit finding 5.10) [LOW] — criteriaOf hardening, B.4 — A4 (audit finding 5.9) [LOW] — vault instruction reference, B.5 — A5 (audit finding 5.13) [LOW] — score presentation, B.6 — A6 (audit finding 5.7) [LOW] — global footer, B.7 — B1 (audit finding 5.4) [MEDIUM] — unified RPC configuration, B.8 — B2 (audit finding 5.5) [MEDIUM] — genesis-hash cluster verification (+34 more)
 
 ### Community 48 - "snapshotTransport.ts"
 Cohesion: 0.17
@@ -584,17 +579,17 @@ Nodes (5): D4 — claims artifact verification, stable pointer, and on-chain bin
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `@solana/web3.js` connect `@solana/web3.js` to `claims.tsx`, `d6Observation.test.ts`, `claimsD6Gate.test.ts`, `claimsContract.ts`, `d6Acceptance17x6.test.ts`, `observation.ts`, `page.tsx`, `d6Suppression.test.ts`, `dependencies`, `d6Reconcile.test.ts`, `pdas.ts`, `inventory.ts`, `accountDecoders.ts`, `package.json`, `claimsSource.ts`, `ownerCommit.ts`, `d6Classify.test.ts`, `config.ts`, `protocolLive.ts`, `claimsD4.test.ts`, `suppression.ts`, `claimsOnchain.ts`, `SnapshotMerkleTree`, `d6-a-6-10-local-fork-drill.ts`, `claimsInstructions.ts`?**
-  _High betweenness centrality (0.155) - this node is a cross-community bridge._
+- **Why does `@solana/web3.js` connect `@solana/web3.js` to `claims.tsx`, `d6Observation.test.ts`, `claimsD6Gate.test.ts`, `claimsContract.ts`, `d6Acceptance17x6.test.ts`, `observation.ts`, `overview.tsx`, `d6Suppression.test.ts`, `dependencies`, `d6Reconcile.test.ts`, `pdas.ts`, `inventory.ts`, `accountDecoders.ts`, `package.json`, `claimsSource.ts`, `ownerCommit.ts`, `d6Classify.test.ts`, `config.ts`, `protocolLive.ts`, `claimsD4.test.ts`, `suppression.ts`, `claimsOnchain.ts`, `SnapshotMerkleTree`, `d6-a-6-10-local-fork-drill.ts`, `claimsInstructions.ts`?**
+  _High betweenness centrality (0.137) - this node is a cross-community bridge._
 - **Are the 13 inferred relationships involving `runD6TickOnce()` (e.g. with `.admitRun()` and `.releaseRun()`) actually correct?**
   _`runD6TickOnce()` has 13 INFERRED edges - model-reasoned connections that need verification._
 - **Should `fleetContract.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.06590151795631248 - nodes in this community are weakly interconnected._
-- **Why does `react` connect `cn` to `shell.tsx`, `claims.tsx`, `@solana/web3.js`, `graveyard.tsx`, `page.tsx`, `dependencies`, `protocol.tsx`, `package.json`?**
-  _High betweenness centrality (0.059) - this node is a cross-community bridge._
+- **Why does `react` connect `cn` to `page.tsx`, `claims.tsx`, `@solana/web3.js`, `graveyard.tsx`, `overview.tsx`, `dependencies`, `package.json`?**
+  _High betweenness centrality (0.058) - this node is a cross-community bridge._
 - **Should `alerts.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.07686274509803921 - nodes in this community are weakly interconnected._
-- **Why does `postgres` connect `postgres` to `alerts.ts`, `retention.ts`, `store.ts`, `package.json`, `watchlist.ts`, `d6AlertsPg.test.ts`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
+- **Why does `dependencies` connect `dependencies` to `package.json`, `next.config.ts`, `next-themes@^0.4.6`, `tailwindcss`, `@radix-ui/react-aspect-ratio@^1.1.7`, `embla-carousel-react@^8.6.0`, `@radix-ui/react-slot`, `cmdk@^1.1.1`, `postgres`, `@radix-ui/react-alert-dialog@^1.1.14`, `@radix-ui/react-checkbox@^1.3.2`, `@radix-ui/react-dropdown-menu@^2.1.15`, `@radix-ui/react-label@^2.1.7`, `@radix-ui/react-separator@^1.1.7`, `@radix-ui/react-toggle@^1.1.9`, `@radix-ui/react-avatar@^1.1.10`, `@radix-ui/react-scroll-area@^1.2.9`, `@radix-ui/react-popover@^1.1.14`, `@radix-ui/react-select@^2.2.5`, `vaul@^1.1.2`, `@radix-ui/react-slider`, `@radix-ui/react-tooltip@^1.2.7`, `recharts@^2.15.4`, `@solana/wallet-adapter-base`, `@solana/wallet-adapter-react`, `sonner@^2.0.6`?**
+  _High betweenness centrality (0.040) - this node is a cross-community bridge._
 - **Should `runD6TickOnce` be split into smaller, more focused modules?**
   _Cohesion score 0.09655172413793103 - nodes in this community are weakly interconnected._
