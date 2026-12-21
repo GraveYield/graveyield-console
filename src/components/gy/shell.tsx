@@ -46,9 +46,10 @@ function NavList({
   onSelect: (v: ViewId) => void;
 }) {
   return (
-    <nav aria-label="Console sections" className="flex flex-col gap-0.5">
+    <nav aria-label="Console sections" className="flex flex-col gap-1">
       {NAV.map((item) => {
         const isActive = active === item.id;
+        const Icon = item.icon;
         return (
           <button
             key={item.id}
@@ -56,17 +57,30 @@ function NavList({
             onClick={() => onSelect(item.id)}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex w-full flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
+              "group flex w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors",
               isActive
                 ? "border-black/[0.16] bg-white text-[#191919]"
                 : "border-transparent text-[#575757] hover:bg-[#F5F5F5] hover:text-[#191919]",
             )}
           >
-            <span className="text-[13.5px] font-medium leading-tight text-[#191919]">
-              {item.label}
+            <span
+              className={cn(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors",
+                isActive
+                  ? "border-[#191919] bg-[#191919] text-white"
+                  : "border-black/[0.08] bg-[#F2F2F2] text-[#191919] group-hover:border-black/[0.16] group-hover:bg-[#E9E9E9]",
+              )}
+              aria-hidden="true"
+            >
+              <Icon className="h-[16px] w-[16px]" strokeWidth={2.35} />
             </span>
-            <span className="text-[11.5px] leading-tight text-[#868686]">
-              {item.hint}
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate text-[13.5px] font-medium leading-tight text-[#191919]">
+                {item.label}
+              </span>
+              <span className="truncate text-[11.5px] leading-tight text-[#868686]">
+                {item.hint}
+              </span>
             </span>
           </button>
         );
