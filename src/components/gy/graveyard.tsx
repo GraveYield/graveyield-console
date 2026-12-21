@@ -148,7 +148,13 @@ export function Graveyard({
   if (!snapshot) {
     return (
       <div className="animate-fade-up space-y-5">
-        <SectionHead title="Graveyard" right={searchBox} />
+        <SectionHead
+          kicker="02 · DERELICT POOL EXPLORER"
+          title="Graveyard."
+          accent="Six criteria, evaluated fail-closed."
+          subtitle="Every pool requires an observed C1–C6 pass before salvage eligibility. Click any row to inspect criteria, reserves, and lifecycle state."
+          right={searchBox}
+        />
         <TransportBanner
           transport={transport}
           latestTransport={latestTransport}
@@ -159,7 +165,7 @@ export function Graveyard({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="glass-panel border-black/[0.09] p-10 text-center">
+        <Card className="border-black/[0.09] p-10 text-center">
           <p className="text-sm text-muted-foreground">
             No snapshot artifact is being served — pool data is withheld (fail-closed).
           </p>
@@ -175,7 +181,13 @@ export function Graveyard({
 
   return (
     <div className="animate-fade-up space-y-5">
-      <SectionHead title="Graveyard" right={searchBox} />
+      <SectionHead
+          kicker="02 · DERELICT POOL EXPLORER"
+          title="Graveyard."
+          accent="Six criteria, evaluated fail-closed."
+          subtitle="Every pool requires an observed C1–C6 pass before salvage eligibility. Click any row to inspect criteria, reserves, and lifecycle state."
+          right={searchBox}
+        />
 
       {/* Data provenance banner — REAL snapshot data, four artifact states
           plus the P4.2 cached holding state, freshness re-evaluated against
@@ -200,10 +212,10 @@ export function Graveyard({
             aria-selected={filter === f.id}
             onClick={() => setFilter(f.id)}
             className={cn(
-              "min-h-9 rounded-full border px-3.5 text-xs font-medium transition-all",
+              "h-[30px] rounded-full border px-3 text-xs font-medium transition-colors",
               filter === f.id
-                ? "border-[#1F5138]/30 bg-[#F1F6F3] text-[#1F5138]"
-                : "border-black/10 bg-[#F7F7F7] text-[#6E6E6E] hover:border-black/25 hover:text-[#191919]",
+                ? "border-[#191919] bg-[#191919] text-white"
+                : "border-black/[0.09] bg-white text-[#575757] hover:border-black/25 hover:text-[#191919]",
             )}
           >
             {f.label}
@@ -215,11 +227,11 @@ export function Graveyard({
       </div>
 
       {/* Desktop table */}
-      <Card className="glass-panel hidden overflow-hidden border-black/[0.09] md:block">
+      <Card className="hidden overflow-hidden border-black/[0.09] md:block">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead>
-              <tr className="border-b border-black/[0.09] text-[11px] uppercase tracking-wider text-[#7A7A7A]">
+              <tr className="border-b border-black/[0.09] bg-[#FCFCFC] font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
                 <th className="px-4 py-3 font-medium">Pool</th>
                 <th className="px-4 py-3 font-medium">State</th>
                 <th className="px-4 py-3 font-medium">C1–C6</th>
@@ -252,14 +264,14 @@ export function Graveyard({
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-[#F5F5F5] font-mono text-[10px] font-bold text-[#4A4A4A]">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-[#F5F5F5] font-mono text-[11px] font-bold text-[#4A4A4A]">
                           {p.baseSymbol.slice(0, 3)}
                         </span>
                         <span>
                           <span className="block font-mono text-[13px] font-semibold text-foreground">
                             {p.baseSymbol} / {p.quoteSymbol}
                           </span>
-                          <span className="block font-mono text-[10.5px] text-[#7A7A7A]">
+                          <span className="block font-mono text-[11px] text-[#7A7A7A]">
                             {shortAddr(p.address, 6, 4)} · {p.amm}
                           </span>
                         </span>
@@ -309,7 +321,7 @@ export function Graveyard({
             key={p.address}
             type="button"
             onClick={() => onSelect(p)}
-            className="glass-panel rounded-xl p-4 text-left transition-shadow active:glow-cyan"
+            className="rounded-[10px] border border-black/[0.09] bg-white p-4 text-left transition-colors hover:bg-[#F5F5F5]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-sm font-semibold text-foreground">
@@ -328,7 +340,7 @@ export function Graveyard({
       </div>
 
       {rows.length === 0 && (
-        <Card className="glass-panel border-black/[0.09] p-10 text-center">
+        <Card className="border-black/[0.09] p-10 text-center">
           <p className="text-sm text-muted-foreground">No pools match.</p>
         </Card>
       )}
@@ -527,7 +539,7 @@ function TransportBanner({
         <RefreshCw className={`h-3.5 w-3.5${refreshing ? " animate-spin" : ""}`} />
         Refresh
       </Button>
-      <span className="text-[10.5px] text-[#8A8A8A]">manual — no auto-polling</span>
+      <span className="text-[11px] text-[#8A8A8A]">manual — no auto-polling</span>
     </div>
   );
 }
@@ -699,7 +711,7 @@ function PoolSheet({
             </div>
             <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-2">
               <CopyChip text={pool.address} />
-              <span className="font-mono text-[10.5px] text-[#7A7A7A]">{pool.amm}</span>
+              <span className="font-mono text-[11px] text-[#7A7A7A]">{pool.amm}</span>
             </SheetDescription>
           </SheetHeader>
           {pool.state === "certified" && (
@@ -721,7 +733,7 @@ function PoolSheet({
           {pool.snapshotReserves && pool.snapshotMeta && (
             <section>
               <SheetSectionTitle icon={FlaskConical}>Live evidence (indexer snapshot)</SheetSectionTitle>
-              <Card className="border-black/[0.09]">
+              <Card>
                 <CardContent className="space-y-1.5 p-4 font-mono text-xs">
                   <Row
                     k="WSOL reserve (vault)"
@@ -756,7 +768,7 @@ function PoolSheet({
                   />
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="text-[#7A7A7A]">account fingerprint (sha256)</span>
-                    <span className="truncate font-mono text-[10.5px] text-[#6E6E6E]">
+                    <span className="truncate font-mono text-[11px] text-[#6E6E6E]">
                       {pool.snapshotFingerprint ? shortAddr(pool.snapshotFingerprint, 10, 8) : "—"}
                     </span>
                   </div>
@@ -788,7 +800,7 @@ function PoolSheet({
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={cn(
-                        "inline-flex h-5 items-center rounded border px-1.5 font-mono text-[10px] font-semibold",
+                        "inline-flex h-5 items-center rounded border px-1.5 font-mono text-[11px] font-semibold",
                         c.state === "pass" && "border-[#1F5138]/25 bg-[#F1F6F3] text-[#1F5138]",
                         c.state === "fail" && "border-[#8C2323]/25 bg-[#FBF2F2] text-[#8C2323]",
                         c.state === "pending" && "border-black/10 bg-[#F5F5F5] text-[#6E6E6E]",
@@ -804,7 +816,7 @@ function PoolSheet({
                   <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
                     {c.detail}
                   </p>
-                  <p className="mt-1 font-mono text-[10.5px] text-[#7A7A7A]">
+                  <p className="mt-1 font-mono text-[11px] text-[#7A7A7A]">
                     threshold {c.threshold}
                   </p>
                 </div>
@@ -815,7 +827,7 @@ function PoolSheet({
           {/* Estimator */}
           <section>
             <SheetSectionTitle icon={PlayCircle}>Salvage estimate</SheetSectionTitle>
-            <Card className="border-black/[0.09]">
+            <Card>
               <CardContent className="space-y-4 p-4">
                 <div>
                   <div className="flex items-center justify-between text-xs text-[#6E6E6E]">
@@ -1093,7 +1105,7 @@ function LifecycleStepper({ state, anchorEpoch }: { state: PoolState; anchorEpoc
             />
             <p
               className={cn(
-                "mt-1.5 truncate text-center text-[10px] leading-tight",
+                "mt-1.5 truncate text-center text-[11px] leading-tight",
                 current ? "font-semibold text-[#1F5138]" : done ? "text-[#4A4A4A]" : "text-[#8A8A8A]",
               )}
             >

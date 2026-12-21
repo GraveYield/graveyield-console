@@ -102,8 +102,8 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
 
       {/* Protocol pulse — LIVE read-only devnet state (P3-A Task 3.3). */}
       <section>
-        <Card className="glass-panel border-black/[0.09]">
-          <CardHeader className="pb-2">
+        <Card>
+          <CardHeader>
             <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
               <span className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-[#404040]" />
@@ -203,8 +203,8 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
 
       {/* Split + receipt */}
       <section className="grid gap-4 lg:grid-cols-5">
-        <Card className="glass-panel border-black/[0.09] lg:col-span-3">
-          <CardHeader className="pb-2">
+        <Card className="border-black/[0.09] lg:col-span-3">
+          <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Scale className="h-4 w-4 text-[#1F5138]" />
               Salvage split
@@ -220,8 +220,8 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
           </CardContent>
         </Card>
 
-        <Card className="glass-panel border-black/[0.09] lg:col-span-2">
-          <CardHeader className="pb-2">
+        <Card className="border-black/[0.09] lg:col-span-2">
+          <CardHeader>
             <CardTitle className="flex items-center justify-between gap-2 text-base">
               <span className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-[#1F5138]" />
@@ -273,8 +273,8 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
 
       {/* Fleet activity */}
       <section>
-        <Card className="glass-panel border-black/[0.09]">
-          <CardHeader className="pb-2">
+        <Card>
+          <CardHeader>
             <CardTitle className="flex items-center justify-between gap-2 text-base">
               <span className="flex items-center gap-2">
                 <Fingerprint className="h-4 w-4 text-[#1F5138]" />
@@ -292,12 +292,12 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
                   key={e.id}
                   className="animate-row-in flex items-start gap-2.5 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-3 py-2"
                 >
-                  <span className="mt-0.5 font-mono text-[10px] tabular-nums text-[#7A7A7A]">
+                  <span className="mt-0.5 font-mono text-[11px] tabular-nums text-[#7A7A7A]">
                     {e.ts}
                   </span>
                   <span
                     className={cn(
-                      "mt-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider",
+                      "mt-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider",
                       KIND_STYLE[e.kind],
                     )}
                   >
@@ -319,7 +319,7 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
       </section>
 
       {/* Program IDs */}
-      <section className="glass-panel flex flex-wrap items-center justify-between gap-4 rounded-xl p-4 sm:p-5">
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-[10px] border border-black/[0.09] bg-white p-4 sm:p-5">
         <p className="text-sm font-semibold text-foreground">
           {PROGRAM_IDS.deployedAt
             ? `Programs — devnet since ${PROGRAM_IDS.deployedAt}`

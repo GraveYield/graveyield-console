@@ -256,7 +256,10 @@ export function Watchlist() {
   return (
     <div className="animate-fade-up space-y-5">
       <SectionHead
-        title="Salvor Watchlist"
+        kicker="05 · D6 NO-CLAIM MONITORING"
+        title="Salvor Watchlist."
+        accent="Governance & compliance telemetry."
+        subtitle="Read-only Salvor LP-holder no-claim monitoring (D6). Claim preparation is disabled Console-side for governed wallets — this is a monitoring view, not a claim surface."
         right={
           <Button onClick={() => void load()} disabled={refreshing} size="sm" variant="outline">
             <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
@@ -264,10 +267,7 @@ export function Watchlist() {
           </Button>
         }
       />
-      <p className="-mt-3 mb-4 text-xs leading-relaxed text-[#7A7A7A]">
-        Read-only Salvor LP-holder no-claim monitoring (D6). Claim preparation is disabled Console-side for governed
-        wallets — this is a monitoring view, not a claim surface.
-      </p>
+
 
       {/* §16.2 row 9 copy contract: suppression is NEVER prevention. */}
       <div className="flex items-start gap-2 rounded-md border border-black/12 bg-[#F5F5F5] p-3 text-xs leading-relaxed text-[#191919]">
@@ -317,7 +317,7 @@ export function Watchlist() {
               {/* Run + inventory summary (§14.2). */}
               {snapshot.latestRun !== null && (
                 <Card>
-                  <CardHeader className="pb-2">
+                  <CardHeader>
                     <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
                       latest monitoring run
                       <ToneBadge tone={snapshot.latestRun.outcome === "completed" ? "ok" : "warn"} dot>
@@ -392,7 +392,7 @@ export function Watchlist() {
 
       {/* Wallet lookup — scope-honest (§8.6 Case C). */}
       <Card>
-        <CardHeader className="pb-2">
+        <CardHeader>
           <CardTitle className="text-sm">wallet lookup</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
@@ -423,7 +423,7 @@ export function Watchlist() {
       {/* Alerts (D6-4 audit surface; machine vs human ack DISTINCT). */}
       {snapshot !== null && snapshot.alerts.length > 0 && (
         <Card>
-          <CardHeader className="pb-2">
+          <CardHeader>
             <CardTitle className="text-sm">alerts ({snapshot.alerts.length} most recent)</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
@@ -435,12 +435,12 @@ export function Watchlist() {
                   </ToneBadge>
                   <span className="font-mono text-[11px] text-[#6E6E6E]">{a.kind}</span>
                   {a.escalated && <ToneBadge tone="warn">escalated</ToneBadge>}
-                  <span className="ml-auto text-[10px] text-[#7A7A7A]">
+                  <span className="ml-auto text-[11px] text-[#7A7A7A]">
                     {new Date(a.createdAt).toISOString().replace("T", " ").slice(0, 19) + "Z"}
                   </span>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-[#4A4A4A]">{a.message}</p>
-                <div className="mt-1 text-[10px] text-[#7A7A7A]">
+                <div className="mt-1 text-[11px] text-[#7A7A7A]">
                   delivery: {a.deliveryStatus}
                   {a.deliveryState !== null && ` (state: ${a.deliveryState})`} · machine ack: {a.deliveryAckKind ?? "none"}
                   {a.acknowledgedBy !== null && a.acknowledgedAt !== null
@@ -456,7 +456,7 @@ export function Watchlist() {
       {/* Recent transitions. */}
       {snapshot !== null && snapshot.recentTransitions.length > 0 && (
         <Card>
-          <CardHeader className="pb-2">
+          <CardHeader>
             <CardTitle className="text-sm">recent state transitions</CardTitle>
           </CardHeader>
           <CardContent className="space-y-1">
@@ -466,7 +466,7 @@ export function Watchlist() {
                 <span className="text-[#6E6E6E]">
                   {t.prevClassification ?? "∅"} → <span className={t.newClassification === "claimed" ? "text-[#8C2323]" : "text-[#191919]"}>{t.newClassification}</span>
                 </span>
-                <span className="text-[10px] text-[#7A7A7A]">
+                <span className="text-[11px] text-[#7A7A7A]">
                   {new Date(t.occurredAt).toISOString().replace("T", " ").slice(0, 19) + "Z"}
                 </span>
               </div>

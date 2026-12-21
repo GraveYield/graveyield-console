@@ -252,11 +252,16 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
 
   return (
     <div className="animate-fade-up space-y-6">
-      <SectionHead title="Protocol" />
+      <SectionHead
+        kicker="06 · PROTOCOL SPECIFICATION"
+        title="Protocol."
+        accent="Live devnet state & error decoder."
+        subtitle="On-chain program coordinates, immutable 40/40/≤20 split parameters, PDA derivation map, and full custom error decoder."
+      />
 
       {/* ── Live protocol operations (P4.5) ──────────────────────────── */}
-      <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
-        <CardHeader className="pb-3">
+      <Card>
+        <CardHeader>
           <CardTitle className="flex flex-wrap items-center justify-between gap-3 text-base">
             <span className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-[#404040]" />
@@ -382,8 +387,8 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
       </Card>
 
       {/* Indexer health (P4.1 transport, surfaced here per P4.5) */}
-      <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
-        <CardHeader className="pb-3">
+      <Card>
+        <CardHeader>
           <CardTitle className="text-base">Indexer health · snapshot transport</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2.5">
@@ -397,7 +402,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                 <ToneBadge tone={snapshotHealth.dataState === "real" ? "ok" : snapshotHealth.dataState === "stale" ? "warn" : "muted"} dot>
                   artifact {snapshotHealth.artifactState} · {snapshotHealth.dataState}
                 </ToneBadge>
-                <span className="font-mono text-[10.5px] text-[#7A7A7A]">
+                <span className="font-mono text-[11px] text-[#7A7A7A]">
                   checked {fmtUtcClock(new Date(snapshotHealth.checkedAtUnixMs))} UTC
                   {snapshotHealth.maxAgeMs !== null && snapshotHealth.ageMs !== null
                     ? ` · age ${(snapshotHealth.ageMs / 3_600_000).toFixed(1)} h / budget ${(snapshotHealth.maxAgeMs / 3_600_000).toFixed(0)} h`
@@ -413,7 +418,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                   <MiniStat label="enriched" value={snapshotHealth.counts.enriched.toLocaleString()} />
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-[#7A7A7A]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#7A7A7A]">
                 <span>cluster {snapshotHealth.cluster ?? "—"}</span>
                 <span>indexer {snapshotHealth.indexerGitHead ? snapshotHealth.indexerGitHead.slice(0, 7) : "—"}</span>
                 <span>source {snapshotHealth.sourceKind}</span>
@@ -422,13 +427,13 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
               {snapshotHealth.failures.length > 0 && (
                 <ul className="space-y-1">
                   {snapshotHealth.failures.slice(0, 4).map((f, i) => (
-                    <li key={`${f.stage}-${f.pool ?? ""}-${i}`} className="font-mono text-[10.5px] text-[#7A7A7A]">
+                    <li key={`${f.stage}-${f.pool ?? ""}-${i}`} className="font-mono text-[11px] text-[#7A7A7A]">
                       {f.stage}
                       {f.pool ? ` · ${shortAddr(f.pool, 4, 4)}` : ""} — {f.reason}
                     </li>
                   ))}
                   {snapshotHealth.failures.length > 4 && (
-                    <li className="font-mono text-[10.5px] text-[#8A8A8A]">… {snapshotHealth.failures.length - 4} more</li>
+                    <li className="font-mono text-[11px] text-[#8A8A8A]">… {snapshotHealth.failures.length - 4} more</li>
                   )}
                 </ul>
               )}
@@ -441,7 +446,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
       </Card>
 
       {/* Invariants — compact register */}
-      <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
+      <Card>
         <CardContent className="p-0">
           <div className="flex items-center justify-between border-b border-black/[0.09] px-4 py-2.5 sm:px-5">
             <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
@@ -455,7 +460,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
             {CHARTER_INVARIANTS.map((inv) => (
               <li key={inv.id} className="px-4 py-2.5 sm:px-5">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <span className="font-mono text-[10.5px] font-semibold text-[#7A7A7A]">
+                  <span className="font-mono text-[11px] font-semibold text-[#7A7A7A]">
                     {inv.id}
                   </span>
                   <span className="text-[13px] font-semibold text-foreground">
@@ -463,7 +468,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                   </span>
                   <span className="ml-auto flex items-center gap-2">
                     {inv.error && (
-                      <span className="font-mono text-[10px] tabular-nums text-[#8C2323]/85">
+                      <span className="font-mono text-[11px] tabular-nums text-[#8C2323]/85">
                         {inv.error.split(" · ")[0]}
                       </span>
                     )}
@@ -491,8 +496,8 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
 
       {/* Programs */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
-          <CardHeader className="pb-2">
+        <Card>
+          <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Landmark className="h-4 w-4 text-[#1F5138]" />
               GraveScanner · eligibility
@@ -514,8 +519,8 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
           </CardContent>
         </Card>
 
-        <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
-          <CardHeader className="pb-2">
+        <Card>
+          <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Landmark className="h-4 w-4 text-[#404040]" />
               GraveVault · settlement
@@ -548,8 +553,8 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
 
         <TabsContent value="config" className="mt-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
-              <CardHeader className="pb-2">
+            <Card>
+              <CardHeader>
                 <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
                   <span className="flex items-center gap-2">
                     <ListTree className="h-4 w-4 text-[#1F5138]" />
@@ -584,8 +589,8 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
             </Card>
 
             <div className="mx-auto w-full max-w-[28rem] space-y-4 lg:max-w-none">
-              <Card className="glass-panel border-black/[0.09]">
-                <CardHeader className="pb-2">
+              <Card>
+                <CardHeader>
                   <CardTitle className="text-base">Governance parameters</CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -609,12 +614,12 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
         </TabsContent>
 
         <TabsContent value="pdas" className="mt-4">
-          <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
+          <Card>
             <CardContent className="p-0">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[640px] text-left text-[12.5px]">
                   <thead>
-                    <tr className="border-b border-black/[0.09] text-[11px] uppercase tracking-wider text-[#7A7A7A]">
+                    <tr className="border-b border-black/[0.09] bg-[#FCFCFC] font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
                       <th className="px-4 py-3 font-medium">PDA</th>
                       <th className="px-4 py-3 font-medium">Program</th>
                       <th className="px-4 py-3 font-medium">Seeds</th>
@@ -640,8 +645,8 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
         </TabsContent>
 
         <TabsContent value="errors" className="mt-4">
-          <Card className="glass-panel border-black/[0.09] mx-auto w-full max-w-[28rem] lg:max-w-none">
-            <CardHeader className="pb-3">
+          <Card>
+            <CardHeader>
               <CardTitle className="flex flex-wrap items-center justify-between gap-3 text-base">
                 <span className="flex items-center gap-2">
                   <Siren className="h-4 w-4 text-[#7A5210]" />
@@ -661,7 +666,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
             </CardHeader>
             <CardContent className="space-y-4">
               {codeMatch && (
-                <div className="rounded-xl border border-[#7A5210]/25 bg-[#FAF6EE] p-4">
+                <div className="rounded-[10px] border border-[#7A5210]/25 bg-[#FAF6EE] p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-lg font-bold tabular-nums text-[#7A5210]">
                       {codeMatch.code}

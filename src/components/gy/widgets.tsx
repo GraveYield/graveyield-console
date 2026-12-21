@@ -101,19 +101,38 @@ export function KpiCard({
   );
 }
 
-/* ── Section header (Swiss-grid hairline divider) ──────────────── */
+/* ── Section header (Swiss-grid two-tone institutional header) ─── */
 export function SectionHead({
+  kicker,
   title,
+  accent,
+  subtitle,
   right,
 }: {
+  kicker?: string;
   title: string;
+  accent?: string;
+  subtitle?: React.ReactNode;
   right?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-black/[0.09] pb-4">
-      <h2 className="font-display text-2xl font-normal tracking-[-0.025em] text-[#191919] sm:text-[28px]">
-        {title}
-      </h2>
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.09] pb-5">
+      <div>
+        {kicker && (
+          <p className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[#868686]">
+            {kicker}
+          </p>
+        )}
+        <h2 className="font-display text-[26px] font-normal leading-[1.15] tracking-[-0.025em] text-[#191919] sm:text-[28px]">
+          {title}
+          {accent && <span className="text-[#868686]"> {accent}</span>}
+        </h2>
+        {subtitle && (
+          <p className="mt-1.5 max-w-[68ch] text-[13.5px] leading-relaxed text-[#575757]">
+            {subtitle}
+          </p>
+        )}
+      </div>
       {right}
     </div>
   );
