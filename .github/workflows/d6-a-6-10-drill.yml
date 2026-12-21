@@ -111,7 +111,7 @@ jobs:
 
       - name: Upload immutable D6-A-6.10 drill evidence report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: d6-a-6-10-local-fork-drill-report
           path: /tmp/d6-drill/d6-a-6-10-drill-report.json
