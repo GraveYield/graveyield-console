@@ -66,11 +66,11 @@ export function Fleet({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="glass-panel border-white/8 p-10 text-center">
+        <Card className="glass-panel border-black/[0.09] p-10 text-center">
           <p className="text-sm text-muted-foreground">
             No fleet trail is being served — fleet data is withheld (fail-closed).
           </p>
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+          <p className="mt-2 text-xs leading-relaxed text-[#7A7A7A]">
             Configure GY_FLEET_STATE_PATH — the salvor fleet&apos;s FLEET_STATE_DIR
             (mounted volume, self-hosted deploys). See docs/fleet-ingestion.md, then use
             Refresh. The console never substitutes simulated bots for the real fleet.
@@ -104,18 +104,18 @@ export function Fleet({
       />
 
       {/* Observer card — only trail-derived numbers. */}
-      <Card className="glass-panel border-white/8 glow-violet">
+      <Card className="glass-panel border-black/[0.09] glow-violet">
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-black">
-                <Eye className="h-5 w-5 text-slate-200" />
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-black/10 bg-[#191919]">
+                <Eye className="h-5 w-5 text-[#191919]" />
               </span>
               <div>
                 <CardTitle className="font-display text-base font-bold">
                   Observer trail — Monitor / Risk
                 </CardTitle>
-                <p className="font-mono text-[10.5px] text-slate-500">
+                <p className="font-mono text-[10.5px] text-[#7A7A7A]">
                   fleet-ops · monitor-events.jsonl + alerts.jsonl
                 </p>
               </div>
@@ -142,7 +142,7 @@ export function Fleet({
               }
             />
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
+          <p className="text-[11px] leading-relaxed text-[#7A7A7A]">
             Every number above is counted from the ingested trail lines — nothing is
             estimated, extrapolated, or carried over from a fixture. The freshness
             budget ({fmtDuration(fleet.maxAgeMs)}) is console-side; the fleet stamps
@@ -152,10 +152,10 @@ export function Fleet({
       </Card>
 
       {/* Alert log — the fleet-ops alert trail, verbatim. */}
-      <Card className="glass-panel border-white/8">
+      <Card className="glass-panel border-black/[0.09]">
         <CardHeader className="pb-3">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-amber-300" />
+            <ShieldAlert className="h-4 w-4 text-[#7A5210]" />
             <CardTitle className="font-display text-sm font-bold">Alert trail</CardTitle>
             {alerts.length === 0 && (
               <ToneBadge tone="muted">
@@ -166,7 +166,7 @@ export function Fleet({
         </CardHeader>
         <CardContent>
           {alerts.length === 0 ? (
-            <p className="text-[11.5px] leading-relaxed text-slate-500">
+            <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
               No alert has ever been raised in the ingested trail. Shown as zero —
               never as “all clear”, which the console cannot verify.
             </p>
@@ -181,10 +181,10 @@ export function Fleet({
       </Card>
 
       {/* Event trail — the Monitor's FleetEvent log, verbatim types. */}
-      <Card className="glass-panel border-white/8">
+      <Card className="glass-panel border-black/[0.09]">
         <CardHeader className="pb-3">
           <div className="flex items-center gap-2">
-            <BotIcon className="h-4 w-4 text-cyan-300" />
+            <BotIcon className="h-4 w-4 text-[#404040]" />
             <CardTitle className="font-display text-sm font-bold">
               Event trail (JSONL · newest {visibleEvents.length} of {events.length.toLocaleString()})
             </CardTitle>
@@ -192,7 +192,7 @@ export function Fleet({
         </CardHeader>
         <CardContent>
           {events.length === 0 ? (
-            <p className="text-[11.5px] leading-relaxed text-slate-500">
+            <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
               The monitor trail is contract-clean but has zero lines — fleet-ops
               created it at process start and has emitted nothing yet. Zero is the
               trail&apos;s honest content.
@@ -212,7 +212,7 @@ export function Fleet({
           documented default (scout reports to SCOUT_REPORT_FILE upstream;
           executors emit only when operator-enabled). */}
       <div>
-        <p className="mb-3 font-mono text-[10px] uppercase tracking-wider text-slate-600">
+        <p className="mb-3 font-mono text-[10px] uppercase tracking-wider text-[#8A8A8A]">
           Documented fleet identity (salvor-bots README) — per-bot numbers are trail counts, not status
         </p>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -223,7 +223,7 @@ export function Fleet({
               <Card
                 key={bot.id}
                 className={cn(
-                  "glass-panel border-white/8 transition-shadow",
+                  "glass-panel border-black/[0.09] transition-shadow",
                   "mx-auto w-full max-w-[28rem] md:max-w-none",
                   bot.id === "monitor" && "glow-violet",
                 )}
@@ -231,19 +231,19 @@ export function Fleet({
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-black">
-                        <BotIcon className="h-5 w-5 text-slate-200" />
+                      <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-black/10 bg-[#191919]">
+                        <BotIcon className="h-5 w-5 text-[#191919]" />
                       </span>
                       <div>
                         <CardTitle className="font-display text-base font-bold">{bot.name}</CardTitle>
-                        <p className="font-mono text-[10.5px] text-slate-500">{bot.pkg}</p>
+                        <p className="font-mono text-[10.5px] text-[#7A7A7A]">{bot.pkg}</p>
                       </div>
                     </div>
                     <ToneBadge tone="muted">reference</ToneBadge>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3.5">
-                  <p className="font-mono text-[10.5px] uppercase tracking-wider text-slate-500">
+                  <p className="font-mono text-[10.5px] uppercase tracking-wider text-[#7A7A7A]">
                     {bot.role}
                   </p>
                   <div className="grid grid-cols-2 gap-2">
@@ -253,13 +253,13 @@ export function Fleet({
                       value={lastTs !== null ? `${fmtClockMs(lastTs)} UTC` : "— none in trail"}
                     />
                   </div>
-                  <p className="text-[11px] leading-relaxed text-slate-500">{bot.description}</p>
+                  <p className="text-[11px] leading-relaxed text-[#7A7A7A]">{bot.description}</p>
                 </CardContent>
               </Card>
             );
           })}
         </div>
-        <p className="mt-3 text-[11px] leading-relaxed text-slate-600">
+        <p className="mt-3 text-[11px] leading-relaxed text-[#8A8A8A]">
           Attribution note: the ingested state dir carries the Monitor&apos;s trail
           (fleet-ops) plus any operator-enabled executor trails. The Scout&apos;s own
           report file (SCOUT_REPORT_FILE) is a separate upstream sink and is not part
@@ -275,22 +275,22 @@ function EventRow({ event }: { event: FleetTrailEvent }) {
   const warn = event.failureClass !== undefined || event.type === "error" || event.type === "monitor-anomaly" || event.type === "monitor-mismatch";
   return (
     <div className="flex items-start gap-2 text-[11.5px] leading-snug">
-      <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-slate-600">
+      <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-[#8A8A8A]">
         {fmtClockMs(event.tsMs)}
       </span>
-      <span className="mt-0.5 shrink-0 font-mono text-[9px] font-semibold uppercase text-slate-500">
+      <span className="mt-0.5 shrink-0 font-mono text-[9px] font-semibold uppercase text-[#7A7A7A]">
         {event.botId}
       </span>
       <span
         className={cn(
           "mt-0.5 shrink-0 font-mono text-[9px] font-semibold uppercase",
-          warn ? "text-amber-300" : "text-cyan-300",
+          warn ? "text-[#7A5210]" : "text-[#404040]",
         )}
         title={event.failureClass ? `failureClass: ${event.failureClass}` : undefined}
       >
         {event.type}
       </span>
-      <span className={cn("min-w-0 flex-1 truncate font-mono text-[10.5px]", warn ? "text-amber-200/80" : "text-slate-400")}>
+      <span className={cn("min-w-0 flex-1 truncate font-mono text-[10.5px]", warn ? "text-[#7A5210]/85" : "text-[#6E6E6E]")}>
         {event.pool
           ? `pool ${event.pool}`
           : event.identityKey
@@ -307,16 +307,16 @@ function EventRow({ event }: { event: FleetTrailEvent }) {
 function AlertRow({ alert }: { alert: FleetAlert }) {
   return (
     <div className="flex items-start gap-2 text-[11.5px] leading-snug">
-      <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-slate-600">
+      <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-[#8A8A8A]">
         {fmtClockMs(alert.atMs)}
       </span>
       <ToneBadge tone={SEVERITY_TONE[alert.severity]}>{alert.severity}</ToneBadge>
-      <span className="mt-0.5 shrink-0 font-mono text-[10px] font-semibold text-slate-300">
+      <span className="mt-0.5 shrink-0 font-mono text-[10px] font-semibold text-[#4A4A4A]">
         {alert.code}
       </span>
-      <span className={cn("min-w-0 flex-1", alert.severity === "info" ? "text-slate-400" : "text-amber-200/80")}>
+      <span className={cn("min-w-0 flex-1", alert.severity === "info" ? "text-[#6E6E6E]" : "text-[#7A5210]/85")}>
         {alert.message}
-        {alert.suppressed && <span className="ml-1 text-slate-600">(suppressed-repeat)</span>}
+        {alert.suppressed && <span className="ml-1 text-[#8A8A8A]">(suppressed-repeat)</span>}
       </span>
     </div>
   );
@@ -381,7 +381,7 @@ function FleetBanner({
     // verdict (fresh vs stale) is still stated explicitly.
     detail = (
       <span>
-        <span className="font-semibold text-cyan-200">Held from the last good check</span> — fetched{" "}
+        <span className="font-semibold text-[#191919]">Held from the last good check</span> — fetched{" "}
         {lastGoodCheckedAt ?? "unknown"} UTC · trail{" "}
         {transport.artifactState === "stale"
           ? `stale (newest line ${
@@ -395,7 +395,7 @@ function FleetBanner({
         {latestFailure !== null && (
           <>
             {" "}
-            · <span className="text-amber-200">latest check failed: {latestFailure}</span>
+            · <span className="text-[#7A5210]">latest check failed: {latestFailure}</span>
           </>
         )}
         {" "}· Retry with Refresh.
@@ -405,7 +405,7 @@ function FleetBanner({
     if (transport.artifactState === "valid") {
       detail = (
         <span>
-          <span className="font-semibold text-slate-200">Real fleet-ops trails</span> —{" "}
+          <span className="font-semibold text-[#191919]">Real fleet-ops trails</span> —{" "}
           {transport.fleet !== null
             ? `${transport.fleet.counts.eventLines.toLocaleString()} events · ${transport.fleet.counts.alertLines.toLocaleString()} alerts`
             : "no trail"}
@@ -425,7 +425,7 @@ function FleetBanner({
     } else if (transport.artifactState === "stale") {
       detail = (
         <span>
-          <span className="font-semibold text-amber-200">Real but stale</span> — trail age{" "}
+          <span className="font-semibold text-[#7A5210]">Real but stale</span> — trail age{" "}
           {transport.ageMs !== null ? fmtDuration(transport.ageMs) : "unknown"} since its newest
           line exceeds the{" "}
           {transport.maxAgeMs !== null ? fmtDuration(transport.maxAgeMs) : "30m"} freshness budget.
@@ -448,7 +448,7 @@ function FleetBanner({
             </>
           )}
           {" "}·{" "}
-          <span className="text-slate-500">
+          <span className="text-[#7A7A7A]">
             source: {transport.source.kind === "none" ? "none configured" : `${transport.source.kind} ${transport.source.uri ?? ""}`}
           </span>
         </span>
@@ -466,7 +466,7 @@ function FleetBanner({
         {latestTransport.reason ?? "No fleet trail available."}
         {" "}· checked {fmtUtcClock(new Date(latestTransport.checkedAtUnixMs))} UTC
         {" "}·{" "}
-        <span className="text-slate-500">
+        <span className="text-[#7A7A7A]">
           source: {latestTransport.source.kind === "none" ? "none configured" : `${latestTransport.source.kind} ${latestTransport.source.uri ?? ""}`}
         </span>
       </span>
@@ -474,13 +474,13 @@ function FleetBanner({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-slate-400">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-black/10 bg-[#F7F7F7] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#6E6E6E]">
       <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
       {detail}
       <Button
         variant="outline"
         size="sm"
-        className="ml-auto min-h-8 shrink-0 border-white/10 bg-white/[0.04] px-3 text-xs text-slate-300 hover:bg-white/10 hover:text-foreground"
+        className="ml-auto min-h-8 shrink-0 border-black/10 bg-[#F5F5F5] px-3 text-xs text-[#4A4A4A] hover:bg-[#EFEFEF] hover:text-foreground"
         onClick={onRefresh}
         disabled={refreshing || loading}
         aria-label="Manually refresh fleet state"
@@ -488,7 +488,7 @@ function FleetBanner({
         <RefreshCw className={`h-3.5 w-3.5${refreshing ? " animate-spin" : ""}`} />
         Refresh
       </Button>
-      <span className="text-[10.5px] text-slate-600">manual — no auto-polling</span>
+      <span className="text-[10.5px] text-[#8A8A8A]">manual — no auto-polling</span>
     </div>
   );
 }

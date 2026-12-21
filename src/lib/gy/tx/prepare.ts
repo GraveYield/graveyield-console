@@ -24,6 +24,8 @@ import {
   PublicKey,
   Transaction,
   TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
   type BlockhashWithExpiryBlockHeight,
 } from "@solana/web3.js";
 
@@ -165,4 +167,36 @@ export async function simulateClaimTransaction(
       logs: null,
     };
   }
+}
+
+
+/** Required on getTransaction / getBlock / blockSubscribe reads for v1 (SIMD-0385) compatibility. */
+export const MAX_SUPPORTED_TX_VERSION = 1 as const;
+
+/**
+ * Wallet capability negotiation (solana-dev 2026 standard):
+ * prefer Transaction v1 when the connected Wallet Standard signer advertises
+ * support (`supportedTransactionVersions.has(1)`), falling back to v0 otherwise.
+ */
+export function detectWalletTxVersion(
+  supportedTransactionVersions?: ReadonlySet<unknown> | null,
+): 0 | 1 {
+  return supportedTransactionVersions?.has(1) ? 1 : 0;
+}
+
+/**
+ * Build an unsigned VersionedTransaction (v0 compiled message) from the
+ * canonical-SDK claim instruction for wallets that support versioned messages.
+ */
+export function buildVersionedClaimTransaction(opts: {
+  instruction: TransactionInstruction;
+  feePayer: PublicKey;
+  blockhash: string;
+}): VersionedTransaction {
+  const msg = new TransactionMessage({
+    payerKey: opts.feePayer,
+    recentBlockhash: opts.blockhash,
+    instructions: [opts.instruction],
+  }).compileToV0Message();
+  return new VersionedTransaction(msg);
 }

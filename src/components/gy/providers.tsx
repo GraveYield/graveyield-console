@@ -2,22 +2,14 @@
 
 import { useMemo } from "react";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
-import { clusterApiUrl } from "@solana/web3.js";
+import { resolveDevnetRpcEndpoint } from "@/lib/gy/rpcEndpoint";
 
 /**
- * Real Solana wallet stack on devnet.
- *
- * No explicit adapter list: wallets implementing the Wallet Standard
- * (Phantom, Solflare, Backpack, …) are auto-detected at runtime, and the
- * previously-selected wallet is reconnected eagerly via the provider's
- * localStorage-backed selection. RPC endpoint is env-overridable for
- * private/quota-ed devnet endpoints.
+ * Solana wallet stack on devnet (Wallet Standard auto-discovery).
+ * RPC endpoint is centralized in src/lib/gy/rpcEndpoint.ts.
  */
 export function SolanaProviders({ children }: { children: React.ReactNode }) {
-  const endpoint = useMemo(
-    () => process.env.NEXT_PUBLIC_SOLANA_RPC_URL || clusterApiUrl("devnet"),
-    [],
-  );
+  const endpoint = useMemo(() => resolveDevnetRpcEndpoint(), []);
 
   return (
     <ConnectionProvider endpoint={endpoint}>

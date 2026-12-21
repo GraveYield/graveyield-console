@@ -26,21 +26,21 @@ export function useNow(intervalMs = 1000): number | null {
 export type Tone = "ok" | "info" | "warn" | "bad" | "muted" | "brand";
 
 const TONE_CHIP: Record<Tone, string> = {
-  ok: "bg-emerald-500/12 text-emerald-300 border-emerald-500/30",
-  info: "bg-cyan-500/12 text-cyan-300 border-cyan-500/30",
-  warn: "bg-amber-500/12 text-amber-300 border-amber-500/30",
-  bad: "bg-red-500/12 text-red-300 border-red-500/30",
-  muted: "bg-white/5 text-slate-400 border-white/10",
-  brand: "bg-violet-500/15 text-violet-300 border-violet-500/30",
+  ok: "bg-[#F1F6F3] text-[#1F5138] border-[#1F5138]/25",
+  info: "bg-[#F5F5F5] text-[#404040] border-black/15",
+  warn: "bg-[#FAF6EE] text-[#7A5210] border-[#7A5210]/25",
+  bad: "bg-[#FBF2F2] text-[#8C2323] border-[#8C2323]/25",
+  muted: "bg-[#F5F5F5] text-[#6E6E6E] border-black/10",
+  brand: "bg-[#F5F5F5] text-[#404040] border-black/12",
 };
 
 const TONE_DOT: Record<Tone, string> = {
-  ok: "bg-emerald-400",
-  info: "bg-cyan-400",
-  warn: "bg-amber-400",
-  bad: "bg-red-400",
-  muted: "bg-slate-500",
-  brand: "bg-violet-400",
+  ok: "bg-[#1F5138]",
+  info: "bg-[#575757]",
+  warn: "bg-[#7A5210]",
+  bad: "bg-[#8C2323]",
+  muted: "bg-[#8A8A8A]",
+  brand: "bg-[#8A8A8A]",
 };
 
 export function ToneBadge({
@@ -148,9 +148,9 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
           title={`${c.name}: ${c.value} (${c.state})`}
           className={cn(
             "inline-flex h-5 items-center rounded border px-1.5 font-mono text-[10px] font-semibold",
-            c.state === "pass" && "border-emerald-500/30 bg-emerald-500/12 text-emerald-300",
-            c.state === "fail" && "border-red-500/30 bg-red-500/12 text-red-300",
-            c.state === "pending" && "border-white/10 bg-white/5 text-slate-400",
+            c.state === "pass" && "border-[#1F5138]/25 bg-[#F1F6F3] text-[#1F5138]",
+            c.state === "fail" && "border-[#8C2323]/25 bg-[#FBF2F2] text-[#8C2323]",
+            c.state === "pending" && "border-black/10 bg-[#F5F5F5] text-[#6E6E6E]",
           )}
         >
           {c.id}
@@ -167,9 +167,9 @@ export function criterionTone(state: Criterion["state"]): Tone {
 /* ── 40 / 40 / ≤20 split bar ───────────────────────────────────── */
 export function SplitBar({ compact }: { compact?: boolean }) {
   const segs = [
-    { w: 40, label: "40%", who: "LP holders", cls: "bg-emerald-500/80" },
-    { w: 40, label: "40%", who: "Salvor", cls: "bg-cyan-500/80" },
-    { w: 20, label: "≤20%", who: "Protocol", cls: "bg-violet-500/70" },
+    { w: 40, label: "40%", who: "LP holders", cls: "bg-[#191919]" },
+    { w: 40, label: "40%", who: "Salvor", cls: "bg-[#6E6E6E]" },
+    { w: 20, label: "≤20%", who: "Protocol", cls: "bg-[#CFCFCF]" },
   ];
   return (
     <div>
@@ -210,13 +210,13 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       }}
-      className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2 py-1 font-mono text-[11px] text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-300"
+      className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-black/10 bg-[#F5F5F5] px-2 py-1 font-mono text-[11px] text-[#4A4A4A] transition-colors hover:border-black/30 hover:text-[#1F5138]"
       aria-label={label ?? `Copy ${text}`}
     >
       {/* min-w-0 lets the ID shrink + ellipsize inside flex; copy still uses full text */}
       <span className="min-w-0 truncate">{text}</span>
       {copied ? (
-        <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+        <Check className="h-3 w-3 shrink-0 text-[#1F5138]" />
       ) : (
         <Copy className="h-3 w-3 shrink-0 opacity-50 transition-opacity group-hover:opacity-100" />
       )}
@@ -227,7 +227,7 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
 /* ── Stat row for bot cards ────────────────────────────────────── */
 export function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-white/8 bg-white/[0.03] px-2.5 py-2">
+    <div className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-2.5 py-2">
       <p className="truncate font-mono text-sm font-semibold tabular-nums text-foreground">
         {value}
       </p>

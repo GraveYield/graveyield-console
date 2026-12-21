@@ -11,6 +11,9 @@ import type { PreparedClaimInstruction } from "../claimsContract";
 import {
   blockhashExpired,
   buildClaimTransaction,
+  buildVersionedClaimTransaction,
+  detectWalletTxVersion,
+  MAX_SUPPORTED_TX_VERSION,
   deserializeClaimInstruction,
   fetchFreshBlockhash,
   GyTxPrepareError,
@@ -205,5 +208,37 @@ describe("simulateClaimTransaction — fail-closed in both directions", () => {
     expect(out.ok).toBe(false);
     expect(out.error).toContain("could not run");
     expect(out.error).toContain("socket hang up");
+  });
+});
+
+
+describe("solana-dev tx version negotiation & versioned builder", () => {
+  test("MAX_SUPPORTED_TX_VERSION is 1 for SIMD-0385 RPC reads", () => {
+    expect(MAX_SUPPORTED_TX_VERSION).toBe(1);
+  });
+
+  test("detectWalletTxVersion selects 1 when wallet advertises v1, else falls back to 0", () => {
+    expect(detectWalletTxVersion(new Set(["legacy", 0, 1]))).toBe(1);
+    expect(detectWalletTxVersion(new Set(["legacy", 0]))).toBe(0);
+    expect(detectWalletTxVersion(null)).toBe(0);
+    expect(detectWalletTxVersion(undefined)).toBe(0);
+  });
+
+  test("buildVersionedClaimTransaction compiles an unsigned v0 VersionedTransaction", () => {
+    const ix = deserializeClaimInstruction({
+      programId: "7VxUGJNgi1bZ8x4rTtLBNdgLs9sCLmUTpVE3on1nshya",
+      keys: [
+        { pubkey: "11111111111111111111111111111111", isSigner: true, isWritable: true },
+      ],
+      data: btoa("claim"),
+    });
+    const feePayer = new PublicKey("11111111111111111111111111111111");
+    const vtx = buildVersionedClaimTransaction({
+      instruction: ix,
+      feePayer,
+      blockhash: "11111111111111111111111111111111",
+    });
+    expect(vtx.version).toBe(0);
+    expect(vtx.message.compiledInstructions.length).toBe(1);
   });
 });

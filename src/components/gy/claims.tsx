@@ -127,7 +127,7 @@ export function Claims({
             <Button
               variant="outline"
               size="sm"
-              className="border-white/10 bg-white/5 hover:bg-white/10"
+              className="border-black/10 bg-[#F5F5F5] hover:bg-[#EFEFEF]"
               onClick={onRefresh}
               disabled={refreshing}
             >
@@ -158,7 +158,7 @@ export function Claims({
             value={<span className="font-mono text-base">{`${dist.merkleRoot.slice(0, 8)}…${dist.merkleRoot.slice(-6)}`}</span>}
             sub={
               <span className="flex items-center gap-1">
-                <ShieldCheck className="mr-1 h-3 w-3 text-emerald-400" />
+                <ShieldCheck className="mr-1 h-3 w-3 text-[#1F5138]" />
                 integrity verified · canonical SDK
               </span>
             }
@@ -194,10 +194,10 @@ export function Claims({
 
       {/* ── Sealed distribution + on-chain settlement detail ──────────── */}
       <div className="grid gap-4 xl:grid-cols-2">
-        <Card className="glass-panel border-white/8">
+        <Card className="glass-panel border-black/[0.09]">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
-              <Lock className="h-4 w-4 text-emerald-400" />
+              <Lock className="h-4 w-4 text-[#1F5138]" />
               Sealed distribution
               <ToneBadge tone={transport?.artifactState === "valid" ? "ok" : transport?.artifactState === "stale" ? "warn" : "muted"}>
                 {transport?.artifactState ?? "unavailable"}
@@ -215,7 +215,7 @@ export function Claims({
                   label="Reconciliation"
                   value={<span className="font-mono text-[11px]">Σ {dist.reconciliation.entriesTotal} + sinks {dist.reconciliation.sinkExclusionsTotal} = {dist.reconciliation.enumeratedTotal}</span>}
                 />
-                <p className="pt-1 text-[11px] leading-relaxed text-slate-500">
+                <p className="pt-1 text-[11px] leading-relaxed text-[#7A7A7A]">
                   Sealed by grave-snapshotter, integrity re-derived through the canonical SDK Merkle tree before display.
                   Per-holder rows are not served — only the queried wallet&apos;s own row ever leaves the server.
                 </p>
@@ -229,10 +229,10 @@ export function Claims({
           </CardContent>
         </Card>
 
-        <Card className="glass-panel border-white/8">
+        <Card className="glass-panel border-black/[0.09]">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
-              <ShieldCheck className="h-4 w-4 text-cyan-400" />
+              <ShieldCheck className="h-4 w-4 text-[#404040]" />
               On-chain settlement
               <ToneBadge tone={onchain?.poolRegistry.found ? "ok" : "muted"}>
                 {onchain === null ? "unavailable" : onchain.poolRegistry.found ? "PoolRegistry" : "no registry"}
@@ -291,22 +291,22 @@ export function Claims({
       </div>
 
       {/* ── Wallet lookup ─────────────────────────────────────────────── */}
-      <Card className="glass-panel border-white/8">
+      <Card className="glass-panel border-black/[0.09]">
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Wallet className="h-4 w-4 text-emerald-400" />
+            <Wallet className="h-4 w-4 text-[#1F5138]" />
             Check claim eligibility
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative flex-1">
-              <FileSearch className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <FileSearch className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
               <Input
                 value={pasted}
                 onChange={(e) => setPasted(e.target.value)}
                 placeholder="Paste an LP-holder wallet address"
-                className="border-white/10 bg-white/5 pl-8 font-mono text-xs placeholder:text-slate-600"
+                className="border-black/10 bg-[#F5F5F5] pl-8 font-mono text-xs placeholder:text-[#8A8A8A]"
                 aria-label="Wallet address"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && pasted.trim()) onWalletQueryChange(pasted.trim());
@@ -316,7 +316,7 @@ export function Claims({
             {address !== null && (
               <Button
                 variant="outline"
-                className="border-emerald-500/30 bg-emerald-500/10 font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                className="border-[#1F5138]/25 bg-[#F1F6F3] font-semibold text-[#1F5138] hover:bg-[#E8F1EC]"
                 onClick={() => onWalletQueryChange(address)}
               >
                 <Wallet className="mr-2 h-4 w-4" />
@@ -325,13 +325,13 @@ export function Claims({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5">
-            <Info className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-            <p className="text-[11.5px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5">
+            <Info className="h-3.5 w-3.5 shrink-0 text-[#404040]" />
+            <p className="text-[11.5px] text-[#6E6E6E]">
               Lookup shows only the queried wallet&apos;s own row — the distribution&apos;s other holders never leave the server.
               {lookupWallet !== null && (
                 <>
-                  {" "}Querying <span className="font-mono text-slate-300">{shortAddr(lookupWallet, 6, 6)}</span>
+                  {" "}Querying <span className="font-mono text-[#4A4A4A]">{shortAddr(lookupWallet, 6, 6)}</span>
                   {lookupIsConnected ? " (connected wallet)" : ""}
                 </>
               )}
@@ -360,9 +360,9 @@ function epochLabel(transport: ClaimsTransportPayload | null): string {
 
 function FactRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-white/5 pb-1.5 last:border-0 last:pb-0">
-      <span className="text-[11px] uppercase tracking-wider text-slate-500">{label}</span>
-      <span className="text-right text-[12.5px] text-slate-200">{value}</span>
+    <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] pb-1.5 last:border-0 last:pb-0">
+      <span className="text-[11px] uppercase tracking-wider text-[#7A7A7A]">{label}</span>
+      <span className="text-right text-[12.5px] text-[#191919]">{value}</span>
     </div>
   );
 }
@@ -647,11 +647,11 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
 
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-white/10 bg-[#1E1E1E] p-4">
+      <div className="rounded-xl border border-black/10 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="font-mono text-sm font-semibold text-foreground">{view.wallet}</p>
-            <p className="font-mono text-[10.5px] text-slate-500">
+            <p className="font-mono text-[10.5px] text-[#7A7A7A]">
               {view.entry !== null
                 ? `leaf ${view.entry.leaf.slice(0, 8)}… · proof ${view.entry.proof.length} element${view.entry.proof.length === 1 ? "" : "s"}`
                 : "no wallet row is served in this state (eligibility not established)"}
@@ -663,7 +663,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
         </div>
 
         {view.reason !== null && (
-          <p className="mt-3 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5 text-[12.5px] leading-relaxed text-slate-300">
+          <p className="mt-3 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5 text-[12.5px] leading-relaxed text-[#4A4A4A]">
             {view.reason}
           </p>
         )}
@@ -672,15 +672,15 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
           <div className="mt-3 space-y-3">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <p className="text-[11px] uppercase tracking-wider text-slate-500">Expected claimable</p>
-                <p className="font-mono text-xl font-bold tabular-nums text-emerald-300">
+                <p className="text-[11px] uppercase tracking-wider text-[#7A7A7A]">Expected claimable</p>
+                <p className="font-mono text-xl font-bold tabular-nums text-[#1F5138]">
                   {fmtSol(BigInt(view.claimableLamports))} SOL
                 </p>
-                <p className="mt-1 max-w-md text-[11px] leading-relaxed text-slate-500">{view.amountNote}</p>
+                <p className="mt-1 max-w-md text-[11px] leading-relaxed text-[#7A7A7A]">{view.amountNote}</p>
               </div>
               <div className="flex flex-col items-end gap-1">
                 <Button
-                  className="min-h-11 bg-emerald-500 font-semibold text-emerald-950 hover:bg-emerald-400 disabled:opacity-40"
+                  className="min-h-11 bg-[#191919] font-semibold text-white hover:bg-[#2E2E2E] disabled:opacity-40"
                   disabled={!primaryEnabled}
                   onClick={onPrimary}
                 >
@@ -688,7 +688,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
                   {running && (tx.state === "not-prepared" || tx.state === "prepared") ? "Preparing…" : actionLabel}
                 </Button>
                 {publicKey?.toBase58() !== view.wallet && (
-                  <p className="text-[10.5px] text-amber-300/80">Connect as {shortAddr(view.wallet, 4, 4)} to sign this claim.</p>
+                  <p className="text-[10.5px] text-[#7A5210]/85">Connect as {shortAddr(view.wallet, 4, 4)} to sign this claim.</p>
                 )}
               </div>
             </div>
@@ -696,7 +696,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
             {/* The exact unsigned transaction the wallet will see — shown
                 before approval, never after the fact. */}
             {staged !== null && (
-              <div className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5 font-mono text-[10.5px] text-slate-400">
+              <div className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5 font-mono text-[10.5px] text-[#6E6E6E]">
                 staged · program {shortAddr(prepared?.programId ?? "", 6, 6)} · blockhash {shortAddr(staged.blockhash, 6, 6)} · valid until slot{" "}
                 {staged.lastValidBlockHeight.toLocaleString()} · unsigned
               </div>
@@ -709,7 +709,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
                 <Button
                   variant="outline"
                   size="sm"
-                  className="border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+                  className="border-black/15 bg-[#F5F5F5] text-[#191919] hover:bg-[#ECECEC]"
                   disabled={running}
                   onClick={() => void onRecheck()}
                 >
@@ -719,7 +719,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
                 <Button
                   variant="outline"
                   size="sm"
-                  className="border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                  className="border-black/10 bg-[#F5F5F5] text-[#4A4A4A] hover:bg-[#EFEFEF]"
                   disabled={running}
                   onClick={onReprepare}
                 >
@@ -732,7 +732,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
               <Button
                 variant="outline"
                 size="sm"
-                className="border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+                className="border-black/10 bg-[#F5F5F5] text-[#4A4A4A] hover:bg-[#EFEFEF]"
                 onClick={() => setRunId((r) => r + 1)}
               >
                 Start a new claim run
@@ -740,7 +740,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
             )}
 
             {prepError !== null && (
-              <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-200">
+              <p className="rounded-lg border border-[#7A5210]/22 bg-[#FAF6EE] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#7A5210]">
                 {prepError}
               </p>
             )}
@@ -758,8 +758,8 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
                 value={view.claimRecord?.claimedAtTs !== null && view.claimRecord?.claimedAtTs !== undefined ? fmtUtcClock(new Date(view.claimRecord.claimedAtTs)) : "—"}
               />
             </div>
-            <p className="flex items-center gap-1.5 text-[11px] leading-relaxed text-slate-500">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+            <p className="flex items-center gap-1.5 text-[11px] leading-relaxed text-[#7A7A7A]">
+              <CheckCircle2 className="h-3.5 w-3.5 text-[#1F5138]" />
               The ClaimRecord PDA on devnet ({shortAddr(view.claimRecord?.pda ?? "", 6, 6)}) is the canonical paid evidence —
               the console shows &ldquo;claimed&rdquo; only from that record, never from a proof or a prepared transaction.
             </p>
@@ -767,14 +767,14 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
         )}
 
         {view.state !== "claimable" && view.state !== "claimed" && (
-          <p className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-500">
+          <p className="mt-3 flex items-center gap-1.5 text-[11px] text-[#7A7A7A]">
             <CircleDashed className="h-3.5 w-3.5" />
             No claim transaction is prepared in this state — the console never builds a claim from an unverified premise.
           </p>
         )}
       </div>
 
-      <p className="text-[11px] leading-relaxed text-slate-500">
+      <p className="text-[11px] leading-relaxed text-[#7A7A7A]">
         Non-expiring: this distribution stays claimable indefinitely — claim_lp_proceeds is live even while the vault is
         under emergency pause. Claims are irreversible on-chain; the console submits to devnet only after an explicit
         wallet signature.
@@ -798,20 +798,20 @@ function TxStatusRow({
   const signature = tx.signature;
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5">
-        {tx.state === "confirmed" && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
-        {tx.state === "failed" && <XCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5">
+        {tx.state === "confirmed" && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1F5138]" />}
+        {tx.state === "failed" && <XCircle className="h-3.5 w-3.5 shrink-0 text-[#8C2323]" />}
         {(tx.state === "submitted" || tx.state === "reconciling" || tx.state === "awaiting-wallet-approval") && (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-300" />
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#7A5210]" />
         )}
-        {(tx.state === "prepared" || tx.state === "simulated") && <Info className="h-3.5 w-3.5 shrink-0 text-cyan-400" />}
-        {tx.state === "not-prepared" && <CircleDashed className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
-        {tx.state === "confirmation-unknown" && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
+        {(tx.state === "prepared" || tx.state === "simulated") && <Info className="h-3.5 w-3.5 shrink-0 text-[#404040]" />}
+        {tx.state === "not-prepared" && <CircleDashed className="h-3.5 w-3.5 shrink-0 text-[#7A7A7A]" />}
+        {tx.state === "confirmation-unknown" && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#7A5210]" />}
         <ToneBadge tone={meta.tone}>{meta.label}</ToneBadge>
-        <p className="text-[11px] leading-relaxed text-slate-400">{tx.reason ?? meta.note}</p>
+        <p className="text-[11px] leading-relaxed text-[#6E6E6E]">{tx.reason ?? meta.note}</p>
         {signature !== null && (
           <a
-            className="ml-auto font-mono text-[10.5px] text-cyan-300 underline-offset-2 hover:underline"
+            className="ml-auto font-mono text-[10.5px] text-[#404040] underline-offset-2 hover:underline"
             href={`https://explorer.solana.com/tx/${signature}?cluster=devnet`}
             target="_blank"
             rel="noreferrer"
@@ -821,15 +821,15 @@ function TxStatusRow({
         )}
       </div>
       {simulation !== null && (simulation.ok || simulation.error !== null) && (
-        <div className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2 font-mono text-[10.5px] leading-relaxed text-slate-400">
+        <div className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2 font-mono text-[10.5px] leading-relaxed text-[#6E6E6E]">
           simulation {simulation.ok ? "passed — devnet dry-ran the exact unsigned transaction with no error" : `failed — ${simulation.error ?? "unknown error"}`}
           {simulation.logs !== null && simulation.logs.length > 0 && (
-            <span className="mt-1 block whitespace-pre-wrap text-slate-500">{simulation.logs.slice(-6).join("\n")}</span>
+            <span className="mt-1 block whitespace-pre-wrap text-[#7A7A7A]">{simulation.logs.slice(-6).join("\n")}</span>
           )}
         </div>
       )}
       {(tx.reprepareCount > 0 || tx.duplicateSuppressedCount > 0 || tx.signatureHistory.length > 1) && (
-        <p className="font-mono text-[10px] text-slate-500">
+        <p className="font-mono text-[10px] text-[#7A7A7A]">
           {tx.signatureHistory.length > 1 ? `signature attempts ${tx.signatureHistory.length}` : null}
           {tx.reprepareCount > 0 ? `${tx.signatureHistory.length > 1 ? " · " : ""}re-prepared ×${tx.reprepareCount}` : null}
           {tx.duplicateSuppressedCount > 0 ? `${tx.reprepareCount > 0 || tx.signatureHistory.length > 1 ? " · " : ""}duplicate submits suppressed ×${tx.duplicateSuppressedCount}` : null}
@@ -860,17 +860,17 @@ function ClaimsBanner({
   void refreshing;
   if (loading) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
-        <p className="text-[12px] text-slate-400">Checking the distribution source and devnet settlement…</p>
+      <div className="flex items-center gap-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6E6E6E]" />
+        <p className="text-[12px] text-[#6E6E6E]">Checking the distribution source and devnet settlement…</p>
       </div>
     );
   }
   if (error === "unreachable" || error === "malformed") {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2.5">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-        <p className="text-[12px] leading-relaxed text-amber-200">
+      <div className="flex items-center gap-2 rounded-lg border border-[#7A5210]/22 bg-[#FAF6EE] px-3 py-2.5">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#7A5210]" />
+        <p className="text-[12px] leading-relaxed text-[#7A5210]">
           {error === "unreachable"
             ? "The claims transport could not be reached — eligibility is unknown, never guessed."
             : "The claims transport payload failed client-side re-validation (fail-closed) — nothing is rendered as data."}
@@ -885,19 +885,19 @@ function ClaimsBanner({
   if (transport === null) {
     if (latestTransport === null) {
       return (
-        <div className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5">
-          <Info className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <p className="text-[12px] text-slate-400">No claims check has completed yet.</p>
+        <div className="flex items-center gap-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5">
+          <Info className="h-3.5 w-3.5 shrink-0 text-[#6E6E6E]" />
+          <p className="text-[12px] text-[#6E6E6E]">No claims check has completed yet.</p>
         </div>
       );
     }
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2.5">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#7A5210]/22 bg-[#FAF6EE] px-3 py-2.5">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#7A5210]" />
         <ToneBadge tone="warn" dot>
           {latestTransport.artifactState === "corrupt" ? "distribution corrupt" : "distribution unavailable"}
         </ToneBadge>
-        <p className="text-[11.5px] leading-relaxed text-amber-200/90">
+        <p className="text-[11.5px] leading-relaxed text-[#7A5210]">
           {latestTransport.reason ?? latestFailure ?? "The latest check carried no verifiable distribution."}
         </p>
       </div>
@@ -915,19 +915,19 @@ function ClaimsBanner({
     <div
       className={cn(
         "flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5",
-        transport.dataState === "real" ? "border-emerald-500/20 bg-emerald-500/[0.06]" : "border-white/8 bg-white/[0.03]",
+        transport.dataState === "real" ? "border-[#1F5138]/18 bg-[#F4F8F5]" : "border-black/[0.09] bg-[#F7F7F7]",
       )}
     >
       {transport.dataState === "real" ? (
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#1F5138]" />
       ) : (
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#7A5210]" />
       )}
       <ToneBadge tone={badge.tone} dot>
         {badge.text}
       </ToneBadge>
-      {transport.reason !== null && <p className="text-[11.5px] leading-relaxed text-slate-400">{transport.reason}</p>}
-      <p className="ml-auto font-mono text-[10.5px] text-slate-500">
+      {transport.reason !== null && <p className="text-[11.5px] leading-relaxed text-[#6E6E6E]">{transport.reason}</p>}
+      <p className="ml-auto font-mono text-[10.5px] text-[#7A7A7A]">
         source {transport.source.kind}
         {transport.source.kind !== "none" && transport.source.uri !== null ? ` · ${shortAddr(transport.source.uri, 12, 8)}` : ""}
       </p>

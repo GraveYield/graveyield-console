@@ -1,29 +1,35 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { SolanaProviders } from "@/components/gy/providers";
 
-const inter = Inter({
-  variable: "--font-inter",
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
   subsets: ["latin"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "GraveYield — Salvage Console",
+  title: "GRAVEYIELD — Salvage Console",
   description:
-    "Salvage console on Solana devnet: derelict pool explorer, salvor fleet, LP claims, and protocol reference.",
+    "Institutional salvage console on Solana devnet (NS-3): derelict pool explorer, salvor fleet, LP claims, and protocol invariants.",
   openGraph: {
-    title: "GraveYield — Salvage Console",
-    description: "Salvage console on Solana devnet.",
-    siteName: "GraveYield",
+    title: "GRAVEYIELD — Salvage Console",
+    description: "Institutional salvage console on Solana devnet (NS-3).",
+    siteName: "GRAVEYIELD",
     type: "website",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#161616",
+  themeColor: "#FCFCFC",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -35,9 +41,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body
-        className={`${inter.variable} font-sans antialiased bg-background text-foreground`}
+        className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased bg-background text-foreground`}
       >
         <SolanaProviders>
           {children}

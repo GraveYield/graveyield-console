@@ -57,14 +57,14 @@ function NavList({
             className={cn(
               "group flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-left transition-all",
               isActive
-                ? "border border-emerald-500/25 bg-emerald-500/10 text-emerald-200"
-                : "border border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200",
+                ? "border border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]"
+                : "border border-transparent text-[#6E6E6E] hover:bg-[#F5F5F5] hover:text-[#191919]",
             )}
           >
             <Icon
               className={cn(
                 "h-4 w-4 shrink-0 transition-colors",
-                isActive ? "text-emerald-400" : "text-slate-500 group-hover:text-slate-300",
+                isActive ? "text-[#1F5138]" : "text-[#7A7A7A] group-hover:text-[#191919]",
               )}
             />
             <span className="flex-1">
@@ -73,7 +73,7 @@ function NavList({
                 {item.hint}
               </span>
             </span>
-            {isActive && <i className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse-dot" />}
+            {isActive && <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] animate-pulse-dot" />}
           </button>
         );
       })}
@@ -172,13 +172,13 @@ function WalletButton() {
         className={cn(
           "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
           connected
-            ? "border-white/10 bg-white/5 font-mono text-slate-200 hover:bg-white/10"
-            : "border-emerald-500/30 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25",
+            ? "border-black/10 bg-[#F5F5F5] font-mono text-[#191919] hover:bg-[#EFEFEF]"
+            : "border-[#1F5138]/25 bg-[#F1F6F3] text-[#1F5138] hover:bg-[#E8F1EC]",
         )}
       >
         {connected && address ? (
           <>
-            <i className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse-dot" />
+            <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] animate-pulse-dot" />
             {shortAddr(address)}
             <ChevronDown className="h-3 w-3 opacity-60" />
           </>
@@ -202,25 +202,25 @@ function WalletButton() {
         >
           {connected && address ? (
             <div className="p-1">
-              <div className="rounded-lg bg-white/[0.03] px-3 py-2.5">
+              <div className="rounded-lg bg-[#F7F7F7] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 font-mono text-[11px] break-all text-slate-200">
+                  <span className="min-w-0 font-mono text-[11px] break-all text-[#191919]">
                     {address}
                   </span>
                   <button
                     type="button"
                     onClick={onCopy}
                     aria-label="Copy address"
-                    className="shrink-0 text-slate-500 transition-colors hover:text-emerald-300"
+                    className="shrink-0 text-[#7A7A7A] transition-colors hover:text-[#1F5138]"
                   >
                     {copied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-[#1F5138]" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
                   </button>
                 </div>
-                <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-500">
+                <p className="mt-1 font-mono text-[11px] tabular-nums text-[#7A7A7A]">
                   {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · devnet
                 </p>
               </div>
@@ -229,9 +229,9 @@ function WalletButton() {
                 href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-slate-300 transition-colors hover:bg-white/5 hover:text-foreground"
+                className="mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#4A4A4A] transition-colors hover:bg-[#F5F5F5] hover:text-foreground"
               >
-                <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                <ExternalLink className="h-3.5 w-3.5 text-[#7A7A7A]" />
                 View on explorer
               </a>
               <button
@@ -241,15 +241,15 @@ function WalletButton() {
                   setOpen(false);
                   disconnect().catch(() => {});
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-slate-300 transition-colors hover:bg-red-500/10 hover:text-red-300"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#4A4A4A] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
               >
-                <LogOut className="h-3.5 w-3.5 text-slate-500" />
+                <LogOut className="h-3.5 w-3.5 text-[#7A7A7A]" />
                 Disconnect
               </button>
             </div>
           ) : (
             <div className="p-1">
-              <p className="px-2 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+              <p className="px-2 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-wider text-[#7A7A7A]">
                 {detected.length ? "Detected wallets" : "No wallet detected"}
               </p>
               {detected.map((w) => (
@@ -258,7 +258,7 @@ function WalletButton() {
                   type="button"
                   role="menuitem"
                   onClick={() => onPick(w.adapter.name)}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-slate-200 transition-colors hover:bg-white/5"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#191919] transition-colors hover:bg-[#F5F5F5]"
                 >
                   {w.adapter.icon && (
                     /* adapter-provided data-URI icon */
@@ -266,16 +266,16 @@ function WalletButton() {
                   )}
                   <span className="flex-1 truncate">{w.adapter.name}</span>
                   {wallet?.adapter.name === w.adapter.name && (
-                    <span className="font-mono text-[10px] text-emerald-300">selected</span>
+                    <span className="font-mono text-[10px] text-[#1F5138]">selected</span>
                   )}
                 </button>
               ))}
               {detected.length === 0 && (
-                <p className="px-2 py-1.5 text-[11.5px] leading-relaxed text-slate-500">
+                <p className="px-2 py-1.5 text-[11.5px] leading-relaxed text-[#7A7A7A]">
                   Install a Solana wallet extension, then reload the page.
                 </p>
               )}
-              <p className="px-2 pb-1 pt-2.5 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+              <p className="px-2 pb-1 pt-2.5 font-mono text-[10px] uppercase tracking-wider text-[#7A7A7A]">
                 Popular wallets
               </p>
               {INSTALL_SUGGESTIONS.map((s) => (
@@ -285,11 +285,11 @@ function WalletButton() {
                   href={s.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-slate-400 transition-colors hover:bg-white/5 hover:text-slate-200"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#6E6E6E] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
                 >
-                  <Wallet className="h-3.5 w-3.5 text-slate-600" />
+                  <Wallet className="h-3.5 w-3.5 text-[#8A8A8A]" />
                   <span className="flex-1">{s.name}</span>
-                  <ArrowUpRight className="h-3 w-3 text-slate-600" />
+                  <ArrowUpRight className="h-3 w-3 text-[#8A8A8A]" />
                 </a>
               ))}
             </div>
@@ -328,7 +328,7 @@ function TopBar() {
       ? Math.min(100, Math.max(0, Math.round(epoch.progress * 100)))
       : null;
   return (
-    <header className="sticky top-0 z-30 border-b border-white/8 bg-[#161616]/85 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-black/[0.09] topbar-glass backdrop-blur-md">
       <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
         {/* mobile brand */}
         <div className="flex items-center gap-2 lg:hidden">
@@ -337,7 +337,7 @@ function TopBar() {
         {/* desktop: epoch telemetry — live from the devnet RPC (P4.2 D6) */}
         <div className="hidden min-w-0 flex-1 items-center gap-4 lg:flex">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
               Epoch
             </span>
             <span
@@ -353,14 +353,14 @@ function TopBar() {
               {epochState === "live" && epoch !== null ? (
                 epoch.epoch
               ) : epochState === "unavailable" ? (
-                <span className="text-slate-500">—</span>
+                <span className="text-[#7A7A7A]">—</span>
               ) : (
-                <span className="text-slate-600">…</span>
+                <span className="text-[#8A8A8A]">…</span>
               )}
             </span>
-            <div className="relative h-1.5 w-40 shrink-0 overflow-hidden rounded-full bg-white/8">
+            <div className="relative h-1.5 w-40 shrink-0 overflow-hidden rounded-full bg-[#F2F2F2]">
               <div
-                className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400"
+                className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#575757] to-[#4A4A4A]"
                 style={{ width: `${pct ?? 0}%` }}
               />
             </div>
@@ -369,7 +369,7 @@ function TopBar() {
             </span>
           </div>
           <div className="hidden items-center gap-2 xl:flex">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
               Cluster
             </span>
             <ToneBadge tone="brand" dot>
@@ -407,10 +407,10 @@ function TopBar() {
 export function BrandMark({ compact }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-black">
+      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-[#191919]">
         {/* Official GraveYield mark — white cut on transparent, subtle cyan underglow */}
         <Image
-          src="/gy-mark-white.png"
+          src="/gy-mark-black.png"
           alt=""
           aria-hidden="true"
           width={512}
@@ -422,9 +422,9 @@ export function BrandMark({ compact }: { compact?: boolean }) {
       {!compact && (
         <span className="leading-tight">
           <span className="font-display block text-sm font-bold tracking-tight text-foreground">
-            GraveYield
+            GRAVEYIELD
           </span>
-          <span className="block font-mono text-[9.5px] uppercase tracking-[0.18em] text-slate-500">
+          <span className="block font-mono text-[9.5px] uppercase tracking-[0.18em] text-[#7A7A7A]">
             Salvage console
           </span>
         </span>
@@ -447,7 +447,7 @@ export function Shell({
       <TopBar />
       <div className="mx-auto flex w-full max-w-[1440px] flex-1">
         {/* Desktop sidebar */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-r border-white/8 bg-[#161616]/60 px-4 py-5 lg:flex">
+        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-r border-black/[0.09] bg-[#F5F5F5] px-4 py-5 lg:flex">
           <div className="mb-6 hidden items-center px-1 lg:flex">
             <BrandMark />
           </div>
@@ -457,12 +457,12 @@ export function Shell({
         {/* Main column */}
         <div className="flex min-w-0 flex-1 flex-col">
           <main className="flex-1 px-4 pb-28 pt-5 sm:px-6 lg:pb-10">{children}</main>
-          <footer className="mt-auto border-t border-white/8 bg-[#161616]/70 px-4 pt-5 pb-28 sm:px-6 lg:pb-24">
+          <footer className="mt-auto border-t border-black/[0.09] bg-[#F5F5F5] px-4 pt-5 pb-28 sm:px-6 lg:pb-24">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-[11.5px] text-slate-500">
+              <p className="text-[11.5px] text-[#7A7A7A]">
                 Simulated telemetry · not financial advice
               </p>
-              <p className="font-mono text-[10.5px] text-slate-600">Apache-2.0</p>
+              <p className="font-mono text-[10.5px] text-[#8A8A8A]">Apache-2.0</p>
             </div>
           </footer>
         </div>
@@ -471,7 +471,7 @@ export function Shell({
       {/* Mobile bottom dock (skill: thumb-zone navigation) */}
       <nav
         aria-label="Console sections"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#161616]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-[#FCFCFC]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
       >
         <div className="grid grid-cols-5">
           {NAV.map((item) => {
@@ -485,7 +485,7 @@ export function Shell({
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
                   "flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 py-2 transition-colors",
-                  isActive ? "text-emerald-300" : "text-slate-500",
+                  isActive ? "text-[#1F5138]" : "text-[#7A7A7A]",
                 )}
               >
                 <Icon className="h-5 w-5" />

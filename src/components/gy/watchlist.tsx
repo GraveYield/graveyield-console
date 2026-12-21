@@ -84,8 +84,8 @@ function shortAddr(a: string): string {
 function FactRow({ label, value, mono = true }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-0.5">
-      <span className="text-[11px] uppercase tracking-wide text-slate-500">{label}</span>
-      <span className={cn("text-right text-xs text-slate-300", mono && "font-mono tabular-nums")}>{value}</span>
+      <span className="text-[11px] uppercase tracking-wide text-[#7A7A7A]">{label}</span>
+      <span className={cn("text-right text-xs text-[#4A4A4A]", mono && "font-mono tabular-nums")}>{value}</span>
     </div>
   );
 }
@@ -106,8 +106,8 @@ function WalletCard({
   return (
     <Card
       className={cn(
-        "border-white/10 bg-white/[0.03]",
-        w.displayState === "claimed" && "border-red-500/40 bg-red-500/[0.06]",
+        "border-black/10 bg-[#F7F7F7]",
+        w.displayState === "claimed" && "border-[#8C2323]/30 bg-[#FBF2F2]",
       )}
     >
       <CardContent className="space-y-2 p-4">
@@ -120,16 +120,16 @@ function WalletCard({
           {w.stale && <ToneBadge tone="warn">stale</ToneBadge>}
           {w.disagreement && <ToneBadge tone="warn">provider disagreement</ToneBadge>}
         </div>
-        <div className="font-mono text-sm text-slate-200">{w.wallet}</div>
+        <div className="font-mono text-sm text-[#191919]">{w.wallet}</div>
         {/* §14.2: the explicit "as of" stamp — never silently current. */}
-        <div className="text-[11px] text-slate-500">
+        <div className="text-[11px] text-[#7A7A7A]">
           as of {w.asOf === "" ? "—" : new Date(w.asOf).toISOString().replace("T", " ").slice(0, 19) + "Z"}
         </div>
 
         {/* §14.3: the degraded-reconciliation banner — NEXT TO the fully-styled
             claim, never instead of it. */}
         {w.degradedReconciliation !== null && (
-          <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-200">
+          <div className="flex items-start gap-2 rounded-md border border-[#7A5210]/25 bg-[#FAF6EE] p-2 text-xs text-[#7A5210]">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             <span>{w.degradedReconciliation}</span>
           </div>
@@ -142,10 +142,10 @@ function WalletCard({
         <div
           className={cn(
             "rounded-md border p-2",
-            w.displayState === "claimed" ? "border-red-500/40 bg-red-500/[0.07]" : "border-white/10",
+            w.displayState === "claimed" ? "border-[#8C2323]/30 bg-[#FBF2F2]" : "border-black/10",
           )}
         >
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#6E6E6E]">
             claim evidence (dimension 1) — {w.claimEvidence ?? "—"}
           </div>
           <FactRow label="claim record PDA" value={claimEvidence?.claimRecordPda ?? "—"} />
@@ -171,15 +171,15 @@ function WalletCard({
           <FactRow label="evidence class" value={claimEvidence?.evidenceClass ?? "—"} />
           <FactRow label="governing context slot" value={w.governingContextSlot ?? "—"} />
           {claimEvidence?.recordAnomaly && (
-            <p className="mt-1 text-[11px] leading-relaxed text-amber-200">
+            <p className="mt-1 text-[11px] leading-relaxed text-[#7A5210]">
               record anomaly: {claimEvidence.recordAnomalyDetail ?? "flagged"}
             </p>
           )}
         </div>
         {/* Dimension 2 — artifact reconciliation (§14.2): state, reason, and
             the digest / pointer tag / D5-gate triple. */}
-        <div className="rounded-md border border-white/10 p-2">
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        <div className="rounded-md border border-black/10 p-2">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#6E6E6E]">
             artifact reconciliation (dimension 2)
           </div>
           <FactRow label="state" value={w.artifactReconciliation ?? "—"} />
@@ -196,7 +196,7 @@ function WalletCard({
           <FactRow label="leaf present" value={reconciliation?.leafPresent === null || reconciliation?.leafPresent === undefined ? "—" : reconciliation.leafPresent ? "yes" : "no"} />
         </div>
         {w.reasonDetail !== null && (
-          <p className="text-[11px] leading-relaxed text-slate-500">{w.reasonDetail}</p>
+          <p className="text-[11px] leading-relaxed text-[#7A7A7A]">{w.reasonDetail}</p>
         )}
       </CardContent>
     </Card>
@@ -264,22 +264,22 @@ export function Watchlist() {
           </Button>
         }
       />
-      <p className="-mt-3 mb-4 text-xs leading-relaxed text-slate-500">
+      <p className="-mt-3 mb-4 text-xs leading-relaxed text-[#7A7A7A]">
         Read-only Salvor LP-holder no-claim monitoring (D6). Claim preparation is disabled Console-side for governed
         wallets — this is a monitoring view, not a claim surface.
       </p>
 
       {/* §16.2 row 9 copy contract: suppression is NEVER prevention. */}
-      <div className="flex items-start gap-2 rounded-md border border-violet-500/30 bg-violet-500/10 p-3 text-xs leading-relaxed text-violet-200">
+      <div className="flex items-start gap-2 rounded-md border border-black/12 bg-[#F5F5F5] p-3 text-xs leading-relaxed text-[#191919]">
         <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
         <span>{WATCHLIST_SUPPRESSION_COPY}</span>
       </div>
 
-      {!loadedOnce && <p className="text-sm text-slate-500">loading watchlist…</p>}
+      {!loadedOnce && <p className="text-sm text-[#7A7A7A]">loading watchlist…</p>}
 
       {loadedOnce && error === "unreachable" && (
         <Card>
-          <CardContent className="p-4 text-sm text-amber-300">
+          <CardContent className="p-4 text-sm text-[#7A5210]">
             the console could not reach /api/gy/d6/watchlist
             {snapshot !== null && " — the last loaded data remains on screen, labeled with its own as-of stamps (cached, not current)"}
           </CardContent>
@@ -287,7 +287,7 @@ export function Watchlist() {
       )}
       {loadedOnce && error === "malformed" && (
         <Card>
-          <CardContent className="p-4 text-sm text-amber-300">
+          <CardContent className="p-4 text-sm text-[#7A5210]">
             the watchlist response failed validation (fail-closed) — nothing is rendered as data
           </CardContent>
         </Card>
@@ -298,7 +298,7 @@ export function Watchlist() {
             <ToneBadge tone="warn" dot>
               watchlist unavailable
             </ToneBadge>
-            <p className="text-slate-400">{unavailableReason}</p>
+            <p className="text-[#6E6E6E]">{unavailableReason}</p>
           </CardContent>
         </Card>
       )}
@@ -306,7 +306,7 @@ export function Watchlist() {
         <>
           {display.status === "empty" && (
             <Card>
-              <CardContent className="p-4 text-sm text-slate-400">
+              <CardContent className="p-4 text-sm text-[#6E6E6E]">
                 no monitoring results yet — the D6 store is reachable but no run has recorded classifications or
                 alerts. Nothing is invented here: states appear after the first monitoring run persists them.
               </CardContent>
@@ -363,7 +363,7 @@ export function Watchlist() {
               {display.notices.length > 0 && (
                 <div className="space-y-1">
                   {display.notices.map((n) => (
-                    <p key={n} className="rounded-md border border-amber-500/25 bg-amber-500/[0.07] p-2 text-[11px] leading-relaxed text-amber-200">
+                    <p key={n} className="rounded-md border border-[#7A5210]/22 bg-[#FAF6EE] p-2 text-[11px] leading-relaxed text-[#7A5210]">
                       {n}
                     </p>
                   ))}
@@ -403,7 +403,7 @@ export function Watchlist() {
             className="font-mono text-xs"
           />
           {lookupRow === null && (
-            <p className="text-xs leading-relaxed text-slate-400">
+            <p className="text-xs leading-relaxed text-[#6E6E6E]">
               <ToneBadge tone="muted" dot>
                 {STATE_META["not-yet-indexed"]!.label}
               </ToneBadge>{" "}
@@ -413,7 +413,7 @@ export function Watchlist() {
             </p>
           )}
           {lookupRow !== null && lookupRow !== undefined && (
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-[#6E6E6E]">
               matching watchlist row is shown above ({shortAddr(lookupRow.wallet)})
             </div>
           )}
@@ -428,19 +428,19 @@ export function Watchlist() {
           </CardHeader>
           <CardContent className="space-y-2">
             {snapshot.alerts.slice(0, 20).map((a) => (
-              <div key={a.alertId} className="rounded-md border border-white/10 p-2">
+              <div key={a.alertId} className="rounded-md border border-black/10 p-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <ToneBadge tone={PRIORITY_TONE[a.priority] ?? "muted"} dot>
                     {a.priority}
                   </ToneBadge>
-                  <span className="font-mono text-[11px] text-slate-400">{a.kind}</span>
+                  <span className="font-mono text-[11px] text-[#6E6E6E]">{a.kind}</span>
                   {a.escalated && <ToneBadge tone="warn">escalated</ToneBadge>}
-                  <span className="ml-auto text-[10px] text-slate-500">
+                  <span className="ml-auto text-[10px] text-[#7A7A7A]">
                     {new Date(a.createdAt).toISOString().replace("T", " ").slice(0, 19) + "Z"}
                   </span>
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-300">{a.message}</p>
-                <div className="mt-1 text-[10px] text-slate-500">
+                <p className="mt-1 text-xs leading-relaxed text-[#4A4A4A]">{a.message}</p>
+                <div className="mt-1 text-[10px] text-[#7A7A7A]">
                   delivery: {a.deliveryStatus}
                   {a.deliveryState !== null && ` (state: ${a.deliveryState})`} · machine ack: {a.deliveryAckKind ?? "none"}
                   {a.acknowledgedBy !== null && a.acknowledgedAt !== null
@@ -462,11 +462,11 @@ export function Watchlist() {
           <CardContent className="space-y-1">
             {snapshot.recentTransitions.slice(0, 10).map((t, i) => (
               <div key={`${t.wallet}-${t.occurredAt}-${i}`} className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                <span className="font-mono text-slate-300">{shortAddr(t.wallet)}</span>
-                <span className="text-slate-400">
-                  {t.prevClassification ?? "∅"} → <span className={t.newClassification === "claimed" ? "text-red-300" : "text-slate-200"}>{t.newClassification}</span>
+                <span className="font-mono text-[#4A4A4A]">{shortAddr(t.wallet)}</span>
+                <span className="text-[#6E6E6E]">
+                  {t.prevClassification ?? "∅"} → <span className={t.newClassification === "claimed" ? "text-[#8C2323]" : "text-[#191919]"}>{t.newClassification}</span>
                 </span>
-                <span className="text-[10px] text-slate-500">
+                <span className="text-[10px] text-[#7A7A7A]">
                   {new Date(t.occurredAt).toISOString().replace("T", " ").slice(0, 19) + "Z"}
                 </span>
               </div>
@@ -476,7 +476,7 @@ export function Watchlist() {
       )}
 
       {snapshot !== null && (
-        <p className="text-[11px] text-slate-600">
+        <p className="text-[11px] text-[#8A8A8A]">
           watchlist snapshot generated at{" "}
           {new Date(snapshot.generatedAt).toISOString().replace("T", " ").slice(0, 19) + "Z"} · read-only data API ·
           no polling (manual refresh only)

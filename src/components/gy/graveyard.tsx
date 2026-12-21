@@ -131,12 +131,12 @@ export function Graveyard({
 
   const searchBox = (
     <div className="relative w-full sm:w-64">
-      <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+      <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
       <Input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search symbol or pool address"
-        className="border-white/10 bg-white/5 pl-8 font-mono text-xs placeholder:text-slate-600"
+        className="border-black/10 bg-[#F5F5F5] pl-8 font-mono text-xs placeholder:text-[#8A8A8A]"
         aria-label="Search pools"
       />
     </div>
@@ -159,11 +159,11 @@ export function Graveyard({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="glass-panel border-white/8 p-10 text-center">
+        <Card className="glass-panel border-black/[0.09] p-10 text-center">
           <p className="text-sm text-muted-foreground">
             No snapshot artifact is being served — pool data is withheld (fail-closed).
           </p>
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+          <p className="mt-2 text-xs leading-relaxed text-[#7A7A7A]">
             Configure one artifact source — GY_SNAPSHOT_URL (HTTPS artifact store, serverless) or
             GY_SNAPSHOT_PATH (indexer output volume, self-hosted). See docs/snapshot-transport.md,
             then use Refresh.
@@ -202,40 +202,40 @@ export function Graveyard({
             className={cn(
               "min-h-9 rounded-full border px-3.5 text-xs font-medium transition-all",
               filter === f.id
-                ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-200"
-                : "border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-200",
+                ? "border-[#1F5138]/30 bg-[#F1F6F3] text-[#1F5138]"
+                : "border-black/10 bg-[#F7F7F7] text-[#6E6E6E] hover:border-black/25 hover:text-[#191919]",
             )}
           >
             {f.label}
           </button>
         ))}
-        <span className="ml-auto font-mono text-[11px] text-slate-500">
+        <span className="ml-auto font-mono text-[11px] text-[#7A7A7A]">
           {rows.length} pool{rows.length === 1 ? "" : "s"}
         </span>
       </div>
 
       {/* Desktop table */}
-      <Card className="glass-panel hidden overflow-hidden border-white/8 md:block">
+      <Card className="glass-panel hidden overflow-hidden border-black/[0.09] md:block">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead>
-              <tr className="border-b border-white/8 text-[11px] uppercase tracking-wider text-slate-500">
+              <tr className="border-b border-black/[0.09] text-[11px] uppercase tracking-wider text-[#7A7A7A]">
                 <th className="px-4 py-3 font-medium">Pool</th>
                 <th className="px-4 py-3 font-medium">State</th>
                 <th className="px-4 py-3 font-medium">C1–C6</th>
                 <th className="px-4 py-3 text-right font-medium">
-                  <button className="inline-flex items-center gap-1 hover:text-slate-300" onClick={() => cycle("tvl")}>
+                  <button className="inline-flex items-center gap-1 hover:text-[#191919]" onClick={() => cycle("tvl")}>
                     TVL <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-4 py-3 text-right font-medium">
-                  <button className="inline-flex items-center gap-1 hover:text-slate-300" onClick={() => cycle("inactivity")}>
+                  <button className="inline-flex items-center gap-1 hover:text-[#191919]" onClick={() => cycle("inactivity")}>
                     Idle <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-4 py-3 text-right font-medium">Collapse</th>
                 <th className="px-4 py-3 text-right font-medium">
-                  <button className="inline-flex items-center gap-1 hover:text-slate-300" onClick={() => cycle("score")}>
+                  <button className="inline-flex items-center gap-1 hover:text-[#191919]" onClick={() => cycle("score")}>
                     Score <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
@@ -248,18 +248,18 @@ export function Graveyard({
                   <tr
                     key={p.address}
                     onClick={() => onSelect(p)}
-                    className="group cursor-pointer border-b border-white/5 transition-colors last:border-0 hover:bg-white/[0.04]"
+                    className="group cursor-pointer border-b border-black/[0.07] transition-colors last:border-0 hover:bg-[#F5F5F5]"
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] font-mono text-[10px] font-bold text-slate-300">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-[#F5F5F5] font-mono text-[10px] font-bold text-[#4A4A4A]">
                           {p.baseSymbol.slice(0, 3)}
                         </span>
                         <span>
                           <span className="block font-mono text-[13px] font-semibold text-foreground">
                             {p.baseSymbol} / {p.quoteSymbol}
                           </span>
-                          <span className="block font-mono text-[10.5px] text-slate-500">
+                          <span className="block font-mono text-[10.5px] text-[#7A7A7A]">
                             {shortAddr(p.address, 6, 4)} · {p.amm}
                           </span>
                         </span>
@@ -271,13 +271,13 @@ export function Graveyard({
                     <td className="px-4 py-3">
                       <CriteriaRow pool={p} snapshot={snapshot} />
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-slate-200">
+                    <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-[#191919]">
                       {fmtSol(p.quoteReserveLamports, 2)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-slate-400">
+                    <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-[#6E6E6E]">
                       {formatIdleDaysCell(p.lastSwapUnix, Date.now())}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-slate-300">
+                    <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-[#4A4A4A]">
                       {formatCollapseCell(p.collapseBps, p.snapshotMeta !== undefined)}
                     </td>
                     <td className="px-4 py-3 text-right">
@@ -285,10 +285,10 @@ export function Graveyard({
                         className={cn(
                           "font-mono text-[13px] font-semibold tabular-nums",
                           p.score >= 0.8
-                            ? "text-emerald-300"
+                            ? "text-[#1F5138]"
                             : p.score >= 0.5
-                              ? "text-cyan-300"
-                              : "text-slate-400",
+                              ? "text-[#404040]"
+                              : "text-[#6E6E6E]",
                         )}
                       >
                         {p.score.toFixed(2)}
@@ -319,7 +319,7 @@ export function Graveyard({
             </div>
             <div className="mt-3 flex items-center justify-between gap-2">
               <CriteriaRow pool={p} snapshot={snapshot} />
-              <span className="font-mono text-xs tabular-nums text-slate-400">
+              <span className="font-mono text-xs tabular-nums text-[#6E6E6E]">
                 {fmtSol(p.quoteReserveLamports, 2)} SOL
               </span>
             </div>
@@ -328,7 +328,7 @@ export function Graveyard({
       </div>
 
       {rows.length === 0 && (
-        <Card className="glass-panel border-white/8 p-10 text-center">
+        <Card className="glass-panel border-black/[0.09] p-10 text-center">
           <p className="text-sm text-muted-foreground">No pools match.</p>
         </Card>
       )}
@@ -421,7 +421,7 @@ function TransportBanner({
     const s = transport.snapshot;
     detail = (
       <span>
-        <span className="font-semibold text-cyan-200">Held from the last good check</span> — fetched{" "}
+        <span className="font-semibold text-[#191919]">Held from the last good check</span> — fetched{" "}
         {lastGoodCheckedAt ?? "unknown"} UTC · artifact{" "}
         {transport.artifactState === "stale"
           ? `stale (age ${transport.ageMs !== null ? fmtDuration(transport.ageMs) : "unknown"} exceeds its ${
@@ -435,7 +435,7 @@ function TransportBanner({
         )}
         {latestFailure !== null && (
           <>
-            {' '}· <span className="text-amber-200">latest check failed: {latestFailure}</span>
+            {' '}· <span className="text-[#7A5210]">latest check failed: {latestFailure}</span>
           </>
         )}
         {' '}· Retry with Refresh.
@@ -446,7 +446,7 @@ function TransportBanner({
     if (transport.artifactState === "valid" && s) {
       detail = (
         <span>
-          <span className="font-semibold text-slate-200">Real mainnet Raydium V4 pools</span> — indexer
+          <span className="font-semibold text-[#191919]">Real mainnet Raydium V4 pools</span> — indexer
           snapshot {s.counts.enriched} of {s.counts.supportedWsolPairs} WSOL-supported pools enriched ·
           generated {fmtUtcClock(new Date(s.generatedAtUnixMs))} UTC · slots{" "}
           {s.provenance.slotLowerBound.toLocaleString()}–{s.provenance.slotUpperBound.toLocaleString()}
@@ -456,7 +456,7 @@ function TransportBanner({
             </>
           )}
           {s.failures.length > 0 && (
-            <span className="text-slate-500">
+            <span className="text-[#7A7A7A]">
               {' '}· {s.failures.length} field(s) unavailable (recorded per pool, shown as “unavailable”)
             </span>
           )}
@@ -465,7 +465,7 @@ function TransportBanner({
     } else if (transport.artifactState === "stale") {
       detail = (
         <span>
-          <span className="font-semibold text-amber-200">Real but stale</span> — artifact age{" "}
+          <span className="font-semibold text-[#7A5210]">Real but stale</span> — artifact age{" "}
           {transport.ageMs !== null ? fmtDuration(transport.ageMs) : "unknown"} exceeds its{" "}
           {transport.maxAgeMs !== null ? fmtDuration(transport.maxAgeMs) : "24h"} freshness budget.
           Figures remain labeled stale — never presented as fresh.
@@ -487,7 +487,7 @@ function TransportBanner({
             </>
           )}
           {' '}·{' '}
-          <span className="text-slate-500">
+          <span className="text-[#7A7A7A]">
             source: {transport.source.kind === "none" ? "none configured" : `${transport.source.kind} ${transport.source.uri ?? ""}`}
           </span>
         </span>
@@ -505,7 +505,7 @@ function TransportBanner({
         {latestTransport.reason ?? "No artifact available."}
         {' '}· checked {fmtUtcClock(new Date(latestTransport.checkedAtUnixMs))} UTC
         {' '}·{' '}
-        <span className="text-slate-500">
+        <span className="text-[#7A7A7A]">
           source: {latestTransport.source.kind === "none" ? "none configured" : `${latestTransport.source.kind} ${latestTransport.source.uri ?? ""}`}
         </span>
       </span>
@@ -513,13 +513,13 @@ function TransportBanner({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-slate-400">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-black/10 bg-[#F7F7F7] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#6E6E6E]">
       <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
       {detail}
       <Button
         variant="outline"
         size="sm"
-        className="ml-auto min-h-8 shrink-0 border-white/10 bg-white/[0.04] px-3 text-xs text-slate-300 hover:bg-white/10 hover:text-foreground"
+        className="ml-auto min-h-8 shrink-0 border-black/10 bg-[#F5F5F5] px-3 text-xs text-[#4A4A4A] hover:bg-[#EFEFEF] hover:text-foreground"
         onClick={onRefresh}
         disabled={refreshing || loading}
         aria-label="Manually refresh snapshot"
@@ -527,7 +527,7 @@ function TransportBanner({
         <RefreshCw className={`h-3.5 w-3.5${refreshing ? " animate-spin" : ""}`} />
         Refresh
       </Button>
-      <span className="text-[10.5px] text-slate-600">manual — no auto-polling</span>
+      <span className="text-[10.5px] text-[#8A8A8A]">manual — no auto-polling</span>
     </div>
   );
 }
@@ -676,9 +676,9 @@ function PoolSheet({
     <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
         side="right"
-        className="scroll-slim w-full overflow-y-auto border-white/10 bg-[#1E1E1E] p-0 sm:max-w-xl"
+        className="scroll-slim w-full overflow-y-auto border-black/10 bg-white p-0 sm:max-w-xl"
       >
-        <div className="sticky top-0 z-10 border-b border-white/8 bg-[#1E1E1E]/95 px-5 py-4 backdrop-blur">
+        <div className="sticky top-0 z-10 border-b border-black/[0.09] bg-white/95 px-5 py-4 backdrop-blur">
           <SheetHeader className="p-0">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -686,7 +686,7 @@ function PoolSheet({
                   type="button"
                   onClick={onClose}
                   aria-label="Back to Graveyard"
-                  className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] text-slate-300 transition-colors hover:bg-white/10 hover:text-foreground"
+                  className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-black/10 bg-[#F5F5F5] text-[#4A4A4A] transition-colors hover:bg-[#EFEFEF] hover:text-foreground"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   <span className="hidden text-xs font-semibold sm:inline">Graveyard</span>
@@ -699,13 +699,13 @@ function PoolSheet({
             </div>
             <SheetDescription className="mt-1.5 flex flex-wrap items-center gap-2">
               <CopyChip text={pool.address} />
-              <span className="font-mono text-[10.5px] text-slate-500">{pool.amm}</span>
+              <span className="font-mono text-[10.5px] text-[#7A7A7A]">{pool.amm}</span>
             </SheetDescription>
           </SheetHeader>
           {pool.state === "certified" && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
-              <Timer className="h-4 w-4 shrink-0 text-emerald-400" />
-              <p className="font-mono text-xs text-emerald-200">
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-[#1F5138]/25 bg-[#F1F6F3] px-3 py-2">
+              <Timer className="h-4 w-4 shrink-0 text-[#1F5138]" />
+              <p className="font-mono text-xs text-[#1F5138]">
                 cert TTL{" "}
                 <span className="font-semibold tabular-nums">
                   {certMsLeft === null ? "—" : fmtDuration(certMsLeft)}
@@ -721,7 +721,7 @@ function PoolSheet({
           {pool.snapshotReserves && pool.snapshotMeta && (
             <section>
               <SheetSectionTitle icon={FlaskConical}>Live evidence (indexer snapshot)</SheetSectionTitle>
-              <Card className="border-white/8">
+              <Card className="border-black/[0.09]">
                 <CardContent className="space-y-1.5 p-4 font-mono text-xs">
                   <Row
                     k="WSOL reserve (vault)"
@@ -741,7 +741,7 @@ function PoolSheet({
                         : "unavailable — not derivable in this run"
                     }
                   />
-                  <div className="my-1.5 border-t border-white/8" />
+                  <div className="my-1.5 border-t border-black/[0.09]" />
                   <Row
                     k="fetched at"
                     v={`${fmtUtcClock(new Date(pool.snapshotMeta.fetchedAtUnixMs))} UTC`}
@@ -755,8 +755,8 @@ function PoolSheet({
                     v={`${snapshot.cluster} · ${snapshot.provenance.endpointKind} · ${snapshot.provenance.source}`}
                   />
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-slate-500">account fingerprint (sha256)</span>
-                    <span className="truncate font-mono text-[10.5px] text-slate-400">
+                    <span className="text-[#7A7A7A]">account fingerprint (sha256)</span>
+                    <span className="truncate font-mono text-[10.5px] text-[#6E6E6E]">
                       {pool.snapshotFingerprint ? shortAddr(pool.snapshotFingerprint, 10, 8) : "—"}
                     </span>
                   </div>
@@ -783,15 +783,15 @@ function PoolSheet({
               {criteria.map((c) => (
                 <div
                   key={c.id}
-                  className="rounded-lg border border-white/8 bg-white/[0.03] p-3"
+                  className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] p-3"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={cn(
                         "inline-flex h-5 items-center rounded border px-1.5 font-mono text-[10px] font-semibold",
-                        c.state === "pass" && "border-emerald-500/30 bg-emerald-500/12 text-emerald-300",
-                        c.state === "fail" && "border-red-500/30 bg-red-500/12 text-red-300",
-                        c.state === "pending" && "border-white/10 bg-white/5 text-slate-400",
+                        c.state === "pass" && "border-[#1F5138]/25 bg-[#F1F6F3] text-[#1F5138]",
+                        c.state === "fail" && "border-[#8C2323]/25 bg-[#FBF2F2] text-[#8C2323]",
+                        c.state === "pending" && "border-black/10 bg-[#F5F5F5] text-[#6E6E6E]",
                       )}
                     >
                       {c.id}
@@ -804,7 +804,7 @@ function PoolSheet({
                   <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
                     {c.detail}
                   </p>
-                  <p className="mt-1 font-mono text-[10.5px] text-slate-500">
+                  <p className="mt-1 font-mono text-[10.5px] text-[#7A7A7A]">
                     threshold {c.threshold}
                   </p>
                 </div>
@@ -815,12 +815,12 @@ function PoolSheet({
           {/* Estimator */}
           <section>
             <SheetSectionTitle icon={PlayCircle}>Salvage estimate</SheetSectionTitle>
-            <Card className="border-white/8">
+            <Card className="border-black/[0.09]">
               <CardContent className="space-y-4 p-4">
                 <div>
-                  <div className="flex items-center justify-between text-xs text-slate-400">
+                  <div className="flex items-center justify-between text-xs text-[#6E6E6E]">
                     <span>Salvor LP to burn</span>
-                    <span className="font-mono tabular-nums text-slate-200">
+                    <span className="font-mono tabular-nums text-[#191919]">
                       {lpPct[0]}% ·{" "}
                       {fmtNum(Math.floor((pool.lpSupply * lpPct[0]) / 100), 0)} LP
                     </span>
@@ -836,9 +836,9 @@ function PoolSheet({
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between text-xs text-slate-400">
+                  <div className="flex items-center justify-between text-xs text-[#6E6E6E]">
                     <span>Slippage floor (≤ live config {slippageMax} bps)</span>
-                    <span className="font-mono tabular-nums text-slate-200">
+                    <span className="font-mono tabular-nums text-[#191919]">
                       {slippageOverride} bps
                     </span>
                   </div>
@@ -854,22 +854,22 @@ function PoolSheet({
                 </div>
 
                 {vaultConfig === null ? (
-                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">
+                  <p className="rounded-lg border border-[#7A5210]/25 bg-[#FAF6EE] px-3 py-2 text-xs leading-relaxed text-[#7A5210]">
                     Estimate unavailable — the live vault ProtocolConfig could not be read
                     {pulseLoading ? " (reading…)" : pulseError ? ` (${pulseError})` : ""}. The console does not
                     estimate with baked-in economics: shares, slippage ceiling, dust floor and the fee ceiling are read
                     from devnet (audit F7), and without them nothing is computed.
                   </p>
                 ) : estimate === null ? (
-                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                  <p className="rounded-lg border border-[#7A5210]/25 bg-[#FAF6EE] px-3 py-2 text-xs text-[#7A5210]">
                     Estimate unavailable.
                   </p>
                 ) : estimate.status === "reject" ? (
-                  <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  <p className="rounded-lg border border-[#8C2323]/25 bg-[#FBF2F2] px-3 py-2 text-xs text-[#8C2323]">
                     reject — {estimate.reason}
                   </p>
                 ) : (
-                  <div className="space-y-1.5 rounded-lg border border-white/8 bg-[#1E1E1E] p-3 font-mono text-xs">
+                  <div className="space-y-1.5 rounded-lg border border-black/[0.09] bg-white p-3 font-mono text-xs">
                     <Row k="direct WSOL withdraw" v={`${fmtSol(estimate.directWsolOut ?? 0n)} SOL`} />
                     <Row
                       k={estimate.swapLegBelowDust ? "swap leg (below dust — skipped, D6)" : "memecoin → WSOL leg"}
@@ -879,7 +879,7 @@ function PoolSheet({
                           : `${fmtSol((estimate.grossProceedsWsolLamports ?? 0n) - (estimate.directWsolOut ?? 0n))} SOL`
                       }
                     />
-                    <div className="my-1.5 border-t border-white/8" />
+                    <div className="my-1.5 border-t border-black/[0.09]" />
                     <Row
                       k="gross proceeds"
                       v={`${fmtSol(estimate.grossProceedsWsolLamports ?? 0n)} SOL`}
@@ -888,18 +888,18 @@ function PoolSheet({
                     <Row
                       k={`salvor share (${(vaultConfig.salvorShareBps / 100).toLocaleString()}% live)`}
                       v={`${fmtSol(estimate.salvorGrossShareLamports ?? 0n)} SOL`}
-                      tone="text-cyan-300"
+                      tone="text-[#404040]"
                     />
                     <Row
                       k="costs (fee plan + base + rent)"
                       v={`−${fmtSol(estimate.costs?.total ?? 0n)} SOL`}
-                      tone="text-amber-300"
+                      tone="text-[#7A5210]"
                     />
-                    <div className="my-1.5 border-t border-white/8" />
+                    <div className="my-1.5 border-t border-black/[0.09]" />
                     <Row
                       k="net profit"
                       v={`${fmtSol(estimate.netProfitLamports ?? 0n)} SOL`}
-                      tone={(estimate.netProfitLamports ?? 0n) > 0n ? "text-emerald-300" : "text-red-300"}
+                      tone={(estimate.netProfitLamports ?? 0n) > 0n ? "text-[#1F5138]" : "text-[#8C2323]"}
                       strong
                     />
                     <Row
@@ -912,7 +912,7 @@ function PoolSheet({
                     />
                   </div>
                 )}
-                <div className="space-y-1.5 text-[11px] leading-relaxed text-slate-500">
+                <div className="space-y-1.5 text-[11px] leading-relaxed text-[#7A7A7A]">
                   <p className="flex items-start gap-1.5">
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     Quote provenance: indicative full-reserve quote at pool price — NOT a live route quote. The fleet&apos;s
@@ -934,21 +934,21 @@ function PoolSheet({
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <Button
                 variant="outline"
-                className="min-h-11 flex-1 border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 hover:text-cyan-100"
+                className="min-h-11 flex-1 border-black/15 bg-[#F5F5F5] text-[#191919] hover:bg-[#ECECEC] hover:text-[#191919]"
                 onClick={openEvaluate}
               >
                 <PlayCircle className="mr-2 h-4 w-4" />
                 Evaluate (dry-run)
               </Button>
               <Button
-                className="min-h-11 flex-1 bg-emerald-500 font-semibold text-emerald-950 opacity-50 hover:bg-emerald-500"
+                className="min-h-11 flex-1 bg-[#191919] font-semibold text-white opacity-50 hover:bg-[#2E2E2E]"
                 disabled
               >
                 <Rocket className="mr-2 h-4 w-4" />
                 Certify &amp; salvage
               </Button>
             </div>
-            <p className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-slate-500">
+            <p className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[#7A7A7A]">
               <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               Certify &amp; salvage is disabled for submission — out of console scope. A valid evaluation requires a
               fresh oracle-signed attestation inside the ~512-slot SlotHashes window (6026/6029 otherwise), which a
@@ -956,7 +956,7 @@ function PoolSheet({
               pipeline. The console stays out of the settlement-signing business.
             </p>
             {pool.note && (
-              <p className="mt-3 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2 text-[12px] leading-relaxed text-slate-400">
+              <p className="mt-3 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2 text-[12px] leading-relaxed text-[#6E6E6E]">
                 {pool.note}
               </p>
             )}
@@ -967,12 +967,12 @@ function PoolSheet({
               evaluate_pool_phase_1: that needs a fresh oracle attestation a
               browser cannot mint. Nothing was submitted; nothing queued. */}
           <Dialog open={evalOpen} onOpenChange={setEvalOpen}>
-            <DialogContent className="border-white/10 bg-[#1E1E1E] text-foreground sm:max-w-lg">
+            <DialogContent className="border-black/10 bg-white text-foreground sm:max-w-lg">
               <DialogHeader>
                 <DialogTitle className="font-display">
                   Read-only re-evaluation — {pool.baseSymbol} / {pool.quoteSymbol}
                 </DialogTitle>
-                <DialogDescription className="leading-relaxed text-slate-400">
+                <DialogDescription className="leading-relaxed text-[#6E6E6E]">
                   {evalAt !== null
                     ? `Evaluated at ${fmtUtcClock(new Date(evalAt))} UTC against the indexer snapshot — the same fail-closed evaluation the Graveyard renders, re-run at click time.`
                     : "Evaluated against the indexer snapshot."}
@@ -986,12 +986,12 @@ function PoolSheet({
                     </ToneBadge>
                   ))}
                 </div>
-                <p className="rounded-lg border border-white/8 bg-white/[0.03] px-3 py-2.5 text-[12px] leading-relaxed text-slate-400">
+                <p className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5 text-[12px] leading-relaxed text-[#6E6E6E]">
                   This is the console&apos;s snapshot-side evaluation only. The on-chain{" "}
-                  <span className="font-mono text-slate-300">evaluate_pool_phase_1/2</span> requires a fresh
+                  <span className="font-mono text-[#4A4A4A]">evaluate_pool_phase_1/2</span> requires a fresh
                   oracle-signed attestation valid within the ~512-slot SlotHashes window — a browser cannot produce one
                   (the 6024–6029 error family exists for exactly this). The documented path is the indexer&apos;s{" "}
-                  <span className="font-mono text-slate-300">EvidenceBundle</span> and the salvor fleet&apos;s pipeline.
+                  <span className="font-mono text-[#4A4A4A]">EvidenceBundle</span> and the salvor fleet&apos;s pipeline.
                   Nothing was submitted; nothing was queued.
                 </p>
               </div>
@@ -1016,12 +1016,12 @@ function Row({
 }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <span className="text-slate-500">{k}</span>
+      <span className="text-[#7A7A7A]">{k}</span>
       <span
         className={cn(
           "tabular-nums",
           strong ? "font-semibold" : "font-normal",
-          tone ?? "text-slate-200",
+          tone ?? "text-[#191919]",
         )}
       >
         {v}
@@ -1038,8 +1038,8 @@ function SheetSectionTitle({
   children: React.ReactNode;
 }) {
   return (
-    <h3 className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold uppercase tracking-wider text-slate-300">
-      <Icon className="h-4 w-4 text-emerald-400" />
+    <h3 className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold uppercase tracking-wider text-[#4A4A4A]">
+      <Icon className="h-4 w-4 text-[#1F5138]" />
       {children}
     </h3>
   );
@@ -1085,16 +1085,16 @@ function LifecycleStepper({ state, anchorEpoch }: { state: PoolState; anchorEpoc
               className={cn(
                 "h-1.5 rounded-full transition-colors",
                 failed && i === 1
-                  ? "bg-red-500/60"
+                  ? "bg-[#8C2323]"
                   : done
-                    ? "bg-gradient-to-r from-emerald-500 to-cyan-400"
-                    : "bg-white/10",
+                    ? "bg-gradient-to-r from-[#191919] to-[#7A7A7A]"
+                    : "bg-[#EFEFEF]",
               )}
             />
             <p
               className={cn(
                 "mt-1.5 truncate text-center text-[10px] leading-tight",
-                current ? "font-semibold text-emerald-300" : done ? "text-slate-300" : "text-slate-600",
+                current ? "font-semibold text-[#1F5138]" : done ? "text-[#4A4A4A]" : "text-[#8A8A8A]",
               )}
             >
               {failed && i === 1 ? "rejected" : s.label}
