@@ -54,39 +54,49 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
 
   return (
     <div className="animate-fade-up space-y-6">
-      {/* KPI grid — SIMULATED fixture data (snapshot pools live in the Graveyard) */}
-      <section aria-label="Protocol KPIs" className="space-y-2">
-        <div className="flex items-center gap-2">
-          <ToneBadge tone="muted">simulated fixture data</ToneBadge>
-          <span className="text-[11px] text-[#7A7A7A]">
-            real candidate pools are in the Graveyard view
-          </span>
+      {/* Institutional two-tone view header */}
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.09] pb-5">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
+            01 · Protocol Pulse
+          </p>
+          <h1 className="font-display mt-1.5 text-2xl font-normal tracking-[-0.025em] text-[#191919] sm:text-[28px]">
+            Salvage Console. <span className="text-[#868686]">Solana Devnet (NS-3).</span>
+          </h1>
+          <p className="mt-1.5 max-w-2xl text-[13.5px] text-[#575757]">
+            Read-only telemetry and deterministic claim preparation for Raydium AMM V4 WSOL-paired derelict pools. Real candidate pools are in the Graveyard view.
+          </p>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <KpiCard
-          label="Pools tracked"
-          value={tracked.length}
-          sub={`${waiting.length} waiting epochs · ${settled.length} settled`}
-          accent="cyan"
-        />
-        <KpiCard
-          label="Salvageable now"
-          value={certified.length + ready.length}
-          sub={`${certified.length} cert live · ${ready.length} ready`}
-          accent="emerald"
-        />
-        <KpiCard
-          label="Watch-set TVL"
-          value={`${fmtSol(trackedTvl, 2)} SOL`}
-          sub="quote reserves across tracked pools"
-          accent="amber"
-        />
-        <KpiCard
-          label="Settled"
-          value={settled.length}
-          sub={settledPool ? `${settledPool.baseSymbol} · claims open` : "none yet"}
-          accent="violet"
-        />
+        <ToneBadge tone="muted">SIMULATED FIXTURE KPIS</ToneBadge>
+      </header>
+
+      {/* Unified 4-cell Swiss-grid hairline KPI bar */}
+      <section aria-label="Protocol KPIs">
+        <div className="grid grid-cols-2 overflow-hidden rounded-[10px] border border-black/[0.09] bg-white lg:grid-cols-4">
+          <KpiCard
+            label="Pools tracked"
+            value={tracked.length}
+            sub={`${waiting.length} waiting epochs · ${settled.length} settled`}
+            className="rounded-none border-0 border-b border-r border-black/[0.09] lg:border-b-0"
+          />
+          <KpiCard
+            label="Salvageable now"
+            value={certified.length + ready.length}
+            sub={`${certified.length} cert live · ${ready.length} ready`}
+            className="rounded-none border-0 border-b border-black/[0.09] lg:border-b-0 lg:border-r"
+          />
+          <KpiCard
+            label="Watch-set TVL"
+            value={`${fmtSol(trackedTvl, 2)} SOL`}
+            sub="quote reserves across tracked pools"
+            className="rounded-none border-0 border-r border-black/[0.09]"
+          />
+          <KpiCard
+            label="Settled"
+            value={settled.length}
+            sub={settledPool ? `${settledPool.baseSymbol} · claims open` : "none yet"}
+            className="rounded-none border-0"
+          />
         </div>
       </section>
 

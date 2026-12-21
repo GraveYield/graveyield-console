@@ -9,8 +9,6 @@ import type { Criterion } from "@/lib/gy/types";
 export function useNow(intervalMs = 1000): number | null {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    // rAF defers the first sample out of the effect body — no cascading
-    // synchronous render — and keeps countdowns hydration-safe (null → "—").
     const update = () => setNow(Date.now());
     const raf = requestAnimationFrame(update);
     const t = setInterval(update, intervalMs);
@@ -22,16 +20,16 @@ export function useNow(intervalMs = 1000): number | null {
   return now;
 }
 
-/* ── Tone system (skill palette: emerald/cyan/violet/amber/crimson) ── */
+/* ── Institutional restrained semantic tones ───────────────────── */
 export type Tone = "ok" | "info" | "warn" | "bad" | "muted" | "brand";
 
 const TONE_CHIP: Record<Tone, string> = {
-  ok: "bg-[#F1F6F3] text-[#1F5138] border-[#1F5138]/25",
-  info: "bg-[#F5F5F5] text-[#404040] border-black/15",
-  warn: "bg-[#FAF6EE] text-[#7A5210] border-[#7A5210]/25",
-  bad: "bg-[#FBF2F2] text-[#8C2323] border-[#8C2323]/25",
-  muted: "bg-[#F5F5F5] text-[#6E6E6E] border-black/10",
-  brand: "bg-[#F5F5F5] text-[#404040] border-black/12",
+  ok: "bg-[#F1F6F3] text-[#1F5138] border-[#1F5138]/22",
+  info: "bg-[#F5F5F5] text-[#404040] border-black/12",
+  warn: "bg-[#FAF6EE] text-[#7A5210] border-[#7A5210]/24",
+  bad: "bg-[#FBF2F2] text-[#8C2323] border-[#8C2323]/24",
+  muted: "bg-[#F5F5F5] text-[#6E6E6E] border-black/[0.09]",
+  brand: "bg-white text-[#575757] border-black/[0.11]",
 };
 
 const TONE_DOT: Record<Tone, string> = {
@@ -39,8 +37,8 @@ const TONE_DOT: Record<Tone, string> = {
   info: "bg-[#575757]",
   warn: "bg-[#7A5210]",
   bad: "bg-[#8C2323]",
-  muted: "bg-[#8A8A8A]",
-  brand: "bg-[#8A8A8A]",
+  muted: "bg-[#868686]",
+  brand: "bg-[#191919]",
 };
 
 export function ToneBadge({
@@ -54,30 +52,28 @@ export function ToneBadge({
   children: React.ReactNode;
   dot?: boolean;
   className?: string;
-  /* full-disclosure tooltip (used by the short header badge) */
   title?: string;
 }) {
   return (
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-wide",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-normal tracking-wide",
         TONE_CHIP[tone],
         className,
       )}
     >
-      {dot && <i className={cn("h-1.5 w-1.5 rounded-full", TONE_DOT[tone])} />}
+      {dot && <i className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[tone])} />}
       {children}
     </span>
   );
 }
 
-/* ── KPI card ──────────────────────────────────────────────────── */
+/* ── KPI card (Swiss-grid architectural hairline cell) ─────────── */
 export function KpiCard({
   label,
   value,
   sub,
-  accent = "emerald",
   className,
 }: {
   label: string;
@@ -86,35 +82,26 @@ export function KpiCard({
   accent?: "emerald" | "cyan" | "violet" | "amber";
   className?: string;
 }) {
-  const glow =
-    accent === "emerald"
-      ? "glow-emerald"
-      : accent === "cyan"
-        ? "glow-cyan"
-        : accent === "violet"
-          ? "glow-violet"
-          : "glow-amber";
   return (
     <div
       data-testid={`kpi-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
       className={cn(
-        "glass-panel relative overflow-hidden rounded-xl p-4 sm:p-5",
-        glow,
+        "bg-white border border-black/[0.09] rounded-[10px] p-4 sm:p-5",
         className,
       )}
     >
-      <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+      <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
         {label}
       </p>
-      <p className="font-mono mt-2 text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
+      <p className="font-mono mt-2 text-2xl font-normal tracking-[-0.02em] tabular-nums text-[#191919] sm:text-[26px]">
         {value}
       </p>
-      {sub && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{sub}</p>}
+      {sub && <p className="mt-1.5 text-xs leading-relaxed text-[#575757]">{sub}</p>}
     </div>
   );
 }
 
-/* ── Section header ────────────────────────────────────────────── */
+/* ── Section header (Swiss-grid hairline divider) ──────────────── */
 export function SectionHead({
   title,
   right,
@@ -123,8 +110,8 @@ export function SectionHead({
   right?: React.ReactNode;
 }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-      <h2 className="font-display text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-black/[0.09] pb-4">
+      <h2 className="font-display text-2xl font-normal tracking-[-0.025em] text-[#191919] sm:text-[28px]">
         {title}
       </h2>
       {right}
@@ -132,7 +119,7 @@ export function SectionHead({
   );
 }
 
-/* ── Six-criteria chips (compact row) ──────────────────────────── */
+/* ── Six-criteria chips (compact row, >= 11px) ─────────────────── */
 const CRIT_TONE = {
   pass: "ok",
   fail: "bad",
@@ -147,10 +134,10 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
           key={c.id}
           title={`${c.name}: ${c.value} (${c.state})`}
           className={cn(
-            "inline-flex h-5 items-center rounded border px-1.5 font-mono text-[10px] font-semibold",
-            c.state === "pass" && "border-[#1F5138]/25 bg-[#F1F6F3] text-[#1F5138]",
-            c.state === "fail" && "border-[#8C2323]/25 bg-[#FBF2F2] text-[#8C2323]",
-            c.state === "pending" && "border-black/10 bg-[#F5F5F5] text-[#6E6E6E]",
+            "inline-flex h-[22px] items-center rounded border px-1.5 font-mono text-[11px] font-medium",
+            c.state === "pass" && "border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]",
+            c.state === "fail" && "border-[#8C2323]/24 bg-[#FBF2F2] text-[#8C2323]",
+            c.state === "pending" && "border-black/[0.09] bg-[#F5F5F5] text-[#6E6E6E]",
           )}
         >
           {c.id}
@@ -164,29 +151,43 @@ export function criterionTone(state: Criterion["state"]): Tone {
   return CRIT_TONE[state];
 }
 
-/* ── 40 / 40 / ≤20 split bar ───────────────────────────────────── */
+/* ── 40 / 40 / ≤20 monochrome split bar with 20% ceiling marker ── */
 export function SplitBar({ compact }: { compact?: boolean }) {
   const segs = [
     { w: 40, label: "40%", who: "LP holders", cls: "bg-[#191919]" },
-    { w: 40, label: "40%", who: "Salvor", cls: "bg-[#6E6E6E]" },
+    { w: 40, label: "40%", who: "Salvor", cls: "bg-[#737373]" },
     { w: 20, label: "≤20%", who: "Protocol", cls: "bg-[#CFCFCF]" },
   ];
   return (
     <div>
-      <div className={cn("flex w-full overflow-hidden rounded-lg", compact ? "h-2" : "h-3.5")}>
-        {segs.map((s) => (
-          <div key={s.who} style={{ width: `${s.w}%` }} className={s.cls} title={`${s.who} — ${s.label}`} />
-        ))}
+      <div className={cn("relative", !compact && "pt-6")}>
+        <div
+          className={cn(
+            "flex w-full overflow-hidden rounded-[3px] border border-black/[0.09] bg-[#F5F5F5]",
+            compact ? "h-2" : "h-3",
+          )}
+        >
+          {segs.map((s) => (
+            <div key={s.who} style={{ width: `${s.w}%` }} className={s.cls} title={`${s.who} — ${s.label}`} />
+          ))}
+        </div>
+        {!compact && (
+          <div className="pointer-events-none absolute bottom-[-3px] left-[80%] top-0 w-px bg-[#191919]">
+            <span className="absolute right-1.5 top-0 whitespace-nowrap rounded border border-black/[0.16] bg-[#F5F5F5] px-1.5 py-0.5 font-mono text-[11px] leading-none text-[#575757]">
+              20% CEILING · ERR 7005
+            </span>
+          </div>
+        )}
       </div>
       {!compact && (
-        <div className="mt-2.5 grid grid-cols-[2fr_2fr_1fr] gap-2">
+        <div className="mt-3.5 grid grid-cols-3 gap-2.5">
           {segs.map((s) => (
-            <div key={s.who} className="min-w-0 text-center">
-              <div className="flex items-center justify-center gap-1.5">
-                <i className={cn("h-1.5 w-1.5 shrink-0 rounded-full", s.cls)} />
-                <span className="font-mono text-xs font-semibold text-foreground">{s.label}</span>
+            <div key={s.who} className="min-w-0 rounded-lg border border-black/[0.09] bg-[#FCFCFC] px-3 py-2.5">
+              <div className="flex items-center gap-1.5">
+                <i className={cn("h-2 w-2 shrink-0 rounded-[2px]", s.cls)} />
+                <span className="truncate text-xs text-[#575757]">{s.who}</span>
               </div>
-              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{s.who}</p>
+              <p className="mt-1 font-mono text-sm font-medium text-[#191919]">{s.label}</p>
             </div>
           ))}
         </div>
@@ -195,7 +196,7 @@ export function SplitBar({ compact }: { compact?: boolean }) {
   );
 }
 
-/* ── Copy-to-clipboard chip (skill: copy-to-clipboard badges) ──── */
+/* ── Copy-to-clipboard chip ────────────────────────────────────── */
 export function CopyChip({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -210,10 +211,9 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       }}
-      className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-black/10 bg-[#F5F5F5] px-2 py-1 font-mono text-[11px] text-[#4A4A4A] transition-colors hover:border-black/30 hover:text-[#1F5138]"
+      className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-black/[0.11] bg-[#F5F5F5] px-2.5 py-1 font-mono text-[11.5px] text-[#404040] transition-colors hover:border-black/25 hover:text-[#191919]"
       aria-label={label ?? `Copy ${text}`}
     >
-      {/* min-w-0 lets the ID shrink + ellipsize inside flex; copy still uses full text */}
       <span className="min-w-0 truncate">{text}</span>
       {copied ? (
         <Check className="h-3 w-3 shrink-0 text-[#1F5138]" />
@@ -227,11 +227,11 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
 /* ── Stat row for bot cards ────────────────────────────────────── */
 export function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-2.5 py-2">
-      <p className="truncate font-mono text-sm font-semibold tabular-nums text-foreground">
+    <div className="rounded-lg border border-black/[0.09] bg-[#FCFCFC] px-3 py-2">
+      <p className="truncate font-mono text-sm font-medium tabular-nums text-[#191919]">
         {value}
       </p>
-      <p className="mt-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mt-0.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">{label}</p>
     </div>
   );
 }

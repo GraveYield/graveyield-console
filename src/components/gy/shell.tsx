@@ -20,7 +20,9 @@ import {
   FileLock2,
   Eye,
   LogOut,
+  Menu,
   Wallet,
+  X,
 } from "lucide-react";
 import { ToneBadge } from "./widgets";
 import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive";
@@ -44,9 +46,8 @@ function NavList({
   onSelect: (v: ViewId) => void;
 }) {
   return (
-    <nav aria-label="Console sections" className="flex flex-col gap-1">
+    <nav aria-label="Console sections" className="flex flex-col gap-0.5">
       {NAV.map((item) => {
-        const Icon = item.icon;
         const isActive = active === item.id;
         return (
           <button
@@ -55,25 +56,18 @@ function NavList({
             onClick={() => onSelect(item.id)}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-left transition-all",
+              "group flex w-full flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
               isActive
-                ? "border border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]"
-                : "border border-transparent text-[#6E6E6E] hover:bg-[#F5F5F5] hover:text-[#191919]",
+                ? "border-black/[0.16] bg-white text-[#191919]"
+                : "border-transparent text-[#575757] hover:bg-[#F5F5F5] hover:text-[#191919]",
             )}
           >
-            <Icon
-              className={cn(
-                "h-4 w-4 shrink-0 transition-colors",
-                isActive ? "text-[#1F5138]" : "text-[#7A7A7A] group-hover:text-[#191919]",
-              )}
-            />
-            <span className="flex-1">
-              <span className="block text-sm font-semibold leading-tight">{item.label}</span>
-              <span className="block text-[10.5px] leading-tight text-muted-foreground">
-                {item.hint}
-              </span>
+            <span className="text-[13.5px] font-medium leading-tight text-[#191919]">
+              {item.label}
             </span>
-            {isActive && <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] animate-pulse-dot" />}
+            <span className="text-[11.5px] leading-tight text-[#868686]">
+              {item.hint}
+            </span>
           </button>
         );
       })}
@@ -81,7 +75,7 @@ function NavList({
   );
 }
 
-/* ── Wallet connect (real adapter stack, custom flat UI) ─────────── */
+/* ── Wallet connect (real Wallet Standard adapter stack, monochrome UI) ── */
 const INSTALL_SUGGESTIONS = [
   { name: "Phantom", url: "https://phantom.app/download" },
   { name: "Solflare", url: "https://solflare.com/download" },
@@ -99,10 +93,8 @@ function WalletButton() {
   const [copied, setCopied] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const address = publicKey?.toBase58() ?? null;
-  /* derived: only fresh for the currently-connected key — auto-stales on switch */
   const balance = address && bal?.key === address ? bal.value : null;
 
-  /* close on outside pointer / Escape */
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -119,7 +111,6 @@ function WalletButton() {
     };
   }, [open]);
 
-  /* devnet SOL balance for the connected wallet (graceful on RPC failure) */
   useEffect(() => {
     if (!publicKey) return;
     let alive = true;
@@ -128,9 +119,7 @@ function WalletButton() {
       .then((b) => {
         if (alive) setBal({ key: publicKey.toBase58(), value: b });
       })
-      .catch(() => {
-        /* leave staled → balance renders "—" */
-      });
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -141,11 +130,8 @@ function WalletButton() {
   const onPick = (name: WalletName) => {
     setOpen(false);
     if (wallet?.adapter.name === name) {
-      connect().catch(() => {
-        /* user rejected — stays disconnected; button remains "Connect wallet" */
-      });
+      connect().catch(() => {});
     } else {
-      /* selecting a wallet triggers the provider's autoConnect */
       select(name);
     }
   };
@@ -154,9 +140,7 @@ function WalletButton() {
     if (!address) return;
     try {
       await navigator.clipboard.writeText(address);
-    } catch {
-      /* clipboard unavailable — non-fatal */
-    }
+    } catch {}
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
   };
@@ -170,15 +154,15 @@ function WalletButton() {
         aria-expanded={open}
         aria-label={connected ? "Wallet menu" : "Connect wallet"}
         className={cn(
-          "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
+          "inline-flex h-[34px] items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition-colors",
           connected
-            ? "border-black/10 bg-[#F5F5F5] font-mono text-[#191919] hover:bg-[#EFEFEF]"
-            : "border-[#1F5138]/25 bg-[#F1F6F3] text-[#1F5138] hover:bg-[#E8F1EC]",
+            ? "border-black/[0.16] bg-white font-mono text-[#191919] hover:bg-[#F5F5F5]"
+            : "border-[#191919] bg-[#191919] text-white hover:bg-[#2E2E2E]",
         )}
       >
         {connected && address ? (
           <>
-            <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] animate-pulse-dot" />
+            <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138]" />
             {shortAddr(address)}
             <ChevronDown className="h-3 w-3 opacity-60" />
           </>
@@ -188,21 +172,18 @@ function WalletButton() {
             Connecting…
           </>
         ) : (
-          <>
-            <Wallet className="h-3.5 w-3.5" />
-            Connect wallet
-          </>
+          <>Connect wallet</>
         )}
       </button>
 
       {open && (
         <div
           role="menu"
-          className="glass-panel absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-xl p-1.5 shadow-[0_16px_40px_-12px_rgba(0,0,0,0.7)]"
+          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-xl border border-black/[0.16] bg-white p-1.5"
         >
           {connected && address ? (
             <div className="p-1">
-              <div className="rounded-lg bg-[#F7F7F7] px-3 py-2.5">
+              <div className="rounded-lg border border-black/[0.08] bg-[#FCFCFC] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 font-mono text-[11px] break-all text-[#191919]">
                     {address}
@@ -211,7 +192,7 @@ function WalletButton() {
                     type="button"
                     onClick={onCopy}
                     aria-label="Copy address"
-                    className="shrink-0 text-[#7A7A7A] transition-colors hover:text-[#1F5138]"
+                    className="shrink-0 text-[#868686] transition-colors hover:text-[#191919]"
                   >
                     {copied ? (
                       <Check className="h-3.5 w-3.5 text-[#1F5138]" />
@@ -220,7 +201,7 @@ function WalletButton() {
                     )}
                   </button>
                 </div>
-                <p className="mt-1 font-mono text-[11px] tabular-nums text-[#7A7A7A]">
+                <p className="mt-1 font-mono text-[11px] tabular-nums text-[#868686]">
                   {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · devnet
                 </p>
               </div>
@@ -229,9 +210,9 @@ function WalletButton() {
                 href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#4A4A4A] transition-colors hover:bg-[#F5F5F5] hover:text-foreground"
+                className="mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
               >
-                <ExternalLink className="h-3.5 w-3.5 text-[#7A7A7A]" />
+                <ExternalLink className="h-3.5 w-3.5 text-[#868686]" />
                 View on explorer
               </a>
               <button
@@ -241,15 +222,15 @@ function WalletButton() {
                   setOpen(false);
                   disconnect().catch(() => {});
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#4A4A4A] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#575757] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
               >
-                <LogOut className="h-3.5 w-3.5 text-[#7A7A7A]" />
+                <LogOut className="h-3.5 w-3.5 text-[#868686]" />
                 Disconnect
               </button>
             </div>
           ) : (
             <div className="p-1">
-              <p className="px-2 pb-1 pt-1.5 font-mono text-[10px] uppercase tracking-wider text-[#7A7A7A]">
+              <p className="px-2 pb-1 pt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
                 {detected.length ? "Detected wallets" : "No wallet detected"}
               </p>
               {detected.map((w) => (
@@ -261,21 +242,20 @@ function WalletButton() {
                   className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#191919] transition-colors hover:bg-[#F5F5F5]"
                 >
                   {w.adapter.icon && (
-                    /* adapter-provided data-URI icon */
                     <img src={w.adapter.icon} alt="" className="h-5 w-5 rounded" />
                   )}
                   <span className="flex-1 truncate">{w.adapter.name}</span>
                   {wallet?.adapter.name === w.adapter.name && (
-                    <span className="font-mono text-[10px] text-[#1F5138]">selected</span>
+                    <span className="font-mono text-[11px] text-[#1F5138]">selected</span>
                   )}
                 </button>
               ))}
               {detected.length === 0 && (
-                <p className="px-2 py-1.5 text-[11.5px] leading-relaxed text-[#7A7A7A]">
-                  Install a Solana wallet extension, then reload the page.
+                <p className="px-2 py-1.5 text-xs leading-relaxed text-[#6E6E6E]">
+                  Install a Solana Wallet Standard extension, then reload the page.
                 </p>
               )}
-              <p className="px-2 pb-1 pt-2.5 font-mono text-[10px] uppercase tracking-wider text-[#7A7A7A]">
+              <p className="px-2 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
                 Popular wallets
               </p>
               {INSTALL_SUGGESTIONS.map((s) => (
@@ -285,11 +265,11 @@ function WalletButton() {
                   href={s.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#6E6E6E] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
                 >
-                  <Wallet className="h-3.5 w-3.5 text-[#8A8A8A]" />
+                  <Wallet className="h-3.5 w-3.5 text-[#868686]" />
                   <span className="flex-1">{s.name}</span>
-                  <ArrowUpRight className="h-3 w-3 text-[#8A8A8A]" />
+                  <ArrowUpRight className="h-3 w-3 text-[#868686]" />
                 </a>
               ))}
             </div>
@@ -300,11 +280,38 @@ function WalletButton() {
   );
 }
 
-function TopBar() {
-  /* P4.2 (audit D6) — live epoch telemetry: one read-only getEpochInfo per
-     mount against the configured devnet RPC. No polling, and no fabricated
-     constant: an unreachable RPC renders "—" (unavailable), never a stale
-     epoch number. */
+export function BrandMark({ compact }: { compact?: boolean }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <Image
+        src="/gy-mark-black.png"
+        alt="GraveYield mark"
+        width={512}
+        height={478}
+        priority
+        className="h-[22px] w-auto shrink-0"
+      />
+      {!compact && (
+        <span className="flex items-center gap-2.5">
+          <span className="font-display text-[13.5px] font-medium uppercase tracking-[0.06em] text-[#191919]">
+            GRAVEYIELD
+          </span>
+          <span className="hidden border-l border-black/[0.16] pl-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686] sm:inline">
+            CONSOLE
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function TopBar({
+  mobileOpen,
+  onToggleMobile,
+}: {
+  mobileOpen: boolean;
+  onToggleMobile: () => void;
+}) {
   const [epoch, setEpoch] = useState<EpochTelemetry | null>(null);
   const [epochState, setEpochState] = useState<"checking" | "live" | "unavailable">("checking");
   useEffect(() => {
@@ -327,21 +334,29 @@ function TopBar() {
     epochState === "live" && epoch !== null
       ? Math.min(100, Math.max(0, Math.round(epoch.progress * 100)))
       : null;
+
   return (
-    <header className="sticky top-0 z-30 border-b border-black/[0.09] topbar-glass backdrop-blur-md">
-      <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
-        {/* mobile brand */}
-        <div className="flex items-center gap-2 lg:hidden">
+    <header className="topbar-glass sticky top-0 z-40 h-[58px] border-b border-black/[0.09]">
+      <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <button
+            type="button"
+            onClick={onToggleMobile}
+            aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={mobileOpen}
+            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] lg:hidden"
+          >
+            {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
+
           <BrandMark />
-        </div>
-        {/* desktop: epoch telemetry — live from the devnet RPC (P4.2 D6) */}
-        <div className="hidden min-w-0 flex-1 items-center gap-4 lg:flex">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
+
+          <div className="hidden items-center gap-2.5 border-l border-black/[0.09] pl-3.5 md:flex">
+            <span className="font-mono text-[11px] uppercase tracking-[0.05em] text-[#868686]">
               Epoch
             </span>
             <span
-              className="font-mono text-sm font-semibold text-foreground"
+              className="font-mono text-xs font-medium tabular-nums text-[#191919]"
               title={
                 epochState === "live"
                   ? `live getEpochInfo from ${epoch?.rpcHost} (read-only; fetched once per load)`
@@ -350,86 +365,39 @@ function TopBar() {
                     : "checking the RPC…"
               }
             >
-              {epochState === "live" && epoch !== null ? (
-                epoch.epoch
-              ) : epochState === "unavailable" ? (
-                <span className="text-[#7A7A7A]">—</span>
-              ) : (
-                <span className="text-[#8A8A8A]">…</span>
-              )}
+              {epochState === "live" && epoch !== null
+                ? epoch.epoch
+                : epochState === "unavailable"
+                  ? "—"
+                  : "…"}
             </span>
-            <div className="relative h-1.5 w-40 shrink-0 overflow-hidden rounded-full bg-[#F2F2F2]">
+            <div className="relative h-1 w-20 shrink-0 overflow-hidden rounded-full border border-black/[0.08] bg-[#F5F5F5]">
               <div
-                className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#575757] to-[#4A4A4A]"
+                className="absolute inset-y-0 left-0 bg-[#191919] transition-[width] duration-300"
                 style={{ width: `${pct ?? 0}%` }}
               />
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground">
+            <span className="font-mono text-[11px] tabular-nums text-[#868686]">
               {pct !== null ? `${pct}%` : epochState === "unavailable" ? "unavailable" : "…"}
             </span>
           </div>
-          <div className="hidden items-center gap-2 xl:flex">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
-              Cluster
-            </span>
-            <ToneBadge tone="brand" dot>
-              Solana devnet
-            </ToneBadge>
-          </div>
         </div>
-        <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
-          {/* Data-state disclosure. The full per-view breakdown is ~1030px of
-           * nowrap text — at sm..2xl it crushed the epoch telemetry (progress
-           * bar collapsed to 0) and overflowed the bar below 1280px. So: a
-           * short, still-truthful chip below 2xl (full text on hover), and
-           * the full breakdown only where it truly fits (≥1536px). Each view
-           * keeps its own full data-state labels regardless. */}
-          <ToneBadge
-            tone="warn"
-            title="Mixed data — per-view labels: Graveyard real (snapshot), epoch live (RPC), fleet ingested or withheld (FLEET_STATE_DIR), claims real (sealed distribution + devnet), overview simulated"
-            className="hidden min-w-0 sm:inline-flex 2xl:hidden"
-          >
-            Mixed data — labeled per view
+
+        <div className="flex shrink-0 items-center gap-2">
+          <ToneBadge tone="brand" dot className="hidden xl:inline-flex">
+            SOLANA DEVNET · NS-3
           </ToneBadge>
           <ToneBadge
             tone="warn"
-            className="hidden min-w-0 2xl:inline-flex"
+            title="Mixed data — per-view labels: Graveyard real (snapshot), epoch live (RPC), fleet ingested or withheld (FLEET_STATE_DIR), claims real (sealed distribution + devnet), overview simulated"
+            className="hidden sm:inline-flex"
           >
-            Mixed data — per-view labels: Graveyard real (snapshot), epoch live (RPC), fleet ingested or withheld (FLEET_STATE_DIR), claims real (sealed distribution + devnet), overview simulated
+            MIXED DATA · LABELED PER VIEW
           </ToneBadge>
           <WalletButton />
         </div>
       </div>
     </header>
-  );
-}
-
-export function BrandMark({ compact }: { compact?: boolean }) {
-  return (
-    <div className="flex items-center gap-2.5">
-      <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-black/10 bg-[#191919]">
-        {/* Official GraveYield mark — white cut on transparent, subtle cyan underglow */}
-        <Image
-          src="/gy-mark-black.png"
-          alt=""
-          aria-hidden="true"
-          width={512}
-          height={478}
-          priority
-          className="h-4 w-auto drop-shadow-[0_0_10px_rgba(0,242,254,0.35)]"
-        />
-      </span>
-      {!compact && (
-        <span className="leading-tight">
-          <span className="font-display block text-sm font-bold tracking-tight text-foreground">
-            GRAVEYIELD
-          </span>
-          <span className="block font-mono text-[9.5px] uppercase tracking-[0.18em] text-[#7A7A7A]">
-            Salvage console
-          </span>
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -442,59 +410,117 @@ export function Shell({
   onSelect: (v: ViewId) => void;
   children: React.ReactNode;
 }) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [mobileOpen]);
+
   return (
-    <div className="flex min-h-screen flex-col">
-      <TopBar />
-      <div className="mx-auto flex w-full max-w-[1440px] flex-1">
-        {/* Desktop sidebar */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-r border-black/[0.09] bg-[#F5F5F5] px-4 py-5 lg:flex">
-          <div className="mb-6 hidden items-center px-1 lg:flex">
-            <BrandMark />
+    <div className="flex min-h-screen flex-col bg-[#FCFCFC] text-[#191919]">
+      <TopBar mobileOpen={mobileOpen} onToggleMobile={() => setMobileOpen((v) => !v)} />
+
+      {/* Mobile slide-over navigation drawer */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 top-[58px] z-50 bg-black/20 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+        >
+          <div
+            className="h-full w-[280px] max-w-[86vw] overflow-y-auto border-r border-black/[0.12] bg-[#FCFCFC]/95 px-3 py-4 backdrop-blur-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="px-2.5 pb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
+              Console
+            </p>
+            <NavList
+              active={active}
+              onSelect={(v) => {
+                onSelect(v);
+                setMobileOpen(false);
+              }}
+            />
+            <div className="mt-6 flex flex-col gap-2 border-t border-black/[0.09] px-2.5 pt-4 text-xs text-[#6E6E6E]">
+              <span className="font-mono text-[11px] text-[#868686]">NS-3 · Pre-Mainnet</span>
+              <a
+                href="https://graveyield.vercel.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between hover:text-[#191919]"
+              >
+                Website <span>↗</span>
+              </a>
+              <a
+                href="https://github.com/GraveYield/graveyield-protocol"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between hover:text-[#191919]"
+              >
+                Protocol repo <span>↗</span>
+              </a>
+            </div>
           </div>
-          <NavList active={active} onSelect={onSelect} />
+        </div>
+      )}
+
+      <div className="flex w-full flex-1">
+        {/* Desktop Swiss-grid left rail */}
+        <aside className="sticky top-[58px] hidden h-[calc(100vh-58px)] w-[236px] shrink-0 flex-col justify-between border-r border-black/[0.09] bg-[#FCFCFC] px-3 py-5 lg:flex">
+          <div>
+            <p className="px-2.5 pb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
+              Console
+            </p>
+            <NavList active={active} onSelect={onSelect} />
+          </div>
+          <div className="flex flex-col gap-2 border-t border-black/[0.09] px-2.5 pt-4 text-xs text-[#6E6E6E]">
+            <span className="font-mono text-[11px] text-[#868686]">NS-3 · Pre-Mainnet</span>
+            <a
+              href="https://graveyield.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between hover:text-[#191919]"
+            >
+              Website <span>↗</span>
+            </a>
+            <a
+              href="https://github.com/GraveYield/graveyield-protocol"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between hover:text-[#191919]"
+            >
+              Protocol repo <span>↗</span>
+            </a>
+            <a
+              href="https://github.com/GraveYield/graveyield-console"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between hover:text-[#191919]"
+            >
+              Console repo <span>↗</span>
+            </a>
+          </div>
         </aside>
 
-        {/* Main column */}
+        {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="flex-1 px-4 pb-28 pt-5 sm:px-6 lg:pb-10">{children}</main>
-          <footer className="mt-auto border-t border-black/[0.09] bg-[#F5F5F5] px-4 pt-5 pb-28 sm:px-6 lg:pb-24">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-[11.5px] text-[#7A7A7A]">
-                Simulated telemetry · not financial advice
+          <main className="w-full max-w-[1240px] flex-1 px-4 py-6 sm:px-8 sm:py-8">
+            {children}
+          </main>
+          <footer className="mt-auto border-t border-black/[0.09] bg-[#FCFCFC] px-4 py-5 sm:px-8">
+            <div className="flex max-w-[1176px] flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#868686]">
+                GraveYield Salvage Console · Solana Devnet (NS-3) · Not financial advice
               </p>
-              <p className="font-mono text-[10.5px] text-[#8A8A8A]">Apache-2.0</p>
+              <p className="font-mono text-[11px] text-[#868686]">Apache-2.0</p>
             </div>
           </footer>
         </div>
       </div>
-
-      {/* Mobile bottom dock (skill: thumb-zone navigation) */}
-      <nav
-        aria-label="Console sections"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-[#FCFCFC]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
-      >
-        <div className="grid grid-cols-5">
-          {NAV.map((item) => {
-            const Icon = item.icon;
-            const isActive = active === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelect(item.id)}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 py-2 transition-colors",
-                  isActive ? "text-[#1F5138]" : "text-[#7A7A7A]",
-                )}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="text-[10px] font-semibold leading-none">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }
