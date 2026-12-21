@@ -86,7 +86,7 @@ export function KpiCard({
     <div
       data-testid={`kpi-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
       className={cn(
-        "bg-white border border-black/[0.09] rounded-[10px] p-4 sm:p-5",
+        "bg-white rounded-2xl border-0 p-4 sm:p-5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]",
         className,
       )}
     >

@@ -165,7 +165,7 @@ export function Graveyard({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="border-black/[0.09] p-10 text-center">
+        <Card className="p-10 text-center">
           <p className="text-sm text-muted-foreground">
             No snapshot artifact is being served — pool data is withheld (fail-closed).
           </p>
@@ -227,7 +227,7 @@ export function Graveyard({
       </div>
 
       {/* Desktop table */}
-      <Card className="hidden overflow-hidden border-black/[0.09] md:block">
+      <Card className="hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead>
@@ -321,7 +321,7 @@ export function Graveyard({
             key={p.address}
             type="button"
             onClick={() => onSelect(p)}
-            className="rounded-[10px] border border-black/[0.09] bg-white p-4 text-left transition-colors hover:bg-[#F5F5F5]"
+            className="rounded-2xl bg-white p-4 text-left shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)] transition-colors hover:bg-[#F8F8F8]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-sm font-semibold text-foreground">
@@ -340,7 +340,7 @@ export function Graveyard({
       </div>
 
       {rows.length === 0 && (
-        <Card className="border-black/[0.09] p-10 text-center">
+        <Card className="p-10 text-center">
           <p className="text-sm text-muted-foreground">No pools match.</p>
         </Card>
       )}

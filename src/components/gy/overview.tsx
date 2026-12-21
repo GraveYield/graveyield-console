@@ -72,30 +72,30 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
 
       {/* Unified 4-cell Swiss-grid hairline KPI bar */}
       <section aria-label="Protocol KPIs">
-        <div className="grid grid-cols-2 overflow-hidden rounded-[10px] border border-black/[0.09] bg-white lg:grid-cols-4">
+        <div className="grid grid-cols-2 overflow-hidden rounded-2xl bg-white shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)] lg:grid-cols-4">
           <KpiCard
             label="Pools tracked"
             value={tracked.length}
             sub={`${waiting.length} waiting epochs · ${settled.length} settled`}
-            className="rounded-none border-0 border-b border-r border-black/[0.09] lg:border-b-0"
+            className="rounded-none shadow-none border-0 border-b border-r border-black/[0.07] lg:border-b-0"
           />
           <KpiCard
             label="Salvageable now"
             value={certified.length + ready.length}
             sub={`${certified.length} cert live · ${ready.length} ready`}
-            className="rounded-none border-0 border-b border-black/[0.09] lg:border-b-0 lg:border-r"
+            className="rounded-none shadow-none border-0 border-b border-black/[0.07] lg:border-b-0 lg:border-r"
           />
           <KpiCard
             label="Watch-set TVL"
             value={`${fmtSol(trackedTvl, 2)} SOL`}
             sub="quote reserves across tracked pools"
-            className="rounded-none border-0 border-r border-black/[0.09]"
+            className="rounded-none shadow-none border-0 border-r border-black/[0.07]"
           />
           <KpiCard
             label="Settled"
             value={settled.length}
             sub={settledPool ? `${settledPool.baseSymbol} · claims open` : "none yet"}
-            className="rounded-none border-0"
+            className="rounded-none shadow-none border-0"
           />
         </div>
       </section>
@@ -203,7 +203,7 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
 
       {/* Split + receipt */}
       <section className="grid gap-4 lg:grid-cols-5">
-        <Card className="border-black/[0.09] lg:col-span-3">
+        <Card className="lg:col-span-3">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <Scale className="h-4 w-4 text-[#1F5138]" />
@@ -220,7 +220,7 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
           </CardContent>
         </Card>
 
-        <Card className="border-black/[0.09] lg:col-span-2">
+        <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle className="flex items-center justify-between gap-2 text-base">
               <span className="flex items-center gap-2">
@@ -319,7 +319,7 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
       </section>
 
       {/* Program IDs */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-[10px] border border-black/[0.09] bg-white p-4 sm:p-5">
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]">
         <p className="text-sm font-semibold text-foreground">
           {PROGRAM_IDS.deployedAt
             ? `Programs — devnet since ${PROGRAM_IDS.deployedAt}`

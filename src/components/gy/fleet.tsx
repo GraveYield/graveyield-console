@@ -71,7 +71,7 @@ export function Fleet({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="border-black/[0.09] p-10 text-center">
+        <Card className="p-10 text-center">
           <p className="text-sm text-muted-foreground">
             No fleet trail is being served — fleet data is withheld (fail-closed).
           </p>
@@ -233,7 +233,7 @@ export function Fleet({
               <Card
                 key={bot.id}
                 className={cn(
-                  "border-black/[0.09] transition-shadow",
+                  "transition-shadow",
                   "mx-auto w-full max-w-[28rem] md:max-w-none",
                   
                 )}
