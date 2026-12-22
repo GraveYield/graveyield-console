@@ -329,35 +329,25 @@ function WalletButton() {
   );
 }
 
-export function BrandMark({ compact }: { compact?: boolean }) {
+export function BrandMark() {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center">
       <Image
         src="/gy-mark-black.png"
-        alt="GraveYield mark"
+        alt="GraveYield"
         width={512}
         height={478}
         priority
-        className="h-[22px] w-auto shrink-0 dark:hidden"
+        className="h-[24px] w-auto shrink-0 dark:hidden"
       />
       <Image
         src="/gy-mark-white.png"
-        alt="GraveYield mark"
+        alt="GraveYield"
         width={512}
         height={478}
         priority
-        className="hidden h-[22px] w-auto shrink-0 dark:block"
+        className="hidden h-[24px] w-auto shrink-0 dark:block"
       />
-      {!compact && (
-        <span className="flex items-center gap-2.5">
-          <span className="font-display text-[13.5px] font-semibold uppercase tracking-[0.06em] text-[#191919]">
-            GRAVEYIELD
-          </span>
-          <span className="hidden border-l border-black/[0.16] pl-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686] sm:inline">
-            CONSOLE
-          </span>
-        </span>
-      )}
     </div>
   );
 }
