@@ -288,104 +288,17 @@ export function SkeletonBlock({ className }: { className?: string }) {
   );
 }
 
-/* ── Custom Graveyard headstone icon (Lucide-compatible) ──────── */
-export function TombstoneIcon({
-  className,
-  strokeWidth = 2,
-  ...props
-}: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      {...props}
-    >
-      <path d="M4.5 18V7.25h2a5.5 5.25 0 0 1 11 0h2V18" />
-      <path d="M3.5 18h17a1.5 1.5 0 0 1 1.5 1.5V22H2v-2.5A1.5 1.5 0 0 1 3.5 18Z" />
-      <line x1="8.25" y1="10.25" x2="15.75" y2="10.25" />
-      <line x1="8.25" y1="14.25" x2="15.75" y2="14.25" />
-    </svg>
-  );
-}
-
-/* ── Custom LP Claims Merkle proof icon (Lucide-compatible) ───── */
-export function MerkleProofIcon({
-  className,
-  strokeWidth = 2,
-  ...props
-}: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      {...props}
-    >
-      <path d="M12 2.25L15.25 5.5 12 8.75 8.75 5.5Z" />
-      <path d="M12 8.75V12" />
-      <path d="M5.5 16.25V13a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1.25" />
-      <circle cx="5.5" cy="18.75" r="2.25" />
-      <path d="M14.75 18.75l2.25 2.25 4.5-4.75" />
-    </svg>
-  );
-}
-
-/* ── Custom Salvor Watchlist viewfinder reticle icon ──────────── */
-export function ViewfinderReticleIcon({
-  className,
-  strokeWidth = 2,
-  ...props
-}: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      {...props}
-    >
-      <path d="M2.5 7.5V4.5a2 2 0 0 1 2-2h3" />
-      <path d="M16.5 2.5h3a2 2 0 0 1 2 2v3" />
-      <path d="M21.5 16.5v3a2 2 0 0 1-2 2h-3" />
-      <path d="M7.5 21.5h-3a2 2 0 0 1-2-2v-3" />
-      <circle cx="12" cy="12" r="4.25" />
-      <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-/* ── Custom Protocol invariant core icon ──────────────────────── */
-export function InvariantCoreIcon({
-  className,
-  strokeWidth = 2,
-  ...props
-}: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      {...props}
-    >
-      <path d="M12 2L20.5 6.85v10.3L12 22 3.5 17.15V6.85L12 2Z" />
-      <path d="M9.25 11.25V9.5a2.75 2.75 0 0 1 5.5 0v1.75" />
-      <rect x="7.75" y="11.25" width="8.5" height="5.75" rx="1.5" />
-    </svg>
-  );
-}
+export {
+  EvidencePrismIcon,
+  FaultBeaconIcon,
+  InvariantCoreIcon,
+  LifecycleArcIcon,
+  MerkleProofIcon,
+  ProtocolPulseIcon,
+  SalvageExtractIcon,
+  SalvorRadarIcon,
+  SplitLedgerIcon,
+  TombstoneIcon,
+  VaultChamberIcon,
+  ViewfinderReticleIcon,
+} from "./icons";

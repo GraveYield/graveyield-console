@@ -3,16 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  Activity,
   ArrowRight,
   ExternalLink,
-  Fingerprint,
   RefreshCw,
-  Scale,
-  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CopyChip, KpiCard, MiniStat, SkeletonBlock, SplitBar, ToneBadge } from "./widgets";
+import { CopyChip, KpiCard, MerkleProofIcon, MiniStat, ProtocolPulseIcon, SkeletonBlock, SplitBar, SplitLedgerIcon, ToneBadge, VaultChamberIcon } from "./widgets";
 import type { ViewId } from "./shell";
 import { CONFIG, PROGRAM_IDS } from "@/lib/gy/data";
 import { fetchProtocolPulse, type ProtocolPulse } from "@/lib/gy/protocolLive";
@@ -136,7 +132,7 @@ export function Overview({
           <CardHeader>
             <CardTitle className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <Activity className="h-4 w-4 text-[#404040]" />
+                <ProtocolPulseIcon className="h-4 w-4 text-[#404040]" />
                 Protocol pulse — live (read-only devnet)
               </span>
               <span className="flex items-center gap-2">
@@ -275,7 +271,7 @@ export function Overview({
         <Card className="lg:col-span-3">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Scale className="h-4 w-4 text-[#1F5138]" />
+              <SplitLedgerIcon className="h-4 w-4 text-[#1F5138]" />
               Salvage split
             </CardTitle>
           </CardHeader>
@@ -293,7 +289,7 @@ export function Overview({
           <CardHeader>
             <CardTitle className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-[#1F5138]" />
+                <MerkleProofIcon className="h-4 w-4 text-[#1F5138]" />
                 Latest receipt
               </span>
               <ToneBadge tone="muted">simulated</ToneBadge>
@@ -357,7 +353,7 @@ export function Overview({
           <CardHeader>
             <CardTitle className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <Fingerprint className="h-4 w-4 text-[#1F5138]" />
+                <VaultChamberIcon className="h-4 w-4 text-[#1F5138]" />
                 Fleet activity
               </span>
               <ToneBadge tone="ok" dot>

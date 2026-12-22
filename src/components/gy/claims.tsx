@@ -10,17 +10,13 @@ import {
   AlertTriangle,
   CheckCircle2,
   CircleDashed,
-  FileSearch,
-  HandCoins,
   Info,
   Loader2,
-  Lock,
   RefreshCw,
-  ShieldCheck,
   Wallet,
   XCircle,
 } from "lucide-react";
-import { CopyChip, KpiCard, MiniStat, SectionHead, ToneBadge } from "./widgets";
+import { CopyChip, EvidencePrismIcon, InvariantCoreIcon, KpiCard, MerkleProofIcon, MiniStat, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
 import type { ClaimsOnchain, ClaimsTransportPayload, WalletClaimViewPayload } from "@/lib/gy/claimsTransport";
 import { PROGRAM_IDS } from "@/lib/gy/data";
 import { fmtSol, fmtUtcClock, shortAddr } from "@/lib/gy/format";
@@ -161,7 +157,7 @@ export function Claims({
             value={<span className="font-mono text-base">{`${dist.merkleRoot.slice(0, 8)}…${dist.merkleRoot.slice(-6)}`}</span>}
             sub={
               <span className="flex items-center gap-1">
-                <ShieldCheck className="mr-1 h-3 w-3 text-[#1F5138]" />
+                <EvidencePrismIcon className="mr-1 h-3 w-3 text-[#1F5138]" />
                 integrity verified · canonical SDK
               </span>
             }
@@ -200,7 +196,7 @@ export function Claims({
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <Lock className="h-4 w-4 text-[#1F5138]" />
+              <InvariantCoreIcon className="h-4 w-4 text-[#1F5138]" />
               Sealed distribution
               <ToneBadge tone={transport?.artifactState === "valid" ? "ok" : transport?.artifactState === "stale" ? "warn" : "muted"}>
                 {transport?.artifactState ?? "unavailable"}
@@ -235,7 +231,7 @@ export function Claims({
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <ShieldCheck className="h-4 w-4 text-[#404040]" />
+              <EvidencePrismIcon className="h-4 w-4 text-[#404040]" />
               On-chain settlement
               <ToneBadge tone={onchain?.poolRegistry.found ? "ok" : "muted"}>
                 {onchain === null ? "unavailable" : onchain.poolRegistry.found ? "PoolRegistry" : "no registry"}
@@ -304,7 +300,7 @@ export function Claims({
         <CardContent className="space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative flex-1">
-              <FileSearch className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
+              <ViewfinderReticleIcon className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
               <Input
                 value={pasted}
                 onChange={(e) => setPasted(e.target.value)}
@@ -687,7 +683,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
                   disabled={!primaryEnabled}
                   onClick={onPrimary}
                 >
-                  <HandCoins className="mr-2 h-4 w-4" />
+                  <MerkleProofIcon className="mr-2 h-4 w-4" />
                   {running && (tx.state === "not-prepared" || tx.state === "prepared") ? "Preparing…" : actionLabel}
                 </Button>
                 {publicKey?.toBase58() !== view.wallet && (
@@ -922,7 +918,7 @@ function ClaimsBanner({
       )}
     >
       {transport.dataState === "real" ? (
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#1F5138]" />
+        <EvidencePrismIcon className="h-3.5 w-3.5 shrink-0 text-[#1F5138]" />
       ) : (
         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#7A5210]" />
       )}

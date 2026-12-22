@@ -31,8 +31,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { CopyChip, SectionHead, SkeletonBlock, ToneBadge, type Tone } from "./widgets";
-import { AlertTriangle, RefreshCw, ShieldAlert } from "lucide-react";
+import { CopyChip, FaultBeaconIcon, SectionHead, SkeletonBlock, ToneBadge, type Tone } from "./widgets";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   WATCHLIST_SUPPRESSION_COPY,
@@ -274,7 +274,7 @@ export function Watchlist() {
 
       {/* §16.2 row 9 copy contract: suppression is NEVER prevention. */}
       <div className="flex items-start gap-2.5 rounded-xl border border-black/10 bg-[#F5F5F5] p-3.5 text-xs leading-relaxed text-[#191919]">
-        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-[#575757]" aria-hidden />
+        <FaultBeaconIcon className="mt-0.5 size-4 shrink-0 text-[#575757]" aria-hidden />
         <span>{WATCHLIST_SUPPRESSION_COPY}</span>
       </div>
 

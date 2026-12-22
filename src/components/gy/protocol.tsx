@@ -5,15 +5,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Activity,
-  Landmark,
-  ListTree,
   Loader2,
   RefreshCw,
   Search,
-  Siren,
 } from "lucide-react";
-import { CopyChip, MiniStat, SectionHead, ToneBadge } from "./widgets";
+import { CopyChip, FaultBeaconIcon, InvariantCoreIcon, MiniStat, ProtocolPulseIcon, SectionHead, ToneBadge, VaultChamberIcon } from "./widgets";
 import { CHARTER_INVARIANTS, CONFIG, PROGRAM_IDS } from "@/lib/gy/data";
 import {
   fetchProtocolPulse,
@@ -264,7 +260,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center justify-between gap-3 text-base">
             <span className="flex items-center gap-2">
-              <Activity className="h-4 w-4 text-[#404040]" />
+              <ProtocolPulseIcon className="h-4 w-4 text-[#404040]" />
               Live protocol operations · devnet
             </span>
             <div className="flex items-center gap-2">
@@ -499,7 +495,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <Landmark className="h-4 w-4 text-[#1F5138]" />
+              <VaultChamberIcon className="h-4 w-4 text-[#1F5138]" />
               GraveScanner · eligibility
             </CardTitle>
           </CardHeader>
@@ -522,7 +518,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <Landmark className="h-4 w-4 text-[#404040]" />
+              <VaultChamberIcon className="h-4 w-4 text-[#404040]" />
               GraveVault · settlement
             </CardTitle>
           </CardHeader>
@@ -557,7 +553,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
               <CardHeader>
                 <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
                   <span className="flex items-center gap-2">
-                    <ListTree className="h-4 w-4 text-[#1F5138]" />
+                    <InvariantCoreIcon className="h-4 w-4 text-[#1F5138]" />
                     ProtocolConfig — spec vs live
                   </span>
                   <ToneBadge tone={scannerCfg !== null && vaultCfg !== null ? "ok" : "muted"}>
@@ -649,7 +645,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
             <CardHeader>
               <CardTitle className="flex flex-wrap items-center justify-between gap-3 text-base">
                 <span className="flex items-center gap-2">
-                  <Siren className="h-4 w-4 text-[#7A5210]" />
+                  <FaultBeaconIcon className="h-4 w-4 text-[#7A5210]" />
                   On-chain error decoder
                 </span>
                 <div className="relative w-full sm:w-72">

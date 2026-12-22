@@ -28,16 +28,16 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Clock3,
-  FlaskConical,
-  Hourglass,
   Info,
-  PlayCircle,
   RefreshCw,
-  Rocket,
   Search,
   Timer,
 } from "lucide-react";
 import { CriteriaChips, SectionHead, ToneBadge, CopyChip, criterionTone, useNow,
+  EvidencePrismIcon,
+  LifecycleArcIcon,
+  SalvageExtractIcon,
+  SplitLedgerIcon,
   TombstoneIcon,
 } from "./widgets";
 import type { Pool, PoolState } from "@/lib/gy/types";
@@ -778,7 +778,7 @@ function PoolSheet({
           {/* Live evidence — real snapshot facts + provenance (P3-A). */}
           {pool.snapshotReserves && pool.snapshotMeta && (
             <section>
-              <SheetSectionTitle icon={FlaskConical}>Live evidence (indexer snapshot)</SheetSectionTitle>
+              <SheetSectionTitle icon={EvidencePrismIcon}>Live evidence (indexer snapshot)</SheetSectionTitle>
               <Card>
                 <CardContent className="space-y-1.5 p-4 font-mono text-xs">
                   <Row
@@ -830,13 +830,13 @@ function PoolSheet({
 
           {/* Lifecycle stepper */}
           <section>
-            <SheetSectionTitle icon={Hourglass}>Lifecycle position</SheetSectionTitle>
+            <SheetSectionTitle icon={LifecycleArcIcon}>Lifecycle position</SheetSectionTitle>
             <LifecycleStepper state={pool.state} anchorEpoch={pool.anchorEpoch} />
           </section>
 
           {/* Criteria */}
           <section>
-            <SheetSectionTitle icon={FlaskConical}>Six-criteria evaluation</SheetSectionTitle>
+            <SheetSectionTitle icon={EvidencePrismIcon}>Six-criteria evaluation</SheetSectionTitle>
             <div className="space-y-2">
               {criteria.map((c) => (
                 <div
@@ -872,7 +872,7 @@ function PoolSheet({
 
           {/* Estimator */}
           <section>
-            <SheetSectionTitle icon={PlayCircle}>Salvage estimate</SheetSectionTitle>
+            <SheetSectionTitle icon={SplitLedgerIcon}>Salvage estimate</SheetSectionTitle>
             <Card>
               <CardContent className="space-y-4 p-4">
                 <div>
@@ -988,21 +988,21 @@ function PoolSheet({
               with the reason, and the old "Simulated" toast — which implied
               a simulation had run — is gone with it. */}
           <section>
-            <SheetSectionTitle icon={Rocket}>Salvor actions</SheetSectionTitle>
+            <SheetSectionTitle icon={SalvageExtractIcon}>Salvor actions</SheetSectionTitle>
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <Button
                 variant="outline"
                 className="min-h-11 flex-1 border-black/15 bg-[#F5F5F5] text-[#191919] hover:bg-[#ECECEC] hover:text-[#191919]"
                 onClick={openEvaluate}
               >
-                <PlayCircle className="mr-2 h-4 w-4" />
+                <EvidencePrismIcon className="mr-2 h-4 w-4" />
                 Evaluate (dry-run)
               </Button>
               <Button
                 className="min-h-11 flex-1 bg-[#191919] font-semibold text-white opacity-50 hover:bg-[#2E2E2E]"
                 disabled
               >
-                <Rocket className="mr-2 h-4 w-4" />
+                <SalvageExtractIcon className="mr-2 h-4 w-4" />
                 Certify &amp; salvage
               </Button>
             </div>
