@@ -61,7 +61,7 @@ function NavList({
             className={cn(
               "group flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,box-shadow,color] duration-150",
               isActive
-                ? "border-black/[0.12] bg-white text-[#191919] shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]"
+                ? "border-black/[0.12] bg-white text-[#191919] shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)]"
                 : "border-transparent text-[#575757] hover:bg-[#F5F5F5] hover:text-[#191919]",
             )}
           >
@@ -219,7 +219,7 @@ function WalletButton() {
       {open && (
         <div
           role="menu"
-          className="animate-fade-up absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-2xl border border-black/[0.12] bg-white p-1.5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]"
+          className="animate-fade-up absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-2xl border border-black/[0.12] bg-white p-1.5 shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)]"
         >
           {connected && address ? (
             <div className="p-1">

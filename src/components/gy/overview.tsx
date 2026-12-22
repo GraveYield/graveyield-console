@@ -98,7 +98,7 @@ export function Overview({
 
       {/* Unified 4-cell Swiss-grid KPI bar */}
       <section aria-label="Protocol KPIs">
-        <div className="grid grid-cols-2 overflow-hidden rounded-2xl bg-white shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)] lg:grid-cols-4">
+        <div className="grid grid-cols-2 overflow-hidden rounded-2xl bg-white shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)] lg:grid-cols-4">
           <KpiCard
             label="Pools tracked"
             value={tracked.length}
@@ -395,7 +395,7 @@ export function Overview({
       </section>
 
       {/* Program IDs */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]">
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)]">
         <div>
           <p className="text-sm font-semibold text-[#191919]">
             {PROGRAM_IDS.deployedAt

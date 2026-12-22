@@ -367,7 +367,7 @@ export function Graveyard({
             key={p.address}
             type="button"
             onClick={() => onSelect(p)}
-            className="rounded-2xl bg-white p-4 text-left shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)] transition-colors hover:bg-[#F8F8F8]"
+            className="rounded-2xl bg-white p-4 text-left shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)] transition-colors hover:bg-[#F8F8F8]"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-sm font-semibold text-foreground">
