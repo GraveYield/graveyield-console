@@ -71,17 +71,14 @@ function NavList({
                 : "border-transparent text-[#575757] hover:bg-[#F5F5F5] hover:text-[#191919]",
             )}
           >
-            <span
+            <Icon
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150",
-                isActive
-                  ? "border-[#191919] bg-[#191919] text-white"
-                  : "border-black/[0.08] bg-[#F2F2F2] text-[#191919] group-hover:border-black/[0.16] group-hover:bg-[#E9E9E9]",
+                "h-[22px] w-[22px] shrink-0 text-[#191919] transition-opacity duration-150",
+                isActive ? "opacity-100" : "opacity-75 group-hover:opacity-100",
               )}
+              strokeWidth={2.35}
               aria-hidden="true"
-            >
-              <Icon className="h-[16px] w-[16px]" strokeWidth={2.35} />
-            </span>
+            />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-[13.5px] font-medium leading-tight text-[#191919]">
                 {item.label}
