@@ -31,14 +31,15 @@ import {
   FlaskConical,
   Hourglass,
   Info,
-  Landmark,
   PlayCircle,
   RefreshCw,
   Rocket,
   Search,
   Timer,
 } from "lucide-react";
-import { CriteriaChips, SectionHead, ToneBadge, CopyChip, criterionTone, useNow } from "./widgets";
+import { CriteriaChips, SectionHead, ToneBadge, CopyChip, criterionTone, useNow,
+  TombstoneIcon,
+} from "./widgets";
 import type { Pool, PoolState } from "@/lib/gy/types";
 import { criteriaOf, estimateSalvageEconomics, WSOL_MINT } from "@/lib/gy/estimator";
 import { fetchProtocolPulse, type ProtocolPulse } from "@/lib/gy/protocolLive";
@@ -168,7 +169,7 @@ export function Graveyard({
         />
         <Card className="px-6 py-12 text-center">
           <span className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5] text-[#575757]">
-            <Landmark className="h-5 w-5" strokeWidth={2.1} />
+            <TombstoneIcon className="h-5 w-5" strokeWidth={2.1} />
           </span>
           <p className="text-sm font-medium text-[#191919]">
             No snapshot artifact is being served — pool data is withheld (fail-closed).

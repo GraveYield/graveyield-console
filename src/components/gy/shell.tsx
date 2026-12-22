@@ -14,7 +14,6 @@ import {
   Copy,
   ExternalLink,
   LayoutDashboard,
-  Landmark,
   Loader2,
   Bot,
   HandCoins,
@@ -27,14 +26,14 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { ToneBadge } from "./widgets";
+import { TombstoneIcon, ToneBadge } from "./widgets";
 import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive";
 
 export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "watchlist" | "protocol";
 
 export const NAV: { id: ViewId; keyHint: string; label: string; icon: React.ElementType; hint: string }[] = [
   { id: "overview", keyHint: "1", label: "Overview", icon: LayoutDashboard, hint: "Protocol pulse" },
-  { id: "graveyard", keyHint: "2", label: "Graveyard", icon: Landmark, hint: "Derelict pool explorer" },
+  { id: "graveyard", keyHint: "2", label: "Graveyard", icon: TombstoneIcon, hint: "Derelict pool explorer" },
   { id: "fleet", keyHint: "3", label: "Salvor Fleet", icon: Bot, hint: "Live fleet-state ingest" },
   { id: "claims", keyHint: "4", label: "LP Claims", icon: HandCoins, hint: "Merkle-verified claims" },
   { id: "watchlist", keyHint: "5", label: "Salvor Watchlist", icon: Eye, hint: "D6 no-claim monitoring" },

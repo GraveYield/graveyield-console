@@ -287,3 +287,28 @@ export function SkeletonBlock({ className }: { className?: string }) {
     />
   );
 }
+
+/* ── Custom Graveyard headstone icon (Lucide-compatible) ──────── */
+export function TombstoneIcon({
+  className,
+  strokeWidth = 2,
+  ...props
+}: React.SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...props}
+    >
+      <path d="M5.5 17.5V7.75h1.75a4.75 4.5 0 0 1 9.5 0h1.75v9.75" />
+      <path d="M3.75 17.5h16.5a1.25 1.25 0 0 1 1.25 1.25v1.75H2.5v-1.75a1.25 1.25 0 0 1 1.25-1.25Z" />
+      <line x1="8.75" y1="10.25" x2="15.25" y2="10.25" />
+      <line x1="8.75" y1="14" x2="15.25" y2="14" />
+    </svg>
+  );
+}
