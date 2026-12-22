@@ -16,9 +16,6 @@ import {
   LayoutDashboard,
   Loader2,
   Radar,
-  HandCoins,
-  FileLock2,
-  Eye,
   LogOut,
   Menu,
   Moon,
@@ -26,7 +23,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { TombstoneIcon, ToneBadge } from "./widgets";
+import { InvariantCoreIcon, MerkleProofIcon, TombstoneIcon, ToneBadge, ViewfinderReticleIcon } from "./widgets";
 import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive";
 
 export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "watchlist" | "protocol";
@@ -35,9 +32,9 @@ export const NAV: { id: ViewId; keyHint: string; label: string; icon: React.Elem
   { id: "overview", keyHint: "1", label: "Overview", icon: LayoutDashboard, hint: "Protocol pulse" },
   { id: "graveyard", keyHint: "2", label: "Graveyard", icon: TombstoneIcon, hint: "Derelict pool explorer" },
   { id: "fleet", keyHint: "3", label: "Salvor Fleet", icon: Radar, hint: "Live fleet-state ingest" },
-  { id: "claims", keyHint: "4", label: "LP Claims", icon: HandCoins, hint: "Merkle-verified claims" },
-  { id: "watchlist", keyHint: "5", label: "Salvor Watchlist", icon: Eye, hint: "D6 no-claim monitoring" },
-  { id: "protocol", keyHint: "6", label: "Protocol", icon: FileLock2, hint: "Invariants · config · errors" },
+  { id: "claims", keyHint: "4", label: "LP Claims", icon: MerkleProofIcon, hint: "Merkle-verified claims" },
+  { id: "watchlist", keyHint: "5", label: "Salvor Watchlist", icon: ViewfinderReticleIcon, hint: "D6 no-claim monitoring" },
+  { id: "protocol", keyHint: "6", label: "Protocol", icon: InvariantCoreIcon, hint: "Invariants · config · errors" },
 ];
 
 function NavList({
