@@ -64,7 +64,7 @@ export function Overview({ pools, events }: { pools: Pool[]; events: BotEvent[] 
             Salvage Console. <span className="text-[#868686]">Solana Devnet (NS-3).</span>
           </h1>
           <p className="mt-1.5 max-w-2xl text-[13.5px] text-[#575757]">
-            Read-only telemetry and deterministic claim preparation for Raydium AMM V4 WSOL-paired derelict pools. Real candidate pools are in the Graveyard view.
+            Live protocol telemetry and deterministic LP claim preparation for any derelict Solana liquidity pools.
           </p>
         </div>
         <ToneBadge tone="muted">SIMULATED FIXTURE KPIS</ToneBadge>
