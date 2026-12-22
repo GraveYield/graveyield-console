@@ -72,7 +72,7 @@ function NavList({
           >
             <Icon
               className={cn(
-                "h-[22px] w-[22px] shrink-0 text-[#191919] transition-opacity duration-150",
+                "h-6 w-6 shrink-0 text-[#191919] transition-opacity duration-150",
                 isActive ? "opacity-100" : "opacity-75 group-hover:opacity-100",
               )}
               strokeWidth={2.35}
