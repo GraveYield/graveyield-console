@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Bot as BotIcon, RefreshCw, ShieldAlert, Eye } from "lucide-react";
+import { Radar, RefreshCw, ShieldAlert, Eye } from "lucide-react";
 import { MiniStat, SectionHead, ToneBadge } from "./widgets";
 import { FLEET_IDENTITY, type FleetAlert, type FleetTrailEvent } from "@/lib/gy/fleetContract";
 import type { FleetTransportPayload } from "@/lib/gy/fleetTransport";
@@ -73,7 +73,7 @@ export function Fleet({
         />
         <Card className="px-6 py-12 text-center">
           <span className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5] text-[#575757]">
-            <BotIcon className="h-5 w-5" strokeWidth={2.1} />
+            <Radar className="h-6 w-6" strokeWidth={2.2} />
           </span>
           <p className="text-sm font-medium text-[#191919]">
             No fleet trail is being served — fleet data is withheld (fail-closed).
@@ -195,7 +195,7 @@ export function Fleet({
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <BotIcon className="h-4 w-4 text-[#404040]" />
+            <Radar className="h-4 w-4 text-[#404040]" />
             <CardTitle>
               Event trail (JSONL · newest {visibleEvents.length} of {events.length.toLocaleString()})
             </CardTitle>
@@ -236,7 +236,7 @@ export function Fleet({
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3">
                       <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
-                        <BotIcon className="h-5 w-5 text-[#191919]" />
+                        <Radar className="h-5 w-5 text-[#191919]" />
                       </span>
                       <div>
                         <CardTitle>{bot.name}</CardTitle>
