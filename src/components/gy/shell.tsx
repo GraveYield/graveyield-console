@@ -165,11 +165,29 @@ function WalletButton() {
     };
   }, [publicKey, connection]);
 
+  // Computed only while the dropdown is open (post-interaction, client-only)
+  // so SSR/hydration stays deterministic and no effect setState is needed.
+  const mobileLinks: { name: string; url: string }[] = (() => {
+    if (!open || typeof window === "undefined") return [];
+    const ua = navigator.userAgent || "";
+    const isMobileUa = /Android|iPhone|iPad|iPod/i.test(ua);
+    const inWalletBrowser = /Phantom|Solflare/i.test(ua);
+    if (!isMobileUa || inWalletBrowser) return [];
+    const target = encodeURIComponent(window.location.href);
+    const ref = encodeURIComponent(window.location.origin);
+    return [
+      { name: "Open in Phantom app", url: `https://phantom.app/ul/browse/${target}?ref=${ref}` },
+      { name: "Open in Solflare app", url: `https://solflare.com/ul/v1/browse/${target}?ref=${ref}` },
+    ];
+  })();
+
   const detected = wallets.filter((w) => w.readyState !== WalletReadyState.NotDetected);
 
   const onPick = (name: WalletName) => {
     setOpen(false);
     if (wallet?.adapter.name === name) {
+      // Wallet already selected: invoke connect() directly inside the click
+      // gesture (errors surface via WalletProvider onError toast).
       connect().catch(() => {});
     } else {
       select(name);
@@ -292,11 +310,32 @@ function WalletButton() {
               ))}
               {detected.length === 0 && (
                 <p className="px-2 py-1.5 text-xs leading-relaxed text-[#6E6E6E]">
-                  Install a Solana Wallet Standard extension, then reload the page.
+                  {mobileLinks.length > 0
+                    ? "Open this console inside Phantom or Solflare to connect on mobile."
+                    : "Install a Solana Wallet Standard extension, then reload the page."}
                 </p>
               )}
+              {mobileLinks.length > 0 && (
+                <>
+                  <p className="px-2 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
+                    Mobile wallet browser
+                  </p>
+                  {mobileLinks.map((m) => (
+                    <a
+                      key={m.name}
+                      role="menuitem"
+                      href={m.url}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-[#191919] transition-colors hover:bg-[#F5F5F5]"
+                    >
+                      <Wallet className="h-3.5 w-3.5 text-[#1F5138]" />
+                      <span className="flex-1">{m.name}</span>
+                      <ArrowUpRight className="h-3 w-3 text-[#868686]" />
+                    </a>
+                  ))}
+                </>
+              )}
               <p className="px-2 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
-                Popular wallets
+                {mobileLinks.length > 0 ? "Install wallets" : "Popular wallets"}
               </p>
               {INSTALL_SUGGESTIONS.map((s) => (
                 <a

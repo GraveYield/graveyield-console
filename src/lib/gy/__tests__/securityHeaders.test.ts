@@ -41,6 +41,9 @@ describe("security headers (next.config.ts)", () => {
     expect(csp).toContain("form-action 'self'");
     // Practical Next.js runtime allowance (inline bootstrap scripts).
     expect(csp).toContain("script-src 'self' 'unsafe-inline'");
+    // Solana Mobile Wallet Adapter associates over local loopback WebSocket on Android.
+    expect(csp).toContain("ws://127.0.0.1:*");
+    expect(csp).toContain("ws://localhost:*");
   });
 
   test("X-Frame-Options DENY + nosniff + referrer + permissions are present", async () => {
