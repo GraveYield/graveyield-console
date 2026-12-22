@@ -31,6 +31,7 @@ import {
   FlaskConical,
   Hourglass,
   Info,
+  Landmark,
   PlayCircle,
   RefreshCw,
   Rocket,
@@ -165,11 +166,14 @@ export function Graveyard({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="p-10 text-center">
-          <p className="text-sm text-muted-foreground">
+        <Card className="px-6 py-12 text-center">
+          <span className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5] text-[#575757]">
+            <Landmark className="h-5 w-5" strokeWidth={2.1} />
+          </span>
+          <p className="text-sm font-medium text-[#191919]">
             No snapshot artifact is being served — pool data is withheld (fail-closed).
           </p>
-          <p className="mt-2 text-xs leading-relaxed text-[#7A7A7A]">
+          <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-[#7A7A7A]">
             Configure one artifact source — GY_SNAPSHOT_URL (HTTPS artifact store, serverless) or
             GY_SNAPSHOT_PATH (indexer output volume, self-hosted). See docs/snapshot-transport.md,
             then use Refresh.
@@ -204,23 +208,35 @@ export function Graveyard({
       />
 
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter pools">
-        {FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            role="tab"
-            aria-selected={filter === f.id}
-            onClick={() => setFilter(f.id)}
-            className={cn(
-              "h-[30px] rounded-full border px-3 text-xs font-medium transition-colors",
-              filter === f.id
-                ? "border-[#191919] bg-[#191919] text-white"
-                : "border-black/[0.09] bg-white text-[#575757] hover:border-black/25 hover:text-[#191919]",
-            )}
-          >
-            {f.label}
-          </button>
-        ))}
+        {FILTERS.map((f) => {
+          const count = pools.filter((p) => f.match(p.state)).length;
+          const active = filter === f.id;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(f.id)}
+              className={cn(
+                "inline-flex h-[32px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98]",
+                active
+                  ? "border-[#191919] bg-[#191919] text-white"
+                  : "border-black/[0.09] bg-white text-[#575757] hover:border-black/25 hover:text-[#191919]",
+              )}
+            >
+              <span>{f.label}</span>
+              <span
+                className={cn(
+                  "font-mono text-[10.5px] tabular-nums",
+                  active ? "opacity-75" : "text-[#868686]",
+                )}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
         <span className="ml-auto font-mono text-[11px] text-[#7A7A7A]">
           {rows.length} pool{rows.length === 1 ? "" : "s"}
         </span>
@@ -236,24 +252,53 @@ export function Graveyard({
                 <th className="px-4 py-3 font-medium">State</th>
                 <th className="px-4 py-3 font-medium">C1–C6</th>
                 <th className="px-4 py-3 text-right font-medium">
-                  <button className="inline-flex items-center gap-1 hover:text-[#191919]" onClick={() => cycle("tvl")}>
+                  <button
+                    className={cn("inline-flex items-center gap-1 transition-colors hover:text-[#191919]", sortKey === "tvl" && "font-semibold text-[#191919]")}
+                    onClick={() => cycle("tvl")}
+                  >
                     TVL <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-4 py-3 text-right font-medium">
-                  <button className="inline-flex items-center gap-1 hover:text-[#191919]" onClick={() => cycle("inactivity")}>
+                  <button
+                    className={cn("inline-flex items-center gap-1 transition-colors hover:text-[#191919]", sortKey === "inactivity" && "font-semibold text-[#191919]")}
+                    onClick={() => cycle("inactivity")}
+                  >
                     Idle <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
                 <th className="px-4 py-3 text-right font-medium">Collapse</th>
                 <th className="px-4 py-3 text-right font-medium">
-                  <button className="inline-flex items-center gap-1 hover:text-[#191919]" onClick={() => cycle("score")}>
+                  <button
+                    className={cn("inline-flex items-center gap-1 transition-colors hover:text-[#191919]", sortKey === "score" && "font-semibold text-[#191919]")}
+                    onClick={() => cycle("score")}
+                  >
                     Score <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center">
+                    <p className="text-sm text-[#6E6E6E]">No pools match the current filter.</p>
+                    {(filter !== "all" || query.trim() !== "") && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-3"
+                        onClick={() => {
+                          setFilter("all");
+                          setQuery("");
+                        }}
+                      >
+                        Clear filters
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              )}
               {rows.map((p) => {
                 const meta = POOL_STATE_META[p.state];
                 return (

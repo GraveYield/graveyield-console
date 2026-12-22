@@ -32,27 +32,32 @@ import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive"
 
 export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "watchlist" | "protocol";
 
-export const NAV: { id: ViewId; label: string; icon: React.ElementType; hint: string }[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard, hint: "Protocol pulse" },
-  { id: "graveyard", label: "Graveyard", icon: Landmark, hint: "Derelict pool explorer" },
-  { id: "fleet", label: "Salvor Fleet", icon: Bot, hint: "Live fleet-state ingest" },
-  { id: "claims", label: "LP Claims", icon: HandCoins, hint: "Merkle-verified claims" },
-  { id: "watchlist", label: "Salvor Watchlist", icon: Eye, hint: "D6 no-claim monitoring" },
-  { id: "protocol", label: "Protocol", icon: FileLock2, hint: "Invariants · config · errors" },
+export const NAV: { id: ViewId; keyHint: string; label: string; icon: React.ElementType; hint: string }[] = [
+  { id: "overview", keyHint: "1", label: "Overview", icon: LayoutDashboard, hint: "Protocol pulse" },
+  { id: "graveyard", keyHint: "2", label: "Graveyard", icon: Landmark, hint: "Derelict pool explorer" },
+  { id: "fleet", keyHint: "3", label: "Salvor Fleet", icon: Bot, hint: "Live fleet-state ingest" },
+  { id: "claims", keyHint: "4", label: "LP Claims", icon: HandCoins, hint: "Merkle-verified claims" },
+  { id: "watchlist", keyHint: "5", label: "Salvor Watchlist", icon: Eye, hint: "D6 no-claim monitoring" },
+  { id: "protocol", keyHint: "6", label: "Protocol", icon: FileLock2, hint: "Invariants · config · errors" },
 ];
 
 function NavList({
   active,
   onSelect,
+  badges,
+  showKeyHints = false,
 }: {
   active: ViewId;
   onSelect: (v: ViewId) => void;
+  badges?: Partial<Record<ViewId, number | string>>;
+  showKeyHints?: boolean;
 }) {
   return (
     <nav aria-label="Console sections" className="flex flex-col gap-1">
       {NAV.map((item) => {
         const isActive = active === item.id;
         const Icon = item.icon;
+        const badge = badges?.[item.id];
         return (
           <button
             key={item.id}
@@ -60,15 +65,15 @@ function NavList({
             onClick={() => onSelect(item.id)}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors",
+              "group flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,box-shadow,color] duration-150",
               isActive
-                ? "border-black/[0.16] bg-white text-[#191919]"
+                ? "border-black/[0.12] bg-white text-[#191919] shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]"
                 : "border-transparent text-[#575757] hover:bg-[#F5F5F5] hover:text-[#191919]",
             )}
           >
             <span
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors",
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150",
                 isActive
                   ? "border-[#191919] bg-[#191919] text-white"
                   : "border-black/[0.08] bg-[#F2F2F2] text-[#191919] group-hover:border-black/[0.16] group-hover:bg-[#E9E9E9]",
@@ -77,7 +82,7 @@ function NavList({
             >
               <Icon className="h-[16px] w-[16px]" strokeWidth={2.35} />
             </span>
-            <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-[13.5px] font-medium leading-tight text-[#191919]">
                 {item.label}
               </span>
@@ -85,6 +90,15 @@ function NavList({
                 {item.hint}
               </span>
             </span>
+            {badge !== undefined ? (
+              <span className="shrink-0 rounded-full border border-black/[0.09] bg-[#F5F5F5] px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-[#575757]">
+                {badge}
+              </span>
+            ) : showKeyHints ? (
+              <kbd className="hidden shrink-0 rounded border border-black/[0.08] bg-[#F5F5F5] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#868686] opacity-0 transition-opacity group-hover:opacity-100 lg:inline-block">
+                {item.keyHint}
+              </kbd>
+            ) : null}
           </button>
         );
       })}
@@ -102,7 +116,7 @@ function ThemeToggle() {
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
       aria-label="Toggle dark and light theme"
       title="Toggle dark / light theme"
-      className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] transition-colors hover:bg-[#F5F5F5]"
+      className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] transition-[background-color,border-color,transform] duration-150 hover:border-black/30 hover:bg-[#F5F5F5] active:scale-[0.96]"
     >
       <Moon className="h-4 w-4 dark:hidden" strokeWidth={2.1} aria-hidden="true" />
       <Sun className="hidden h-4 w-4 dark:block" strokeWidth={2.1} aria-hidden="true" />
@@ -189,15 +203,15 @@ function WalletButton() {
         aria-expanded={open}
         aria-label={connected ? "Wallet menu" : "Connect wallet"}
         className={cn(
-          "inline-flex h-[34px] items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition-colors",
+          "inline-flex h-[34px] items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition-[background-color,border-color,transform] duration-150 active:scale-[0.98]",
           connected
-            ? "border-black/[0.16] bg-white font-mono text-[#191919] hover:bg-[#F5F5F5]"
+            ? "border-black/[0.16] bg-white font-mono text-[#191919] hover:border-black/30 hover:bg-[#F5F5F5]"
             : "border-[#191919] bg-[#191919] text-white hover:bg-[#2E2E2E]",
         )}
       >
         {connected && address ? (
           <>
-            <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138]" />
+            <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] animate-pulse-dot" />
             {shortAddr(address)}
             <ChevronDown className="h-3 w-3 opacity-60" />
           </>
@@ -214,11 +228,11 @@ function WalletButton() {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-xl border border-black/[0.16] bg-white p-1.5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]"
+          className="animate-fade-up absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-2xl border border-black/[0.12] bg-white p-1.5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]"
         >
           {connected && address ? (
             <div className="p-1">
-              <div className="rounded-lg border border-black/[0.08] bg-[#FCFCFC] px-3 py-2.5">
+              <div className="rounded-xl border border-black/[0.08] bg-[#FCFCFC] px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 font-mono text-[11px] break-all text-[#191919]">
                     {address}
@@ -245,7 +259,7 @@ function WalletButton() {
                 href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
+                className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
               >
                 <ExternalLink className="h-3.5 w-3.5 text-[#868686]" />
                 View on explorer
@@ -257,7 +271,7 @@ function WalletButton() {
                   setOpen(false);
                   disconnect().catch(() => {});
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#575757] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] text-[#575757] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
               >
                 <LogOut className="h-3.5 w-3.5 text-[#868686]" />
                 Disconnect
@@ -274,7 +288,7 @@ function WalletButton() {
                   type="button"
                   role="menuitem"
                   onClick={() => onPick(w.adapter.name)}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] text-[#191919] transition-colors hover:bg-[#F5F5F5]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] text-[#191919] transition-colors hover:bg-[#F5F5F5]"
                 >
                   {w.adapter.icon && (
                     <img src={w.adapter.icon} alt="" className="h-5 w-5 rounded" />
@@ -300,7 +314,7 @@ function WalletButton() {
                   href={s.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
                 >
                   <Wallet className="h-3.5 w-3.5 text-[#868686]" />
                   <span className="flex-1">{s.name}</span>
@@ -336,7 +350,7 @@ export function BrandMark({ compact }: { compact?: boolean }) {
       />
       {!compact && (
         <span className="flex items-center gap-2.5">
-          <span className="font-display text-[13.5px] font-medium uppercase tracking-[0.06em] text-[#191919]">
+          <span className="font-display text-[13.5px] font-semibold uppercase tracking-[0.06em] text-[#191919]">
             GRAVEYIELD
           </span>
           <span className="hidden border-l border-black/[0.16] pl-2.5 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686] sm:inline">
@@ -387,7 +401,7 @@ function TopBar({
             onClick={onToggleMobile}
             aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
             aria-expanded={mobileOpen}
-            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] lg:hidden"
+            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] transition-[background-color,transform] duration-150 hover:bg-[#F5F5F5] active:scale-[0.96] lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -414,9 +428,9 @@ function TopBar({
                   ? "—"
                   : "…"}
             </span>
-            <div className="relative h-1 w-20 shrink-0 overflow-hidden rounded-full border border-black/[0.08] bg-[#F5F5F5]">
+            <div className="relative h-1.5 w-20 shrink-0 overflow-hidden rounded-full border border-black/[0.08] bg-[#F5F5F5]">
               <div
-                className="absolute inset-y-0 left-0 bg-[#191919] transition-[width] duration-300"
+                className="absolute inset-y-0 left-0 rounded-full bg-[#191919] transition-[width] duration-500 ease-out"
                 style={{ width: `${pct ?? 0}%` }}
               />
             </div>
@@ -448,10 +462,12 @@ function TopBar({
 export function Shell({
   active,
   onSelect,
+  badges,
   children,
 }: {
   active: ViewId;
   onSelect: (v: ViewId) => void;
+  badges?: Partial<Record<ViewId, number | string>>;
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -472,30 +488,35 @@ export function Shell({
       {/* Mobile slide-over navigation drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 top-[58px] z-50 bg-black/20 lg:hidden"
+          className="fixed inset-0 top-[58px] z-50 bg-black/20 backdrop-blur-[2px] lg:hidden"
           onClick={() => setMobileOpen(false)}
         >
           <div
-            className="h-full w-[280px] max-w-[86vw] overflow-y-auto border-r border-black/[0.12] bg-[#FCFCFC]/95 px-3 py-4 backdrop-blur-md"
+            className="flex h-full w-[284px] max-w-[86vw] flex-col justify-between overflow-y-auto border-r border-black/[0.12] bg-[#FCFCFC]/95 px-3 py-4 backdrop-blur-md"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2.5 pb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
-              Console
-            </p>
-            <NavList
-              active={active}
-              onSelect={(v) => {
-                onSelect(v);
-                setMobileOpen(false);
-              }}
-            />
+            <div>
+              <p className="px-2.5 pb-2 font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#868686]">
+                Console
+              </p>
+              <NavList
+                active={active}
+                badges={badges}
+                onSelect={(v) => {
+                  onSelect(v);
+                  setMobileOpen(false);
+                }}
+              />
+            </div>
             <div className="mt-6 flex flex-col gap-2 border-t border-black/[0.09] px-2.5 pt-4 text-xs text-[#6E6E6E]">
-              <span className="font-mono text-[11px] text-[#868686]">NS-3 · Pre-Mainnet</span>
+              <ToneBadge tone="brand" dot className="w-fit">
+                SOLANA DEVNET · NS-3
+              </ToneBadge>
               <a
                 href="https://graveyield.vercel.app"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between hover:text-[#191919]"
+                className="mt-1 flex items-center justify-between py-0.5 transition-colors hover:text-[#191919]"
               >
                 Website <span>↗</span>
               </a>
@@ -503,9 +524,17 @@ export function Shell({
                 href="https://github.com/GraveYield/graveyield-protocol"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between hover:text-[#191919]"
+                className="flex items-center justify-between py-0.5 transition-colors hover:text-[#191919]"
               >
                 Protocol repo <span>↗</span>
+              </a>
+              <a
+                href="https://github.com/GraveYield/graveyield-console"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between py-0.5 transition-colors hover:text-[#191919]"
+              >
+                Console repo <span>↗</span>
               </a>
             </div>
           </div>
@@ -514,12 +543,17 @@ export function Shell({
 
       <div className="flex w-full flex-1">
         {/* Desktop Swiss-grid left rail */}
-        <aside className="sticky top-[58px] hidden h-[calc(100vh-58px)] w-[236px] shrink-0 flex-col justify-between border-r border-black/[0.09] bg-[#FCFCFC] px-3 py-5 lg:flex">
+        <aside className="sticky top-[58px] hidden h-[calc(100vh-58px)] w-[244px] shrink-0 flex-col justify-between border-r border-black/[0.09] bg-[#FCFCFC] px-3 py-5 lg:flex">
           <div>
-            <p className="px-2.5 pb-2 font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
-              Console
-            </p>
-            <NavList active={active} onSelect={onSelect} />
+            <div className="flex items-center justify-between px-2.5 pb-2.5">
+              <p className="font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#868686]">
+                Console
+              </p>
+              <span className="font-mono text-[10px] text-[#8A8A8A]" title="Press 1–6 to switch views">
+                1–6
+              </span>
+            </div>
+            <NavList active={active} onSelect={onSelect} badges={badges} showKeyHints />
           </div>
           <div className="flex flex-col gap-2 border-t border-black/[0.09] px-2.5 pt-4 text-xs text-[#6E6E6E]">
             <span className="font-mono text-[11px] text-[#868686]">NS-3 · Pre-Mainnet</span>
@@ -527,7 +561,7 @@ export function Shell({
               href="https://graveyield.vercel.app"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between hover:text-[#191919]"
+              className="flex items-center justify-between transition-colors hover:text-[#191919]"
             >
               Website <span>↗</span>
             </a>
@@ -535,7 +569,7 @@ export function Shell({
               href="https://github.com/GraveYield/graveyield-protocol"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between hover:text-[#191919]"
+              className="flex items-center justify-between transition-colors hover:text-[#191919]"
             >
               Protocol repo <span>↗</span>
             </a>
@@ -543,7 +577,7 @@ export function Shell({
               href="https://github.com/GraveYield/graveyield-console"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between hover:text-[#191919]"
+              className="flex items-center justify-between transition-colors hover:text-[#191919]"
             >
               Console repo <span>↗</span>
             </a>

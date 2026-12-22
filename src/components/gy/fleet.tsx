@@ -71,11 +71,14 @@ export function Fleet({
           refreshing={refreshing}
           onRefresh={onRefresh}
         />
-        <Card className="p-10 text-center">
-          <p className="text-sm text-muted-foreground">
+        <Card className="px-6 py-12 text-center">
+          <span className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5] text-[#575757]">
+            <BotIcon className="h-5 w-5" strokeWidth={2.1} />
+          </span>
+          <p className="text-sm font-medium text-[#191919]">
             No fleet trail is being served — fleet data is withheld (fail-closed).
           </p>
-          <p className="mt-2 text-xs leading-relaxed text-[#7A7A7A]">
+          <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-[#7A7A7A]">
             Configure GY_FLEET_STATE_PATH — the salvor fleet&apos;s FLEET_STATE_DIR
             (mounted volume, self-hosted deploys). See docs/fleet-ingestion.md, then use
             Refresh. The console never substitutes simulated bots for the real fleet.
@@ -93,11 +96,11 @@ export function Fleet({
   return (
     <div className="animate-fade-up space-y-5">
       <SectionHead
-          kicker="03 · SALVOR FLEET"
-          title="Fleet Telemetry."
-          accent="Read-only trail ingestion."
-          subtitle="Ingested directly from FLEET_STATE_DIR. The console never substitutes simulated bots for real operator trails."
-        />
+        kicker="03 · SALVOR FLEET"
+        title="Fleet Telemetry."
+        accent="Read-only trail ingestion."
+        subtitle="Ingested directly from FLEET_STATE_DIR. The console never substitutes simulated bots for real operator trails."
+      />
 
       {/* Data provenance banner — REAL fleet trails, four artifact states
           plus the cached holding state, freshness re-evaluated against the
@@ -118,13 +121,11 @@ export function Fleet({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-black/[0.09] bg-[#F5F5F5]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
                 <Eye className="h-5 w-5 text-[#191919]" />
               </span>
               <div>
-                <CardTitle className="text-[14px] font-medium">
-                  Observer trail — Monitor / Risk
-                </CardTitle>
+                <CardTitle>Observer trail — Monitor / Risk</CardTitle>
                 <p className="font-mono text-[11px] text-[#7A7A7A]">
                   fleet-ops · monitor-events.jsonl + alerts.jsonl
                 </p>
@@ -136,7 +137,7 @@ export function Fleet({
           </div>
         </CardHeader>
         <CardContent className="space-y-3.5">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <MiniStat label="Trail events" value={events.length.toLocaleString()} />
             <MiniStat label="Alerts on file" value={alerts.length.toLocaleString()} />
             <MiniStat
@@ -164,9 +165,9 @@ export function Fleet({
       {/* Alert log — the fleet-ops alert trail, verbatim. */}
       <Card>
         <CardHeader>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ShieldAlert className="h-4 w-4 text-[#7A5210]" />
-            <CardTitle className="text-[14px] font-medium">Alert trail</CardTitle>
+            <CardTitle>Alert trail</CardTitle>
             {alerts.length === 0 && (
               <ToneBadge tone="muted">
                 {loading ? "…" : "zero alerts on file — a legal empty state (fleet-ops creates alerts.jsonl on the first alert)"}
@@ -195,7 +196,7 @@ export function Fleet({
         <CardHeader>
           <div className="flex items-center gap-2">
             <BotIcon className="h-4 w-4 text-[#404040]" />
-            <CardTitle className="text-[14px] font-medium">
+            <CardTitle>
               Event trail (JSONL · newest {visibleEvents.length} of {events.length.toLocaleString()})
             </CardTitle>
           </div>
@@ -217,12 +218,9 @@ export function Fleet({
         </CardContent>
       </Card>
 
-      {/* Documented fleet identity — reference, not telemetry. Numbers are
-          counted from the trail only; a bot with zero trail events is the
-          documented default (scout reports to SCOUT_REPORT_FILE upstream;
-          executors emit only when operator-enabled). */}
+      {/* Documented fleet identity — reference, not telemetry. */}
       <div>
-        <p className="mb-3 font-mono text-[11px] uppercase tracking-wider text-[#8A8A8A]">
+        <p className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#8A8A8A]">
           Documented fleet identity (salvor-bots README) — per-bot numbers are trail counts, not status
         </p>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -232,20 +230,16 @@ export function Fleet({
             return (
               <Card
                 key={bot.id}
-                className={cn(
-                  "transition-shadow",
-                  "mx-auto w-full max-w-[28rem] md:max-w-none",
-                  
-                )}
+                className="mx-auto w-full max-w-[28rem] md:max-w-none"
               >
                 <CardHeader>
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-black/[0.09] bg-[#F5F5F5]">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
                         <BotIcon className="h-5 w-5 text-[#191919]" />
                       </span>
                       <div>
-                        <CardTitle className="text-[14px] font-medium">{bot.name}</CardTitle>
+                        <CardTitle>{bot.name}</CardTitle>
                         <p className="font-mono text-[11px] text-[#7A7A7A]">{bot.pkg}</p>
                       </div>
                     </div>
@@ -256,14 +250,14 @@ export function Fleet({
                   <p className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
                     {bot.role}
                   </p>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <MiniStat label="Trail events (botId)" value={botEvents.length.toLocaleString()} />
                     <MiniStat
                       label="Last trail event"
                       value={lastTs !== null ? `${fmtClockMs(lastTs)} UTC` : "— none in trail"}
                     />
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[#7A7A7A]">{bot.description}</p>
+                  <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">{bot.description}</p>
                 </CardContent>
               </Card>
             );
@@ -284,7 +278,7 @@ export function Fleet({
 function EventRow({ event }: { event: FleetTrailEvent }) {
   const warn = event.failureClass !== undefined || event.type === "error" || event.type === "monitor-anomaly" || event.type === "monitor-mismatch";
   return (
-    <div className="flex items-start gap-2 text-[11.5px] leading-snug">
+    <div className="flex items-start gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3 py-2 text-[11.5px] leading-snug transition-colors hover:bg-[#F5F5F5]">
       <span className="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums text-[#8A8A8A]">
         {fmtClockMs(event.tsMs)}
       </span>
@@ -316,7 +310,7 @@ function EventRow({ event }: { event: FleetTrailEvent }) {
 /* ── Alert row — verbatim trail fields ─────────────────────────── */
 function AlertRow({ alert }: { alert: FleetAlert }) {
   return (
-    <div className="flex items-start gap-2 text-[11.5px] leading-snug">
+    <div className="flex items-start gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3 py-2 text-[11.5px] leading-snug transition-colors hover:bg-[#F5F5F5]">
       <span className="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums text-[#8A8A8A]">
         {fmtClockMs(alert.atMs)}
       </span>
@@ -386,9 +380,6 @@ function FleetBanner({
 
   let detail: React.ReactNode = null;
   if (!loading && cached && transport !== null) {
-    // D5 — cached holding state: the trail on screen is from a previous
-    // successful check and the latest check failed. Its own freshness
-    // verdict (fresh vs stale) is still stated explicitly.
     detail = (
       <span>
         <span className="font-semibold text-[#191919]">Held from the last good check</span> — fetched{" "}
@@ -448,7 +439,6 @@ function FleetBanner({
         </span>
       );
     } else {
-      // missing | corrupt — the route's reason is the diagnostic surface.
       detail = (
         <span>
           {transport.reason ?? "No fleet trail available."}
@@ -469,8 +459,6 @@ function FleetBanner({
   } else if (error === "malformed") {
     detail = <span>The transport payload failed client-side re-validation (fail-closed) — treated as unavailable. Retry with Refresh.</span>;
   } else if (transport === null && latestTransport !== null) {
-    // No trail is on screen — the latest raw check's reason is the
-    // diagnostic surface (missing | corrupt).
     detail = (
       <span>
         {latestTransport.reason ?? "No fleet trail available."}
@@ -484,7 +472,7 @@ function FleetBanner({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-black/10 bg-[#F7F7F7] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#6E6E6E]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-black/10 bg-[#F7F7F7] px-4 py-3 text-[11.5px] leading-relaxed text-[#6E6E6E]">
       <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
       {detail}
       <Button

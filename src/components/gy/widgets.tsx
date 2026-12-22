@@ -58,18 +58,26 @@ export function ToneBadge({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-normal tracking-wide",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium leading-tight tracking-[0.02em]",
         TONE_CHIP[tone],
         className,
       )}
     >
-      {dot && <i className={cn("h-1.5 w-1.5 shrink-0 rounded-full", TONE_DOT[tone])} />}
+      {dot && (
+        <i
+          className={cn(
+            "h-1.5 w-1.5 shrink-0 rounded-full",
+            TONE_DOT[tone],
+            (tone === "ok" || tone === "brand") && "animate-pulse-dot",
+          )}
+        />
+      )}
       {children}
     </span>
   );
 }
 
-/* ── KPI card (Swiss-grid architectural hairline cell) ─────────── */
+/* ── KPI card (Swiss-grid elevated surface) ────────────────────── */
 export function KpiCard({
   label,
   value,
@@ -86,17 +94,17 @@ export function KpiCard({
     <div
       data-testid={`kpi-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
       className={cn(
-        "bg-white rounded-2xl border-0 p-4 sm:p-5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]",
+        "bg-white rounded-2xl border-0 p-4 sm:p-5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)] transition-colors duration-150",
         className,
       )}
     >
-      <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
+      <p className="font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#868686]">
         {label}
       </p>
-      <p className="font-mono mt-2 text-2xl font-normal tracking-[-0.02em] tabular-nums text-[#191919] sm:text-[26px]">
+      <p className="font-mono mt-2.5 text-2xl font-medium tracking-[-0.03em] tabular-nums text-[#191919] sm:text-[28px] sm:leading-none">
         {value}
       </p>
-      {sub && <p className="mt-1.5 text-xs leading-relaxed text-[#575757]">{sub}</p>}
+      {sub && <p className="mt-2 text-xs leading-relaxed text-[#575757]">{sub}</p>}
     </div>
   );
 }
@@ -117,18 +125,18 @@ export function SectionHead({
 }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.09] pb-5">
-      <div>
+      <div className="min-w-0">
         {kicker && (
-          <p className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[#868686]">
+          <p className="mb-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#868686]">
             {kicker}
           </p>
         )}
-        <h2 className="font-display text-[26px] font-normal leading-[1.15] tracking-[-0.025em] text-[#191919] sm:text-[28px]">
+        <h2 className="font-display text-[26px] font-normal leading-[1.14] tracking-[-0.03em] text-[#191919] sm:text-[30px]">
           {title}
           {accent && <span className="text-[#868686]"> {accent}</span>}
         </h2>
         {subtitle && (
-          <p className="mt-1.5 max-w-[68ch] text-[13.5px] leading-relaxed text-[#575757]">
+          <p className="mt-2 max-w-[68ch] text-[13.5px] leading-relaxed text-[#575757]">
             {subtitle}
           </p>
         )}
@@ -153,7 +161,7 @@ export function CriteriaChips({ criteria }: { criteria: Criterion[] }) {
           key={c.id}
           title={`${c.name}: ${c.value} (${c.state})`}
           className={cn(
-            "inline-flex h-[22px] items-center rounded border px-1.5 font-mono text-[11px] font-medium",
+            "inline-flex h-[22px] items-center rounded-md border px-1.5 font-mono text-[11px] font-medium transition-colors",
             c.state === "pass" && "border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]",
             c.state === "fail" && "border-[#8C2323]/24 bg-[#FBF2F2] text-[#8C2323]",
             c.state === "pending" && "border-black/[0.09] bg-[#F5F5F5] text-[#6E6E6E]",
@@ -179,10 +187,10 @@ export function SplitBar({ compact }: { compact?: boolean }) {
   ];
   return (
     <div>
-      <div className={cn("relative", !compact && "pt-6")}>
+      <div className={cn("relative", !compact && "pt-7")}>
         <div
           className={cn(
-            "flex w-full overflow-hidden rounded-[3px] border border-black/[0.09] bg-[#F5F5F5]",
+            "flex w-full overflow-hidden rounded-full border border-black/[0.09] bg-[#F5F5F5]",
             compact ? "h-2" : "h-3",
           )}
         >
@@ -192,21 +200,21 @@ export function SplitBar({ compact }: { compact?: boolean }) {
         </div>
         {!compact && (
           <div className="pointer-events-none absolute bottom-[-3px] left-[80%] top-0 w-px bg-[#191919]">
-            <span className="absolute right-1.5 top-0 whitespace-nowrap rounded border border-black/[0.16] bg-[#F5F5F5] px-1.5 py-0.5 font-mono text-[11px] leading-none text-[#575757]">
+            <span className="absolute right-1.5 top-0 whitespace-nowrap rounded-full border border-black/[0.14] bg-[#F5F5F5] px-2 py-0.5 font-mono text-[10.5px] font-medium leading-none text-[#575757]">
               20% CEILING · ERR 7005
             </span>
           </div>
         )}
       </div>
       {!compact && (
-        <div className="mt-3.5 grid grid-cols-3 gap-2.5">
+        <div className="mt-4 grid grid-cols-3 gap-2.5">
           {segs.map((s) => (
-            <div key={s.who} className="min-w-0 rounded-lg border border-black/[0.09] bg-[#FCFCFC] px-3 py-2.5">
+            <div key={s.who} className="min-w-0 rounded-xl border border-black/[0.08] bg-[#FCFCFC] px-3.5 py-2.5">
               <div className="flex items-center gap-1.5">
-                <i className={cn("h-2 w-2 shrink-0 rounded-[2px]", s.cls)} />
+                <i className={cn("h-2 w-2 shrink-0 rounded-full", s.cls)} />
                 <span className="truncate text-xs text-[#575757]">{s.who}</span>
               </div>
-              <p className="mt-1 font-mono text-sm font-medium text-[#191919]">{s.label}</p>
+              <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#191919]">{s.label}</p>
             </div>
           ))}
         </div>
@@ -215,8 +223,18 @@ export function SplitBar({ compact }: { compact?: boolean }) {
   );
 }
 
-/* ── Copy-to-clipboard chip ────────────────────────────────────── */
-export function CopyChip({ text, label }: { text: string; label?: string }) {
+/* ── Copy-to-clipboard chip with instant confirmation ──────────── */
+export function CopyChip({
+  text,
+  displayText,
+  label,
+  className,
+}: {
+  text: string;
+  displayText?: string;
+  label?: string;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -230,10 +248,15 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       }}
-      className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-black/[0.11] bg-[#F5F5F5] px-2.5 py-1 font-mono text-[11.5px] text-[#404040] transition-colors hover:border-black/25 hover:text-[#191919]"
+      className={cn(
+        "group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-black/[0.11] bg-[#F5F5F5] px-2.5 py-1 font-mono text-[11.5px] text-[#404040] transition-[border-color,color,background-color,transform] duration-150 hover:border-black/25 hover:text-[#191919] active:scale-[0.98]",
+        copied && "border-[#1F5138]/30 bg-[#F1F6F3] text-[#1F5138]",
+        className,
+      )}
       aria-label={label ?? `Copy ${text}`}
+      title={copied ? "Copied to clipboard" : `Copy ${text}`}
     >
-      <span className="min-w-0 truncate">{text}</span>
+      <span className="min-w-0 truncate">{copied ? "Copied" : (displayText ?? text)}</span>
       {copied ? (
         <Check className="h-3 w-3 shrink-0 text-[#1F5138]" />
       ) : (
@@ -246,11 +269,21 @@ export function CopyChip({ text, label }: { text: string; label?: string }) {
 /* ── Stat row for bot cards ────────────────────────────────────── */
 export function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-black/[0.09] bg-[#FCFCFC] px-3 py-2">
-      <p className="truncate font-mono text-sm font-medium tabular-nums text-[#191919]">
+    <div className="rounded-xl border border-black/[0.08] bg-[#FCFCFC] px-3.5 py-2.5">
+      <p className="truncate font-mono text-sm font-semibold tabular-nums text-[#191919]">
         {value}
       </p>
-      <p className="mt-0.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">{label}</p>
+      <p className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.06em] text-[#868686]">{label}</p>
     </div>
+  );
+}
+
+/* ── Institutional loading skeleton block ──────────────────────── */
+export function SkeletonBlock({ className }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn("animate-pulse rounded-xl bg-[#EFEFEF]", className)}
+    />
   );
 }

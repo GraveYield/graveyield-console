@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Shell, type ViewId } from "@/components/gy/shell";
+import { NAV, Shell, type ViewId } from "@/components/gy/shell";
 import { Overview } from "@/components/gy/overview";
 import { Graveyard } from "@/components/gy/graveyard";
 import { Fleet } from "@/components/gy/fleet";
@@ -38,6 +38,29 @@ export default function GraveYieldConsole() {
   const [selectedAddr, setSelectedAddr] = useState<string | null>(null);
   const [events, setEvents] = useState<BotEvent[]>(INITIAL_EVENTS);
   const nextId = useRef(INITIAL_EVENTS.length + 1);
+
+  /* Keyboard shortcuts 1–6 for instant section switching (ignored in text inputs). */
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const match = NAV.find((item) => item.keyHint === e.key);
+      if (match) {
+        setView(match.id);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   /* Resolve client-relative timestamps (hydration-safe: values are
      stable within a render day; countdowns render post-mount only). */
@@ -242,8 +265,8 @@ export default function GraveYieldConsole() {
     void loadClaims(claimsWallet);
   }, [loadClaims, claimsWallet]);
 
-  /* Display derivation against the wall clock on every render — pure rule,
-     unit-tested in __tests__/claimsTransport.test.ts. */
+  /* Display derivation against the wall clock on every render — pure
+     rule, unit-tested in __tests__/claimsTransport.test.ts. */
   const claimsDisplay = resolveDisplayClaimsPayload(claimsTransport, claimsLastGood, Date.now());
   const claimsCachedAtUnixMs =
     claimsDisplay !== null && claimsDisplay.dataState === "cached" ? claimsLastGoodAtUnixMs : null;
@@ -278,9 +301,17 @@ export default function GraveYieldConsole() {
     };
   }, [display, transport]);
 
+  const navBadges = useMemo(() => {
+    const b: Partial<Record<ViewId, number | string>> = {};
+    if (graveyardPools.length > 0) b.graveyard = graveyardPools.length;
+    const alertCount = fleetDisplay?.fleet?.alerts.length ?? 0;
+    if (alertCount > 0) b.fleet = alertCount;
+    return b;
+  }, [graveyardPools.length, fleetDisplay?.fleet?.alerts.length]);
+
   return (
-    <Shell active={view} onSelect={(v) => setView(v)}>
-      {view === "overview" && <Overview pools={pools} events={events} />}
+    <Shell active={view} onSelect={(v) => setView(v)} badges={navBadges}>
+      {view === "overview" && <Overview pools={pools} events={events} onNavigate={setView} />}
       {view === "graveyard" && (
         <Graveyard
           pools={graveyardPools}
