@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import { useTheme } from "next-themes";
 import type { WalletName } from "@solana/wallet-adapter-base";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
@@ -21,6 +22,8 @@ import {
   Eye,
   LogOut,
   Menu,
+  Moon,
+  Sun,
   Wallet,
   X,
 } from "lucide-react";
@@ -86,6 +89,24 @@ function NavList({
         );
       })}
     </nav>
+  );
+}
+
+/* ── Dark / Light theme toggle (hydration-safe CSS icon swap) ──── */
+function ThemeToggle() {
+  const { resolvedTheme, setTheme } = useTheme();
+
+  return (
+    <button
+      type="button"
+      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      aria-label="Toggle dark and light theme"
+      title="Toggle dark / light theme"
+      className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] transition-colors hover:bg-[#F5F5F5]"
+    >
+      <Moon className="h-4 w-4 dark:hidden" strokeWidth={2.1} aria-hidden="true" />
+      <Sun className="hidden h-4 w-4 dark:block" strokeWidth={2.1} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -193,7 +214,7 @@ function WalletButton() {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-xl border border-black/[0.16] bg-white p-1.5"
+          className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-xl border border-black/[0.16] bg-white p-1.5 shadow-[0_1px_2px_rgba(25,25,25,0.04),0_8px_24px_-6px_rgba(25,25,25,0.08)]"
         >
           {connected && address ? (
             <div className="p-1">
@@ -303,7 +324,15 @@ export function BrandMark({ compact }: { compact?: boolean }) {
         width={512}
         height={478}
         priority
-        className="h-[22px] w-auto shrink-0"
+        className="h-[22px] w-auto shrink-0 dark:hidden"
+      />
+      <Image
+        src="/gy-mark-white.png"
+        alt="GraveYield mark"
+        width={512}
+        height={478}
+        priority
+        className="hidden h-[22px] w-auto shrink-0 dark:block"
       />
       {!compact && (
         <span className="flex items-center gap-2.5">
@@ -408,6 +437,7 @@ function TopBar({
           >
             MIXED DATA · LABELED PER VIEW
           </ToneBadge>
+          <ThemeToggle />
           <WalletButton />
         </div>
       </div>
