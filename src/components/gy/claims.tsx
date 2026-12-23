@@ -16,7 +16,7 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { CopyChip, EvidencePrismIcon, InvariantCoreIcon, KpiCard, MerkleProofIcon, MiniStat, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
+import { CopyChip, EvidencePrismIcon, FailClosedPanel, InvariantCoreIcon, KpiCard, MerkleProofIcon, MiniStat, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
 import type { ClaimsOnchain, ClaimsTransportPayload, WalletClaimViewPayload } from "@/lib/gy/claimsTransport";
 import { PROGRAM_IDS } from "@/lib/gy/data";
 import { fmtSol, fmtUtcClock, shortAddr } from "@/lib/gy/format";
@@ -111,201 +111,252 @@ export function Claims({
   const lookupWallet = walletQuery?.trim() ? walletQuery.trim() : null;
   const lookupIsConnected = lookupWallet !== null && lookupWallet === address;
 
+  const failDiagSource = transport ?? latestTransport;
+  const failBadge = loading
+    ? { tone: "muted" as const, label: "checking distribution…" }
+    : error === "unreachable"
+      ? { tone: "bad" as const, label: "claims transport unreachable" }
+      : error === "malformed"
+        ? { tone: "bad" as const, label: "transport payload rejected" }
+        : failDiagSource?.artifactState === "corrupt"
+          ? { tone: "bad" as const, label: "distribution corrupt" }
+          : { tone: "warn" as const, label: "distribution unavailable" };
+
   return (
-    <div className="animate-fade-up space-y-5">
+    <div className="animate-fade-up space-y-6">
       <SectionHead
         kicker="04 · MERKLE-VERIFIED LP CLAIMS"
         title="LP Claims."
         accent="Non-custodial, zero-fee redemption."
         subtitle="Verify inclusion in a sealed distribution snapshot, prepare a versioned claim transaction, and sign directly in your wallet."
         right={
-          <div className="flex items-center gap-2">
-            <ToneBadge tone="brand" dot>
-              sealed distribution · devnet
-            </ToneBadge>
-            <Button
-              variant="outline"
-              size="sm"
-              className="border-black/10 bg-[#F5F5F5] hover:bg-[#EFEFEF]"
-              onClick={onRefresh}
-              disabled={refreshing}
-            >
-              {refreshing ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
-              Refresh
-            </Button>
-          </div>
+          dist !== null ? (
+            <div className="flex items-center gap-2.5">
+              <ToneBadge tone="brand" dot>
+                sealed distribution · devnet
+              </ToneBadge>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRefresh}
+                disabled={refreshing}
+              >
+                {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                Refresh
+              </Button>
+            </div>
+          ) : undefined
         }
       />
 
-      {/* Data provenance banner — same four-state discipline as the Graveyard
-          and the Fleet: fresh / stale / cached / unavailable, never disguised. */}
-      <ClaimsBanner
-        transport={transport}
-        latestTransport={latestTransport}
-        cachedAtUnixMs={cachedAtUnixMs}
-        latestFailure={latestFailure}
-        loading={loading}
-        error={error}
-        refreshing={refreshing}
-      />
-
-      {/* ── Distribution facts (only where the underlying data exists) ── */}
-      {dist !== null ? (
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-          <KpiCard
-            label="Merkle root"
-            value={<span className="font-mono text-base">{`${dist.merkleRoot.slice(0, 8)}…${dist.merkleRoot.slice(-6)}`}</span>}
-            sub={
-              <span className="flex items-center gap-1">
-                <EvidencePrismIcon className="mr-1 h-3 w-3 text-[#1F5138]" />
-                integrity verified · canonical SDK
-              </span>
+      {dist === null ? (
+        <>
+          {/* Unified calm fail-closed card — replaces 6 repetitive unavailable boxes */}
+          <FailClosedPanel
+            icon={MerkleProofIcon}
+            badgeTone={failBadge.tone}
+            badgeLabel={failBadge.label}
+            title={
+              loading
+                ? "Checking distribution source & devnet settlement…"
+                : "No sealed distribution artifact is currently served"
             }
-            accent="emerald"
-          />
-          <KpiCard
-            label="Distribution"
-            value={epochLabel(transport)}
-            sub={`snapshot slot ${dist.snapshotSlot.toLocaleString()}`}
-            accent="cyan"
-          />
-          <KpiCard
-            label="Claimants"
-            value={dist.leafCount.toLocaleString()}
-            sub={`tree depth ${dist.treeDepth} · SHA-256 sorted-pair`}
-            accent="violet"
-          />
-          <KpiCard
-            label="Expiry"
-            value="never"
-            sub="non-expiring claim — live even under pause"
-            accent="amber"
-          />
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-          <KpiCard label="Merkle root" value="—" sub="snapshot unavailable" accent="emerald" />
-          <KpiCard label="Distribution" value="—" sub="snapshot unavailable" accent="cyan" />
-          <KpiCard label="Claimants" value="—" sub="snapshot unavailable" accent="violet" />
-          <KpiCard label="Expiry" value="never" sub="non-expiring claim model" accent="amber" />
-        </div>
-      )}
-
-      {/* ── Sealed distribution + on-chain settlement detail ──────────── */}
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <InvariantCoreIcon className="h-4 w-4 text-[#1F5138]" />
-              Sealed distribution
-              <ToneBadge tone={transport?.artifactState === "valid" ? "ok" : transport?.artifactState === "stale" ? "warn" : "muted"}>
-                {transport?.artifactState ?? "unavailable"}
-              </ToneBadge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {dist !== null ? (
+            description="Sealed snapshot metadata, Merkle proofs, and on-chain settlement balances are withheld fail-closed until a verified distribution artifact is configured."
+            refreshing={refreshing}
+            loading={loading}
+            onRefresh={onRefresh}
+            refreshAriaLabel="Manually refresh claims distribution"
+            diagnostics={
               <>
+                <p>
+                  <span className="text-[#66666D]">status: </span>
+                  {error === "unreachable"
+                    ? "The claims transport could not be reached — eligibility is unknown, never guessed."
+                    : error === "malformed"
+                      ? "The claims transport payload failed client-side re-validation (fail-closed)."
+                      : (failDiagSource?.reason ?? latestFailure ?? "No distribution source configured.")}
+                </p>
+                <p className="text-[#66666D]">
+                  Configure GY_CLAIMS_URL (HTTPS artifact store; recommended for serverless deploys) or GY_CLAIMS_PATH (snapshotter output volume; self-hosted), then use Refresh.
+                </p>
+              </>
+            }
+          />
+
+          {/* Compact immutable claim guarantee strip */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <KpiCard
+              label="Claim expiry"
+              value="Never"
+              sub="LP-holder bucket is unsweepable with no deadline"
+            />
+            <KpiCard
+              label="Protocol claim fee"
+              value="0%"
+              sub="Direct Merkle redemption — network gas only"
+            />
+            <KpiCard
+              label="Emergency pause"
+              value="Claims live"
+              sub="claim_lp_proceeds stays callable during vault pause"
+            />
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Data provenance banner — same four-state discipline as the Graveyard
+              and the Fleet: fresh / stale / cached / unavailable, never disguised. */}
+          <ClaimsBanner
+            transport={transport}
+            latestTransport={latestTransport}
+            cachedAtUnixMs={cachedAtUnixMs}
+            latestFailure={latestFailure}
+            loading={loading}
+            error={error}
+            refreshing={refreshing}
+          />
+
+          {/* ── Distribution facts ── */}
+          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+            <KpiCard
+              label="Merkle root"
+              value={<span className="font-mono text-[18px] sm:text-[20px]">{`${dist.merkleRoot.slice(0, 8)}…${dist.merkleRoot.slice(-6)}`}</span>}
+              sub={
+                <span className="flex items-center gap-1.5">
+                  <EvidencePrismIcon className="h-3.5 w-3.5 text-[#1F5138]" />
+                  integrity verified · canonical SDK
+                </span>
+              }
+            />
+            <KpiCard
+              label="Distribution"
+              value={epochLabel(transport)}
+              sub={`snapshot slot ${dist.snapshotSlot.toLocaleString()}`}
+            />
+            <KpiCard
+              label="Claimants"
+              value={dist.leafCount.toLocaleString()}
+              sub={`tree depth ${dist.treeDepth} · SHA-256 sorted-pair`}
+            />
+            <KpiCard
+              label="Expiry"
+              value="Never"
+              sub="non-expiring claim — live even under pause"
+            />
+          </div>
+
+          {/* ── Sealed distribution + on-chain settlement detail ──────────── */}
+          <div className="grid gap-5 xl:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2.5">
+                    <InvariantCoreIcon className="h-[18px] w-[18px] text-[#1F5138]" />
+                    Sealed distribution
+                  </span>
+                  <ToneBadge tone={transport?.artifactState === "valid" ? "ok" : transport?.artifactState === "stale" ? "warn" : "muted"}>
+                    {transport?.artifactState ?? "unavailable"}
+                  </ToneBadge>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
                 <FactRow label="Pool" value={<span className="font-mono">{shortAddr(dist.poolAddress, 8, 8)}</span>} />
                 <FactRow label="AMM program" value={<span className="font-mono">{shortAddr(dist.ammProgramId, 6, 6)}</span>} />
                 <FactRow label="LP mint" value={<span className="font-mono">{shortAddr(dist.lpMint, 6, 6)}</span>} />
                 <FactRow label="LP supply at snapshot" value={<span className="font-mono">{dist.lpTotalSupplyAtSnapshot}</span>} />
                 <FactRow
                   label="Reconciliation"
-                  value={<span className="font-mono text-[11px]">Σ {dist.reconciliation.entriesTotal} + sinks {dist.reconciliation.sinkExclusionsTotal} = {dist.reconciliation.enumeratedTotal}</span>}
+                  value={<span className="font-mono text-[12px]">Σ {dist.reconciliation.entriesTotal} + sinks {dist.reconciliation.sinkExclusionsTotal} = {dist.reconciliation.enumeratedTotal}</span>}
                 />
-                <p className="pt-1 text-[11px] leading-relaxed text-[#7A7A7A]">
+                <p className="pt-1 text-[12.5px] leading-relaxed text-[#525258]">
                   Sealed by grave-snapshotter, integrity re-derived through the canonical SDK Merkle tree before display.
                   Per-holder rows are not served — only the queried wallet&apos;s own row ever leaves the server.
                 </p>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                No verified distribution artifact is being served — the sealed snapshot facts are withheld (fail-closed).
-                Configure GY_CLAIMS_URL or GY_CLAIMS_PATH, then Refresh.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+              </CardContent>
+            </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <EvidencePrismIcon className="h-4 w-4 text-[#404040]" />
-              On-chain settlement
-              <ToneBadge tone={onchain?.poolRegistry.found ? "ok" : "muted"}>
-                {onchain === null ? "unavailable" : onchain.poolRegistry.found ? "PoolRegistry" : "no registry"}
-              </ToneBadge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {onchain !== null ? (
-              <>
-                {onchain.poolRegistry.found ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2.5">
+                    <EvidencePrismIcon className="h-[18px] w-[18px] text-[#3A3A40]" />
+                    On-chain settlement
+                  </span>
+                  <ToneBadge tone={onchain?.poolRegistry.found ? "ok" : "muted"}>
+                    {onchain === null ? "unavailable" : onchain.poolRegistry.found ? "PoolRegistry" : "no registry"}
+                  </ToneBadge>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {onchain !== null ? (
                   <>
-                    <FactRow label="Registry PDA" value={<span className="font-mono">{shortAddr(onchain.poolRegistry.pda, 6, 6)}</span>} />
-                    <FactRow label="Salvage reference" value={<span className="font-mono">{shortAddr(PROGRAM_IDS.graveVault, 6, 6)} · salvor {shortAddr(onchain.poolRegistry.salvor ?? "—", 4, 4)}</span>} />
-                    <FactRow
-                      label="On-chain root"
-                      value={
-                        <span className="flex items-center gap-1.5 font-mono">
-                          {`${(onchain.poolRegistry.merkleRoot ?? "").slice(0, 8)}…`}
-                          {match === true && <ToneBadge tone="ok">matches artifact</ToneBadge>}
-                          {match === false && <ToneBadge tone="bad">root mismatch</ToneBadge>}
-                        </span>
-                      }
-                    />
-                    <FactRow label="LP-holder bucket" value={<span className="font-mono">{fmtSol(BigInt(onchain.poolRegistry.lpHolderPoolTotalLamports ?? "0"))} SOL</span>} />
-                    <FactRow label="Claimed so far" value={<span className="font-mono">{fmtSol(BigInt(onchain.poolRegistry.lpHolderPoolClaimedLamports ?? "0"))} SOL</span>} />
-                    <FactRow
-                      label="Salvaged at"
-                      value={<span className="font-mono">{onchain.poolRegistry.salvagedAtTs !== null ? fmtUtcClock(new Date(onchain.poolRegistry.salvagedAtTs)) : `slot ${onchain.poolRegistry.salvagedAtSlot}`}</span>}
-                    />
+                    {onchain.poolRegistry.found ? (
+                      <>
+                        <FactRow label="Registry PDA" value={<span className="font-mono">{shortAddr(onchain.poolRegistry.pda, 6, 6)}</span>} />
+                        <FactRow label="Salvage reference" value={<span className="font-mono">{shortAddr(PROGRAM_IDS.graveVault, 6, 6)} · salvor {shortAddr(onchain.poolRegistry.salvor ?? "—", 4, 4)}</span>} />
+                        <FactRow
+                          label="On-chain root"
+                          value={
+                            <span className="flex items-center gap-1.5 font-mono">
+                              {`${(onchain.poolRegistry.merkleRoot ?? "").slice(0, 8)}…`}
+                              {match === true && <ToneBadge tone="ok">matches artifact</ToneBadge>}
+                              {match === false && <ToneBadge tone="bad">root mismatch</ToneBadge>}
+                            </span>
+                          }
+                        />
+                        <FactRow label="LP-holder bucket" value={<span className="font-mono">{fmtSol(BigInt(onchain.poolRegistry.lpHolderPoolTotalLamports ?? "0"))} SOL</span>} />
+                        <FactRow label="Claimed so far" value={<span className="font-mono">{fmtSol(BigInt(onchain.poolRegistry.lpHolderPoolClaimedLamports ?? "0"))} SOL</span>} />
+                        <FactRow
+                          label="Salvaged at"
+                          value={<span className="font-mono">{onchain.poolRegistry.salvagedAtTs !== null ? fmtUtcClock(new Date(onchain.poolRegistry.salvagedAtTs)) : `slot ${onchain.poolRegistry.salvagedAtSlot}`}</span>}
+                        />
+                      </>
+                    ) : (
+                      <p className="text-[14px] leading-relaxed text-[#525258]">
+                        No PoolRegistry exists on devnet for the artifact&apos;s pool — no salvage has settled on-chain yet.
+                        {onchain.poolRegistry.error ? ` (${onchain.poolRegistry.error})` : ""}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <MiniStat
+                        label="lp_holder_pool_vault"
+                        value={onchain.vaultLamports !== null ? `${fmtSol(BigInt(onchain.vaultLamports))} SOL` : "unavailable"}
+                      />
+                      <MiniStat
+                        label="Salvage receipt"
+                        value={onchain.salvageReceipt.found ? fmtSol(BigInt(onchain.salvageReceipt.lpHolderAmountLamports ?? "0")) + " SOL" : onchain.salvageReceipt.error ? "error" : "absent"}
+                      />
+                    </div>
                   </>
                 ) : (
-                  <p className="text-sm text-muted-foreground">
-                    No PoolRegistry exists on devnet for the artifact&apos;s pool — no salvage has settled on-chain yet.
-                    {onchain.poolRegistry.error ? ` (${onchain.poolRegistry.error})` : ""}
+                  <p className="text-[14px] leading-relaxed text-[#525258]">
+                    On-chain settlement facts ride only with a usable distribution artifact — without it the console does not
+                    know which settlement to read.
                   </p>
                 )}
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <MiniStat
-                    label="lp_holder_pool_vault"
-                    value={onchain.vaultLamports !== null ? `${fmtSol(BigInt(onchain.vaultLamports))} SOL` : "unavailable"}
-                  />
-                  <MiniStat
-                    label="Salvage receipt"
-                    value={onchain.salvageReceipt.found ? fmtSol(BigInt(onchain.salvageReceipt.lpHolderAmountLamports ?? "0")) + " SOL" : onchain.salvageReceipt.error ? "error" : "absent"}
-                  />
-                </div>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                On-chain settlement facts ride only with a usable distribution artifact — without it the console does not
-                know which settlement to read.
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
 
       {/* ── Wallet lookup ─────────────────────────────────────────────── */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Wallet className="h-4 w-4 text-[#1F5138]" />
+          <CardTitle className="flex items-center gap-2.5">
+            <Wallet className="h-[18px] w-[18px] text-[#1F5138]" />
             Check claim eligibility
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2.5 sm:flex-row">
             <div className="relative flex-1">
-              <ViewfinderReticleIcon className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
+              <ViewfinderReticleIcon className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#73737A]" />
               <Input
                 value={pasted}
                 onChange={(e) => setPasted(e.target.value)}
-                placeholder="Paste an LP-holder wallet address"
-                className="border-black/10 bg-[#F5F5F5] pl-8 font-mono text-xs placeholder:text-[#8A8A8A]"
+                placeholder="Paste an LP-holder wallet address and press Enter"
+                className="bg-[#F6F6F4] pl-10 font-mono text-[13px] placeholder:text-[#73737A]"
                 aria-label="Wallet address"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && pasted.trim()) onWalletQueryChange(pasted.trim());
@@ -315,22 +366,22 @@ export function Claims({
             {address !== null && (
               <Button
                 variant="outline"
-                className="border-[#1F5138]/25 bg-[#F1F6F3] font-semibold text-[#1F5138] hover:bg-[#E8F1EC]"
+                className="border-[#1F5138]/25 bg-[#F1F6F3] font-medium text-[#1F5138] hover:bg-[#E8F1EC]"
                 onClick={() => onWalletQueryChange(address)}
               >
-                <Wallet className="mr-2 h-4 w-4" />
+                <Wallet className="h-4 w-4" />
                 Use connected wallet
               </Button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5">
-            <Info className="h-3.5 w-3.5 shrink-0 text-[#404040]" />
-            <p className="text-[11.5px] text-[#6E6E6E]">
+          <div className="flex flex-wrap items-center gap-2.5 rounded-2xl bg-[#F6F6F4] px-4 py-3 dark:border dark:border-white/[0.06] dark:bg-[#1C1D21]">
+            <Info className="h-4 w-4 shrink-0 text-[#525258]" />
+            <p className="text-[13px] leading-relaxed text-[#525258]">
               Lookup shows only the queried wallet&apos;s own row — the distribution&apos;s other holders never leave the server.
               {lookupWallet !== null && (
                 <>
-                  {" "}Querying <span className="font-mono text-[#4A4A4A]">{shortAddr(lookupWallet, 6, 6)}</span>
+                  {" "}Querying <span className="font-mono font-medium text-[#121214]">{shortAddr(lookupWallet, 6, 6)}</span>
                   {lookupIsConnected ? " (connected wallet)" : ""}
                 </>
               )}
@@ -359,9 +410,9 @@ function epochLabel(transport: ClaimsTransportPayload | null): string {
 
 function FactRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] pb-1.5 last:border-0 last:pb-0">
-      <span className="text-[11px] uppercase tracking-wider text-[#7A7A7A]">{label}</span>
-      <span className="text-right text-[12.5px] text-[#191919]">{value}</span>
+    <div className="flex items-center justify-between gap-3 border-b border-black/[0.06] pb-2 last:border-0 last:pb-0">
+      <span className="font-mono text-[11.5px] uppercase tracking-[0.06em] text-[#66666D]">{label}</span>
+      <span className="text-right text-[13.5px] text-[#121214]">{value}</span>
     </div>
   );
 }

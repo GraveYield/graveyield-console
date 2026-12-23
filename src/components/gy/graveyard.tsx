@@ -33,7 +33,7 @@ import {
   Search,
   Timer,
 } from "lucide-react";
-import { CriteriaChips, SectionHead, ToneBadge, CopyChip, criterionTone, useNow,
+import { CriteriaChips, FailClosedPanel, SectionHead, ToneBadge, CopyChip, criterionTone, useNow,
   EvidencePrismIcon,
   LifecycleArcIcon,
   SalvageExtractIcon,
@@ -132,24 +132,37 @@ export function Graveyard({
   const cycle = (key: SortKey) => setSortKey(key);
 
   const searchBox = (
-    <div className="relative w-full sm:w-64">
-      <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
+    <div className="relative w-full sm:w-72">
+      <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#73737A]" />
       <Input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search symbol or pool address"
-        className="border-black/10 bg-[#F5F5F5] pl-8 font-mono text-xs placeholder:text-[#8A8A8A]"
+        className="bg-white pl-10 font-mono text-[13px] placeholder:text-[#73737A]"
         aria-label="Search pools"
       />
     </div>
   );
 
   /* Fail-closed, no-fabrication: without a contract-clean artifact there is
-     no pool data at all — the view renders the transport's honest state and
-     a fix-it hint instead of a table. */
+     no pool data at all — render one calm unified status card with collapsible
+     operator diagnostics instead of duplicating the error message twice. */
   if (!snapshot) {
+    const diagSource = transport ?? latestTransport;
+    const badge = transportLoading
+      ? { tone: "muted" as const, label: "checking snapshot…" }
+      : transportError === "unreachable"
+        ? { tone: "bad" as const, label: "snapshot transport unreachable" }
+        : transportError === "malformed"
+          ? { tone: "bad" as const, label: "transport payload rejected" }
+          : diagSource === null
+            ? { tone: "muted" as const, label: "checking snapshot…" }
+            : diagSource.artifactState === "corrupt"
+              ? { tone: "bad" as const, label: "snapshot corrupt" }
+              : { tone: "warn" as const, label: "snapshot unavailable" };
+
     return (
-      <div className="animate-fade-up space-y-5">
+      <div className="animate-fade-up space-y-6">
         <SectionHead
           kicker="02 · DERELICT POOL EXPLORER"
           title="Graveyard."
@@ -157,42 +170,59 @@ export function Graveyard({
           subtitle="Every pool requires an observed C1–C6 pass before salvage eligibility. Click any row to inspect criteria, reserves, and lifecycle state."
           right={searchBox}
         />
-        <TransportBanner
-          transport={transport}
-          latestTransport={latestTransport}
-          cachedAtUnixMs={cachedAtUnixMs}
-          latestFailure={latestFailure}
-          loading={transportLoading}
-          error={transportError}
+        <FailClosedPanel
+          icon={TombstoneIcon}
+          badgeTone={badge.tone}
+          badgeLabel={badge.label}
+          title={
+            transportLoading
+              ? "Checking indexer snapshot artifact…"
+              : "No snapshot artifact is currently served"
+          }
+          description="Pool data is withheld fail-closed rather than substituted with fixtures. Once a signed indexer snapshot is reachable, refresh manually to load observed Raydium V4 pools."
           refreshing={refreshing}
+          loading={transportLoading}
           onRefresh={onRefresh}
+          refreshAriaLabel="Manually refresh snapshot"
+          diagnostics={
+            <>
+              <p>
+                <span className="text-[#66666D]">status: </span>
+                {transportError === "unreachable"
+                  ? "The console could not reach /api/gy/snapshot."
+                  : transportError === "malformed"
+                    ? "The transport payload failed client-side re-validation (fail-closed)."
+                    : (diagSource?.reason ?? latestFailure ?? "No artifact available.")}
+              </p>
+              {diagSource && (
+                <p>
+                  <span className="text-[#66666D]">checked: </span>
+                  {fmtUtcClock(new Date(diagSource.checkedAtUnixMs))} UTC ·{" "}
+                  <span className="text-[#66666D]">source: </span>
+                  {diagSource.source.kind === "none"
+                    ? "none configured"
+                    : `${diagSource.source.kind}${diagSource.source.uri ? ` (${diagSource.source.uri})` : ""}`}
+                </p>
+              )}
+              <p className="text-[#66666D]">
+                Configure GY_SNAPSHOT_URL (HTTPS artifact store, serverless) or GY_SNAPSHOT_PATH (indexer output volume, self-hosted). See docs/snapshot-transport.md, then use Refresh (manual — no auto-polling).
+              </p>
+            </>
+          }
         />
-        <Card className="px-6 py-12 text-center">
-          <span className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5] text-[#575757]">
-            <TombstoneIcon className="h-6 w-6" strokeWidth={2.2} />
-          </span>
-          <p className="text-sm font-medium text-[#191919]">
-            No snapshot artifact is being served — pool data is withheld (fail-closed).
-          </p>
-          <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-[#7A7A7A]">
-            Configure one artifact source — GY_SNAPSHOT_URL (HTTPS artifact store, serverless) or
-            GY_SNAPSHOT_PATH (indexer output volume, self-hosted). See docs/snapshot-transport.md,
-            then use Refresh.
-          </p>
-        </Card>
       </div>
     );
   }
 
   return (
-    <div className="animate-fade-up space-y-5">
+    <div className="animate-fade-up space-y-6">
       <SectionHead
-          kicker="02 · DERELICT POOL EXPLORER"
-          title="Graveyard."
-          accent="Six criteria, evaluated fail-closed."
-          subtitle="Every pool requires an observed C1–C6 pass before salvage eligibility. Click any row to inspect criteria, reserves, and lifecycle state."
-          right={searchBox}
-        />
+        kicker="02 · DERELICT POOL EXPLORER"
+        title="Graveyard."
+        accent="Six criteria, evaluated fail-closed."
+        subtitle="Every pool requires an observed C1–C6 pass before salvage eligibility. Click any row to inspect criteria, reserves, and lifecycle state."
+        right={searchBox}
+      />
 
       {/* Data provenance banner — REAL snapshot data, four artifact states
           plus the P4.2 cached holding state, freshness re-evaluated against
@@ -220,17 +250,17 @@ export function Graveyard({
               aria-selected={active}
               onClick={() => setFilter(f.id)}
               className={cn(
-                "inline-flex h-[32px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98]",
+                "inline-flex h-[36px] items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98]",
                 active
-                  ? "border-[#191919] bg-[#191919] text-white"
-                  : "border-black/[0.09] bg-white text-[#575757] hover:border-black/25 hover:text-[#191919]",
+                  ? "border-[#121214] bg-[#121214] text-white"
+                  : "border-black/[0.09] bg-white text-[#525258] hover:border-black/25 hover:text-[#121214]",
               )}
             >
               <span>{f.label}</span>
               <span
                 className={cn(
-                  "font-mono text-[10.5px] tabular-nums",
-                  active ? "opacity-75" : "text-[#868686]",
+                  "font-mono text-[11.5px] tabular-nums",
+                  active ? "opacity-75" : "text-[#66666D]",
                 )}
               >
                 {count}
@@ -238,7 +268,7 @@ export function Graveyard({
             </button>
           );
         })}
-        <span className="ml-auto font-mono text-[11px] text-[#7A7A7A]">
+        <span className="ml-auto font-mono text-[12px] text-[#66666D]">
           {rows.length} pool{rows.length === 1 ? "" : "s"}
         </span>
       </div>
@@ -246,13 +276,13 @@ export function Graveyard({
       {/* Desktop table */}
       <Card className="hidden overflow-hidden md:block">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left text-sm">
+          <table className="w-full min-w-[860px] text-left text-[14px]">
             <thead>
-              <tr className="border-b border-black/[0.09] bg-[#FCFCFC] font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
-                <th className="px-4 py-3 font-medium">Pool</th>
-                <th className="px-4 py-3 font-medium">State</th>
-                <th className="px-4 py-3 font-medium">C1–C6</th>
-                <th className="px-4 py-3 text-right font-medium">
+              <tr className="border-b border-black/[0.07] bg-[#F6F6F4] font-mono text-[11.5px] uppercase tracking-[0.07em] text-[#66666D]">
+                <th className="px-5 py-3.5 font-medium">Pool</th>
+                <th className="px-5 py-3.5 font-medium">State</th>
+                <th className="px-5 py-3.5 font-medium">C1–C6</th>
+                <th className="px-5 py-3.5 text-right font-medium">
                   <button
                     className={cn("inline-flex items-center gap-1 transition-colors hover:text-[#191919]", sortKey === "tvl" && "font-semibold text-[#191919]")}
                     onClick={() => cycle("tvl")}

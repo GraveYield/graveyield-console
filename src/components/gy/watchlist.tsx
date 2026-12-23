@@ -31,7 +31,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { CopyChip, FaultBeaconIcon, SectionHead, SkeletonBlock, ToneBadge, type Tone } from "./widgets";
+import { CopyChip, FailClosedPanel, FaultBeaconIcon, SectionHead, SkeletonBlock, ToneBadge, ViewfinderReticleIcon, type Tone } from "./widgets";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -84,9 +84,9 @@ function shortAddr(a: string): string {
 
 function FactRow({ label, value, mono = true }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1">
-      <span className="text-[11px] uppercase tracking-wide text-[#7A7A7A]">{label}</span>
-      <span className={cn("text-right text-xs text-[#4A4A4A]", mono && "font-mono tabular-nums")}>{value}</span>
+    <div className="flex items-baseline justify-between gap-3 py-1.5">
+      <span className="font-mono text-[11.5px] uppercase tracking-[0.06em] text-[#66666D]">{label}</span>
+      <span className={cn("text-right text-[13px] text-[#3A3A40]", mono && "font-mono tabular-nums")}>{value}</span>
     </div>
   );
 }
@@ -110,7 +110,7 @@ function WalletCard({
         w.displayState === "claimed" && "border border-[#8C2323]/30 bg-[#FBF2F2]",
       )}
     >
-      <CardContent className="space-y-3 p-5">
+      <CardContent className="space-y-3.5 p-6">
         <div className="flex flex-wrap items-center gap-2">
           <ToneBadge tone={meta.tone} dot>
             {meta.label}
@@ -121,9 +121,9 @@ function WalletCard({
           {w.disagreement && <ToneBadge tone="warn">provider disagreement</ToneBadge>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CopyChip text={w.wallet} className="text-xs font-medium text-[#191919]" />
+          <CopyChip text={w.wallet} className="text-[12.5px] font-medium text-[#121214]" />
           {/* §14.2: the explicit "as of" stamp — never silently current. */}
-          <span className="font-mono text-[11px] text-[#7A7A7A]">
+          <span className="font-mono text-[12px] text-[#66666D]">
             as of {w.asOf === "" ? "—" : new Date(w.asOf).toISOString().replace("T", " ").slice(0, 19) + "Z"}
           </span>
         </div>
@@ -131,24 +131,24 @@ function WalletCard({
         {/* §14.3: the degraded-reconciliation banner — NEXT TO the fully-styled
             claim, never instead of it. */}
         {w.degradedReconciliation !== null && (
-          <div className="flex items-start gap-2 rounded-xl border border-[#7A5210]/25 bg-[#FAF6EE] p-3 text-xs text-[#7A5210]">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <div className="flex items-start gap-2.5 rounded-2xl border border-[#7A5210]/25 bg-[#FAF6EE] p-3.5 text-[13px] text-[#7A5210]">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>{w.degradedReconciliation}</span>
           </div>
         )}
 
-        <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid gap-3.5 lg:grid-cols-2">
           {/* Dimension 1 — claim evidence (§14.2), with the ClaimRecord's OWN
               fields rendered PROMINENTLY on claimed rows (§14.1 item 3 —
               finding-3 remediation): slot, timestamp, amount. The governing
               context slot is context, never a substitute for this evidence. */}
           <div
             className={cn(
-              "rounded-xl border p-3.5",
-              w.displayState === "claimed" ? "border-[#8C2323]/30 bg-[#FBF2F2]" : "border-black/[0.08] bg-[#F7F7F7]",
+              "rounded-2xl border p-4",
+              w.displayState === "claimed" ? "border-[#8C2323]/30 bg-[#FBF2F2]" : "border-black/[0.07] bg-[#F6F6F4]",
             )}
           >
-            <div className="mb-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-[#6E6E6E]">
+            <div className="mb-2 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-[#525258]">
               claim evidence (dimension 1) — {w.claimEvidence ?? "—"}
             </div>
             <FactRow label="claim record PDA" value={claimEvidence?.claimRecordPda ?? "—"} />
@@ -174,15 +174,15 @@ function WalletCard({
             <FactRow label="evidence class" value={claimEvidence?.evidenceClass ?? "—"} />
             <FactRow label="governing context slot" value={w.governingContextSlot ?? "—"} />
             {claimEvidence?.recordAnomaly && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-[#7A5210]">
+              <p className="mt-2 text-[12px] leading-relaxed text-[#7A5210]">
                 record anomaly: {claimEvidence.recordAnomalyDetail ?? "flagged"}
               </p>
             )}
           </div>
           {/* Dimension 2 — artifact reconciliation (§14.2): state, reason, and
               the digest / pointer tag / D5-gate triple. */}
-          <div className="rounded-xl border border-black/[0.08] bg-[#F7F7F7] p-3.5">
-            <div className="mb-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-[#6E6E6E]">
+          <div className="rounded-2xl border border-black/[0.07] bg-[#F6F6F4] p-4">
+            <div className="mb-2 font-mono text-[11.5px] font-semibold uppercase tracking-wide text-[#525258]">
               artifact reconciliation (dimension 2)
             </div>
             <FactRow label="state" value={w.artifactReconciliation ?? "—"} />
@@ -200,7 +200,7 @@ function WalletCard({
           </div>
         </div>
         {w.reasonDetail !== null && (
-          <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">{w.reasonDetail}</p>
+          <p className="text-[12.5px] leading-relaxed text-[#525258]">{w.reasonDetail}</p>
         )}
       </CardContent>
     </Card>
@@ -257,64 +257,89 @@ export function Watchlist() {
       ? (display?.wallets.find((w) => w.wallet === lookupTrim) ?? null)
       : undefined; // undefined = nothing typed; null = typed but absent
 
+  const showTopRefresh = loadedOnce && error === null && unavailableReason === null && snapshot !== null;
+
   return (
-    <div className="animate-fade-up space-y-5">
+    <div className="animate-fade-up space-y-6">
       <SectionHead
         kicker="05 · D6 NO-CLAIM MONITORING"
         title="Salvor Watchlist."
         accent="Governance & compliance telemetry."
         subtitle="Read-only Salvor LP-holder no-claim monitoring (D6). Claim preparation is disabled Console-side for governed wallets — this is a monitoring view, not a claim surface."
         right={
-          <Button onClick={() => void load()} disabled={refreshing} size="sm" variant="outline">
-            <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
-            Refresh
-          </Button>
+          showTopRefresh ? (
+            <Button onClick={() => void load()} disabled={refreshing} size="sm" variant="outline">
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
+              Refresh
+            </Button>
+          ) : undefined
         }
       />
 
       {/* §16.2 row 9 copy contract: suppression is NEVER prevention. */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-black/10 bg-[#F5F5F5] p-3.5 text-xs leading-relaxed text-[#191919]">
-        <FaultBeaconIcon className="mt-0.5 size-4 shrink-0 text-[#575757]" aria-hidden />
+      <div className="flex items-start gap-3 rounded-2xl border border-black/[0.08] bg-white px-4 py-3.5 text-[13.5px] leading-relaxed text-[#3A3A40] shadow-[0_1px_4px_rgba(0,0,0,0.04)] dark:border-white/[0.08] dark:bg-[#151619] dark:text-[#D4D4D8]">
+        <FaultBeaconIcon className="mt-0.5 size-4 shrink-0 text-[#525258]" aria-hidden />
         <span>{WATCHLIST_SUPPRESSION_COPY}</span>
       </div>
 
       {!loadedOnce && (
-        <div className="space-y-3" aria-label="Loading watchlist">
-          <SkeletonBlock className="h-32 w-full rounded-2xl" />
-          <SkeletonBlock className="h-24 w-full rounded-2xl" />
+        <div className="space-y-4" aria-label="Loading watchlist">
+          <SkeletonBlock className="h-36 w-full rounded-[22px]" />
+          <SkeletonBlock className="h-28 w-full rounded-[22px]" />
         </div>
       )}
 
       {loadedOnce && error === "unreachable" && (
-        <Card>
-          <CardContent className="p-5 text-sm text-[#7A5210]">
-            The console could not reach /api/gy/d6/watchlist
-            {snapshot !== null && " — the last loaded data remains on screen, labeled with its own as-of stamps (cached, not current)"}.
-          </CardContent>
-        </Card>
+        <FailClosedPanel
+          icon={ViewfinderReticleIcon}
+          badgeTone="bad"
+          badgeLabel="watchlist unreachable"
+          title="Could not reach the D6 watchlist endpoint"
+          description={
+            snapshot !== null
+              ? "The console could not reach /api/gy/d6/watchlist — the last loaded data remains on screen, labeled with its own as-of stamps (cached, not current)."
+              : "The console could not reach /api/gy/d6/watchlist. Monitoring states are withheld fail-closed."
+          }
+          refreshing={refreshing}
+          onRefresh={() => void load()}
+          refreshAriaLabel="Retry watchlist lookup"
+        />
       )}
       {loadedOnce && error === "malformed" && (
-        <Card>
-          <CardContent className="p-5 text-sm text-[#7A5210]">
-            The watchlist response failed validation (fail-closed) — nothing is rendered as data.
-          </CardContent>
-        </Card>
+        <FailClosedPanel
+          icon={ViewfinderReticleIcon}
+          badgeTone="bad"
+          badgeLabel="payload rejected"
+          title="Watchlist response failed validation"
+          description="The watchlist response failed client-side validation (fail-closed) — nothing is rendered as data."
+          refreshing={refreshing}
+          onRefresh={() => void load()}
+          refreshAriaLabel="Retry watchlist lookup"
+        />
       )}
       {loadedOnce && error === null && unavailableReason !== null && (
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm">
-            <ToneBadge tone="warn" dot>
-              watchlist unavailable
-            </ToneBadge>
-            <p className="text-[#6E6E6E]">{unavailableReason}</p>
-          </CardContent>
-        </Card>
+        <FailClosedPanel
+          icon={ViewfinderReticleIcon}
+          badgeTone="warn"
+          badgeLabel="watchlist unavailable"
+          title="No D6 monitoring store is currently configured"
+          description="No monitoring results or alert history can be served until a D6 PostgreSQL store is connected — fail-closed, nothing is invented."
+          refreshing={refreshing}
+          onRefresh={() => void load()}
+          refreshAriaLabel="Refresh watchlist"
+          diagnostics={
+            <p>
+              <span className="text-[#66666D]">reason: </span>
+              {unavailableReason}
+            </p>
+          }
+        />
       )}
       {loadedOnce && error === null && unavailableReason === null && snapshot !== null && display !== null && (
         <>
           {display.status === "empty" && (
             <Card>
-              <CardContent className="p-5 text-sm text-[#6E6E6E]">
+              <CardContent className="p-6 text-[14px] leading-relaxed text-[#525258]">
                 No monitoring results yet — the D6 store is reachable but no run has recorded classifications or
                 alerts. Nothing is invented here: states appear after the first monitoring run persists them.
               </CardContent>
@@ -401,17 +426,20 @@ export function Watchlist() {
       {/* Wallet lookup — scope-honest (§8.6 Case C). */}
       <Card>
         <CardHeader>
-          <CardTitle>Wallet lookup</CardTitle>
+          <CardTitle className="flex items-center gap-2.5">
+            <ViewfinderReticleIcon className="h-[18px] w-[18px] text-[#3A3A40]" />
+            Wallet lookup
+          </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2.5">
+        <CardContent className="space-y-3">
           <Input
             value={lookup}
             onChange={(e) => setLookup(e.target.value)}
             placeholder="Paste a wallet address to check its watchlist row"
-            className="font-mono text-xs"
+            className="bg-[#F6F6F4] font-mono text-[13px]"
           />
           {lookupRow === null && (
-            <p className="text-xs leading-relaxed text-[#6E6E6E]">
+            <p className="text-[13px] leading-relaxed text-[#525258]">
               <ToneBadge tone="muted" dot>
                 {STATE_META["not-yet-indexed"]!.label}
               </ToneBadge>{" "}
@@ -421,7 +449,7 @@ export function Watchlist() {
             </p>
           )}
           {lookupRow !== null && lookupRow !== undefined && (
-            <div className="text-xs text-[#6E6E6E]">
+            <div className="text-[13px] text-[#525258]">
               Matching watchlist row is shown above ({shortAddr(lookupRow.wallet)})
             </div>
           )}

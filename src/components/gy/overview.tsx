@@ -8,20 +8,20 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CopyChip, KpiCard, MerkleProofIcon, MiniStat, ProtocolPulseIcon, SkeletonBlock, SplitBar, SplitLedgerIcon, ToneBadge, VaultChamberIcon } from "./widgets";
+import { CopyChip, KpiCard, MerkleProofIcon, ProtocolPulseIcon, SectionHead, SplitBar, SplitLedgerIcon, ToneBadge, VaultChamberIcon } from "./widgets";
 import type { ViewId } from "./shell";
-import { CONFIG, PROGRAM_IDS } from "@/lib/gy/data";
+import { PROGRAM_IDS } from "@/lib/gy/data";
 import { fetchProtocolPulse, type ProtocolPulse } from "@/lib/gy/protocolLive";
 import type { BotEvent, Pool } from "@/lib/gy/types";
 import { fmtSol, fmtUtcClock, shortAddr } from "@/lib/gy/format";
 import { cn } from "@/lib/utils";
 
 const KIND_STYLE: Record<BotEvent["kind"], string> = {
-  discovery: "border-black/[0.08] bg-[#F5F5F5] text-[#404040]",
-  evaluation: "border-black/[0.08] bg-[#F5F5F5] text-[#404040]",
+  discovery: "border-black/[0.08] bg-[#EFEFEC] text-[#3A3A40]",
+  evaluation: "border-black/[0.08] bg-[#EFEFEC] text-[#3A3A40]",
   attestation: "border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]",
   lifecycle: "border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]",
-  economics: "border-black/[0.08] bg-[#F5F5F5] text-[#404040]",
+  economics: "border-black/[0.08] bg-[#EFEFEC] text-[#3A3A40]",
   settlement: "border-[#1F5138]/22 bg-[#F1F6F3] text-[#1F5138]",
   guard: "border-[#7A5210]/24 bg-[#FAF6EE] text-[#7A5210]",
   alert: "border-[#7A5210]/24 bg-[#FAF6EE] text-[#7A5210]",
@@ -64,232 +64,283 @@ export function Overview({
   const settledPool = settled[0];
   const receiptDemo = settledPool ? settledPool.quoteReserveLamports : 0n;
   const lpCut = (receiptDemo * 4000n) / 10000n;
+  const bothProgramsLive = Boolean(pulse?.scanner.executable && pulse?.vault.executable);
 
   return (
-    <div className="animate-fade-up space-y-6">
-      {/* Institutional two-tone view header */}
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.09] pb-5">
-        <div className="min-w-0">
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#868686]">
-            01 · Protocol Pulse
-          </p>
-          <h1 className="font-display mt-1.5 text-[26px] font-normal leading-[1.14] tracking-[-0.03em] text-[#191919] sm:text-[30px]">
-            Salvage Console. <span className="text-[#868686]">Solana Devnet (NS-3).</span>
-          </h1>
-          <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-[#575757]">
-            Live protocol telemetry and deterministic LP claim preparation for any derelict Solana liquidity pools.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ToneBadge tone="muted">SIMULATED FIXTURE KPIS</ToneBadge>
-          {onNavigate && (
+    <div className="animate-fade-up space-y-7">
+      {/* Authoritative editorial view header */}
+      <SectionHead
+        kicker="01 · PROTOCOL PULSE"
+        title="Salvage Console."
+        accent="Solana Devnet (NS-3)."
+        subtitle="Live protocol telemetry and deterministic LP claim preparation for derelict Solana liquidity pools."
+        right={
+          onNavigate ? (
             <Button
-              size="sm"
-              variant="outline"
+              variant="default"
               onClick={() => onNavigate("graveyard")}
-              className="gap-1.5"
+              className="gap-2"
             >
               Explore Graveyard
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-4 w-4" />
             </Button>
-          )}
-        </div>
-      </header>
+          ) : undefined
+        }
+      />
 
-      {/* Unified 4-cell Swiss-grid KPI bar */}
-      <section aria-label="Protocol KPIs">
-        <div className="grid grid-cols-2 overflow-hidden rounded-2xl bg-white shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)] lg:grid-cols-4">
+      {/* 4 distinct elevated floating KPI cards (labeled transparently as simulated fixture KPIs) */}
+      <section aria-label="Protocol KPIs" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-mono text-[11.5px] font-medium uppercase tracking-[0.08em] text-[#66666D]">
+            Watch-set summary
+          </p>
+          <ToneBadge tone="muted">SIMULATED FIXTURE KPIS</ToneBadge>
+        </div>
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <KpiCard
             label="Pools tracked"
             value={tracked.length}
             sub={`${waiting.length} waiting epochs · ${settled.length} settled`}
-            className="rounded-none shadow-none border-0 border-b border-r border-black/[0.07] hover:bg-[#FAFAFA] lg:border-b-0"
           />
           <KpiCard
             label="Salvageable now"
             value={certified.length + ready.length}
             sub={`${certified.length} cert live · ${ready.length} ready`}
-            className="rounded-none shadow-none border-0 border-b border-black/[0.07] hover:bg-[#FAFAFA] lg:border-b-0 lg:border-r"
           />
           <KpiCard
             label="Watch-set TVL"
             value={`${fmtSol(trackedTvl, 2)} SOL`}
             sub="quote reserves across tracked pools"
-            className="rounded-none shadow-none border-0 border-r border-black/[0.07] hover:bg-[#FAFAFA]"
           />
           <KpiCard
             label="Settled"
             value={settled.length}
             sub={settledPool ? `${settledPool.baseSymbol} · claims open` : "none yet"}
-            className="rounded-none shadow-none border-0 hover:bg-[#FAFAFA]"
           />
         </div>
       </section>
 
-      {/* Protocol pulse — LIVE read-only devnet state (P3-A Task 3.3). */}
-      <section>
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-2">
-                <ProtocolPulseIcon className="h-4 w-4 text-[#404040]" />
-                Protocol pulse — live (read-only devnet)
+      {/* Signature Dark Obsidian Live Protocol Pulse Centerpiece (real read-only devnet RPC) */}
+      <section aria-label="Live Protocol Pulse">
+        <div className="gy-obsidian overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-white/[0.025] px-6 py-4">
+            <div className="flex items-center gap-3">
+              <span
+                className={cn(
+                  "h-2.5 w-2.5 shrink-0 rounded-full",
+                  pulseError
+                    ? "bg-red-400"
+                    : pulse
+                      ? "bg-[#14F195] shadow-[0_0_12px_rgba(20,241,149,0.7)] animate-pulse-dot"
+                      : "bg-white/40 animate-pulse",
+                )}
+                aria-hidden="true"
+              />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-display text-[16px] font-medium tracking-[-0.015em] text-white">
+                  Protocol pulse — live devnet
+                </span>
+                <span className="font-mono text-[11.5px] uppercase tracking-[0.06em] text-white/45">
+                  read-only rpc
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11.5px] font-medium",
+                  pulseError
+                    ? "border-red-400/30 bg-red-400/15 text-red-300"
+                    : pulse
+                      ? "border-emerald-400/30 bg-emerald-400/12 text-emerald-300"
+                      : "border-white/15 bg-white/[0.06] text-white/70",
+                )}
+              >
+                {pulseLoading ? "checking…" : pulseError ? "unavailable" : pulse ? "live · verified" : "checking…"}
               </span>
-              <span className="flex items-center gap-2">
-                <ToneBadge tone={pulseError ? "bad" : pulse ? "ok" : "muted"} dot={!pulseLoading}>
-                  {pulseLoading ? "checking…" : pulseError ? "unavailable" : pulse ? "live" : "checking…"}
-                </ToneBadge>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 border-black/10 px-2.5 text-[11px] text-[#4A4A4A] hover:bg-[#F5F5F5]"
-                  onClick={refreshPulse}
-                  disabled={pulseLoading}
-                  aria-label="Re-check protocol pulse"
-                >
-                  <RefreshCw className={cn("h-3 w-3", pulseLoading && "animate-spin")} />
-                  <span className="hidden sm:inline">Refresh</span>
-                </Button>
-              </span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+              <button
+                type="button"
+                onClick={refreshPulse}
+                disabled={pulseLoading}
+                aria-label="Re-check protocol pulse"
+                className="inline-flex h-[34px] items-center gap-1.5 rounded-full border border-white/16 bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-white/90 transition-[background-color,border-color,transform] duration-150 hover:border-white/30 hover:bg-white/[0.12] active:scale-[0.98] disabled:opacity-45"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", pulseLoading && "animate-spin")} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="p-6">
             {pulseError ? (
-              <p className="rounded-xl border border-[#8C2323]/25 bg-[#FBF2F2] px-3.5 py-2.5 font-mono text-xs text-[#8C2323]">
+              <p className="rounded-2xl border border-red-400/30 bg-red-500/10 px-4 py-3 font-mono text-[13px] text-red-200">
                 unavailable — {pulseError}
               </p>
             ) : !pulse ? (
-              <div className="grid gap-3 sm:grid-cols-2" aria-label="Loading live protocol telemetry">
-                <SkeletonBlock className="h-[148px] w-full" />
-                <SkeletonBlock className="h-[148px] w-full" />
+              <div className="grid gap-4 sm:grid-cols-2" aria-label="Loading live protocol telemetry">
+                <div className="h-[192px] animate-pulse rounded-[18px] bg-white/[0.05]" />
+                <div className="h-[192px] animate-pulse rounded-[18px] bg-white/[0.05]" />
               </div>
             ) : (
-              <div className="space-y-3.5">
-                <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="space-y-4">
+                <div className="grid gap-4 lg:grid-cols-2">
                   {[pulse.scanner, pulse.vault].map((p) => {
                     const isScanner = p === pulse.scanner;
                     return (
                       <div
                         key={p.programId}
-                        className="space-y-2.5 rounded-xl border border-black/[0.08] bg-[#F7F7F7] p-4 font-mono text-xs"
+                        className="rounded-[18px] border border-white/[0.09] bg-[#151619] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.07] pb-2.5">
-                          <span className="font-sans text-[13px] font-semibold text-[#191919]">
-                            {isScanner ? "GraveScanner" : "GraveVault"}
-                          </span>
-                          <ToneBadge tone={p.executable === null ? "muted" : p.executable ? "ok" : "bad"}>
-                            {p.executable === null ? "lookup unavailable" : p.executable ? "deployed · executable" : "not executable"}
-                          </ToneBadge>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[#7A7A7A]">program</span>
-                          <CopyChip
-                            text={p.programId}
-                            displayText={shortAddr(p.programId, 6, 6)}
-                            className="h-6 px-2 py-0 text-[11px]"
-                          />
-                        </div>
-                        {p.config ? (
-                          <div className="space-y-1.5 pt-0.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[#7A7A7A]">authority</span>
-                              <span className="text-[#4A4A4A]">{shortAddr(p.config.authority, 4, 4)}</span>
-                            </div>
-                            {"inactivitySeconds" in p.config ? (
-                              <>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[#7A7A7A]">C1 window · C3 floor</span>
-                                  <span className="tabular-nums text-[#4A4A4A]">
-                                    {Number(BigInt(p.config.inactivitySeconds) / 86_400n)} d · {fmtSol(BigInt(p.config.minTvlLamports))} SOL
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[#7A7A7A]">paused · bump</span>
-                                  <span className="tabular-nums">
-                                    <span className={p.config.paused ? "text-[#7A5210]" : "text-[#1F5138]"}>
-                                      {String(p.config.paused)}
-                                    </span>
-                                    <span className="text-[#7A7A7A]"> · </span>
-                                    <span className="text-[#4A4A4A]">{p.config.bump}</span>
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[#7A7A7A]">oracles (act · launch)</span>
-                                  <span className="text-[#4A4A4A]">
-                                    {shortAddr(p.config.activityOracle, 4, 4)} · {shortAddr(p.config.launchPriceOracle, 4, 4)}
-                                  </span>
-                                </div>
-                              </>
-                            ) : (
-                              <>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[#7A7A7A]">split (LP / salvor / proto)</span>
-                                  <span className="tabular-nums text-[#4A4A4A]">
-                                    {p.config.lpHolderShareBps}/{p.config.salvorShareBps}/≤{p.config.protocolShareBps} bps
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[#7A7A7A]">slippage cap</span>
-                                  <span className="tabular-nums text-[#4A4A4A]">{p.config.maxSlippageBps} bps</span>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[#7A7A7A]">emergency paused · bump</span>
-                                  <span className="tabular-nums">
-                                    <span className={p.config.emergencyPaused ? "text-[#7A5210]" : "text-[#1F5138]"}>
-                                      {String(p.config.emergencyPaused)}
-                                    </span>
-                                    <span className="text-[#7A7A7A]"> · </span>
-                                    <span className="text-[#4A4A4A]">{p.config.bump}</span>
-                                  </span>
-                                </div>
-                              </>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3.5">
+                          <div className="flex items-center gap-2.5">
+                            <ProtocolPulseIcon className="h-4 w-4 text-white/70" />
+                            <span className="font-display text-[15.5px] font-medium text-white">
+                              {isScanner ? "GraveScanner" : "GraveVault"}
+                            </span>
+                          </div>
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium",
+                              p.executable === null
+                                ? "border-white/15 bg-white/[0.06] text-white/65"
+                                : p.executable
+                                  ? "border-emerald-400/28 bg-emerald-400/12 text-emerald-300"
+                                  : "border-red-400/30 bg-red-400/12 text-red-300",
                             )}
+                          >
+                            {p.executable === null
+                              ? "lookup unavailable"
+                              : p.executable
+                                ? "deployed · executable"
+                                : "not executable"}
+                          </span>
+                        </div>
+
+                        <div className="mt-3.5 space-y-2.5 font-mono text-[13px]">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-white/55">program</span>
+                            <div className="flex items-center gap-1.5">
+                              <CopyChip
+                                text={p.programId}
+                                displayText={shortAddr(p.programId, 6, 6)}
+                                variant="obsidian"
+                                className="h-7 px-2.5 py-0 text-[12px]"
+                              />
+                              <a
+                                href={`https://explorer.solana.com/address/${p.programId}?cluster=devnet`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`View ${isScanner ? "GraveScanner" : "GraveVault"} on Solana Explorer`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/14 bg-white/[0.06] text-white/65 transition-colors hover:border-white/30 hover:text-white"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </div>
                           </div>
-                        ) : (
-                          <div className="rounded-lg border border-[#7A5210]/22 bg-[#FAF6EE] px-2.5 py-1.5 text-[#7A5210]">
-                            config unavailable — {p.configError}
-                          </div>
-                        )}
+
+                          {p.config ? (
+                            <>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-white/55">authority</span>
+                                <span className="text-white/90">{shortAddr(p.config.authority, 5, 5)}</span>
+                              </div>
+                              {"inactivitySeconds" in p.config ? (
+                                <>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-white/55">C1 window · C3 floor</span>
+                                    <span className="tabular-nums text-white/90">
+                                      {Number(BigInt(p.config.inactivitySeconds) / 86_400n)} d · {fmtSol(BigInt(p.config.minTvlLamports))} SOL
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-white/55">paused · bump</span>
+                                    <span className="tabular-nums">
+                                      <span className={p.config.paused ? "text-amber-300" : "text-emerald-300"}>
+                                        {String(p.config.paused)}
+                                      </span>
+                                      <span className="text-white/40"> · </span>
+                                      <span className="text-white/90">{p.config.bump}</span>
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-white/55">oracles (act · launch)</span>
+                                    <span className="text-white/85">
+                                      {shortAddr(p.config.activityOracle, 4, 4)} · {shortAddr(p.config.launchPriceOracle, 4, 4)}
+                                    </span>
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-white/55">split (LP / salvor / proto)</span>
+                                    <span className="tabular-nums text-white/90">
+                                      {p.config.lpHolderShareBps}/{p.config.salvorShareBps}/≤{p.config.protocolShareBps} bps
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-white/55">slippage cap</span>
+                                    <span className="tabular-nums text-white/90">{p.config.maxSlippageBps} bps</span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-white/55">emergency paused · bump</span>
+                                    <span className="tabular-nums">
+                                      <span className={p.config.emergencyPaused ? "text-amber-300" : "text-emerald-300"}>
+                                        {String(p.config.emergencyPaused)}
+                                      </span>
+                                      <span className="text-white/40"> · </span>
+                                      <span className="text-white/90">{p.config.bump}</span>
+                                    </span>
+                                  </div>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <div className="rounded-xl border border-amber-400/28 bg-amber-400/10 px-3 py-2 text-[12px] text-amber-200">
+                              config unavailable — {p.configError}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
                 </div>
-                <p className="text-[11px] leading-relaxed text-[#7A7A7A]">
-                  Decoded from the deployed ProtocolConfig PDAs via {pulse.rpcHost} at{" "}
-                  {fmtUtcClock(new Date(pulse.fetchedAtUnixMs))} UTC — Anchor-discriminator checked,
-                  layout-pinned by unit tests, cross-verified against the protocol SDK. Unavailable
-                  rows are shown as such, never defaulted.
+                <p className="text-[12.5px] leading-relaxed text-white/55">
+                  Decoded from the deployed ProtocolConfig PDAs via{" "}
+                  <span className="font-mono text-white/80">{pulse.rpcHost}</span> at{" "}
+                  <span className="font-mono text-white/80">{fmtUtcClock(new Date(pulse.fetchedAtUnixMs))} UTC</span> —
+                  Anchor-discriminator checked, layout-pinned by unit tests, cross-verified against the protocol SDK.
+                  Unavailable rows are shown as such, never defaulted.
                 </p>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </section>
 
-      {/* Split + receipt */}
+      {/* Split + receipt — 3 unified split cards (zero 6-box redundancy) */}
       <section className="grid gap-5 lg:grid-cols-5">
         <Card className="lg:col-span-3">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <SplitLedgerIcon className="h-4 w-4 text-[#1F5138]" />
-              Salvage split
+            <CardTitle className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2.5">
+                <SplitLedgerIcon className="h-[18px] w-[18px] text-[#1F5138]" />
+                Salvage split
+              </span>
+              <span className="font-mono text-[11.5px] font-normal uppercase tracking-[0.06em] text-[#66666D]">
+                Bytecode bounded
+              </span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <SplitBar />
-            <div className="grid grid-cols-3 gap-2.5">
-              <MiniStat label="LP holders" value={`${CONFIG.sharesBps.lpHolders} bps`} />
-              <MiniStat label="Salvor" value={`${CONFIG.sharesBps.salvor} bps`} />
-              <MiniStat label="Protocol" value={`≤ ${CONFIG.protocolShareCeilingBps} bps`} />
-            </div>
+          <CardContent>
+            <SplitBar showBps />
           </CardContent>
         </Card>
 
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2">
-                <MerkleProofIcon className="h-4 w-4 text-[#1F5138]" />
+              <span className="flex items-center gap-2.5">
+                <MerkleProofIcon className="h-[18px] w-[18px] text-[#1F5138]" />
                 Latest receipt
               </span>
               <ToneBadge tone="muted">simulated</ToneBadge>
@@ -297,33 +348,31 @@ export function Overview({
           </CardHeader>
           <CardContent>
             {settledPool ? (
-              <div className="space-y-3.5">
+              <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-sm font-semibold text-[#191919]">
+                  <span className="font-mono text-[15px] font-semibold text-[#121214]">
                     {settledPool.baseSymbol} / {settledPool.quoteSymbol}
                   </span>
-                  <ToneBadge tone="brand" dot>
-                    SalvageCompleted
-                  </ToneBadge>
+                  <ToneBadge tone="brand">SalvageCompleted</ToneBadge>
                 </div>
-                <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#F7F7F7] p-3.5 font-mono text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-[#7A7A7A]">gross proceeds</span>
-                    <span className="font-medium tabular-nums text-[#191919]">
+                <div className="space-y-2.5 rounded-2xl bg-[#F6F6F4] p-4 font-mono text-[13px] dark:border dark:border-white/[0.06] dark:bg-[#1C1D21]">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#66666D]">gross proceeds</span>
+                    <span className="font-semibold tabular-nums text-[#121214]">
                       {fmtSol(receiptDemo)} SOL
                     </span>
                   </div>
-                  <div className="flex justify-between border-t border-black/[0.07] pt-2">
+                  <div className="flex justify-between gap-2 border-t border-black/[0.07] pt-2.5">
                     <span className="text-[#1F5138]">lp_holder_pool_vault</span>
-                    <span className="font-medium tabular-nums text-[#1F5138]">{fmtSol(lpCut)} SOL</span>
+                    <span className="font-semibold tabular-nums text-[#1F5138]">{fmtSol(lpCut)} SOL</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#575757]">salvor</span>
-                    <span className="tabular-nums text-[#404040]">{fmtSol(lpCut)} SOL</span>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#525258]">salvor</span>
+                    <span className="tabular-nums text-[#3A3A40]">{fmtSol(lpCut)} SOL</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#575757]">protocol treasury</span>
-                    <span className="tabular-nums text-[#404040]">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#525258]">protocol treasury</span>
+                    <span className="tabular-nums text-[#3A3A40]">
                       {fmtSol(receiptDemo - 2n * lpCut)} SOL
                     </span>
                   </div>
@@ -331,49 +380,46 @@ export function Overview({
                 {onNavigate && (
                   <Button
                     variant="outline"
-                    size="sm"
                     onClick={() => onNavigate("claims")}
                     className="w-full justify-between"
                   >
                     Open LP Claims
-                    <ArrowRight className="h-3.5 w-3.5" />
+                    <ArrowRight className="h-4 w-4" />
                   </Button>
                 )}
               </div>
             ) : (
-              <p className="text-sm text-muted-foreground">No settlement recorded yet.</p>
+              <p className="text-[14px] text-muted-foreground">No settlement recorded yet.</p>
             )}
           </CardContent>
         </Card>
       </section>
 
-      {/* Fleet activity */}
+      {/* Fleet activity — honestly badged as simulated fixture feed */}
       <section>
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2">
-                <VaultChamberIcon className="h-4 w-4 text-[#1F5138]" />
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2.5">
+                <VaultChamberIcon className="h-[18px] w-[18px] text-[#3A3A40]" />
                 Fleet activity
               </span>
-              <ToneBadge tone="ok" dot>
-                streaming
-              </ToneBadge>
+              <ToneBadge tone="muted">simulated feed</ToneBadge>
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="scroll-slim max-h-72 space-y-1.5 overflow-y-auto pr-1" aria-live="polite">
+            <div className="scroll-slim max-h-80 space-y-2 overflow-y-auto pr-1" aria-live="polite">
               {events.map((e) => (
                 <div
                   key={e.id}
-                  className="animate-row-in flex items-start gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2.5 transition-colors hover:bg-[#F5F5F5]"
+                  className="animate-row-in flex items-start gap-3 rounded-2xl bg-[#F6F6F4] px-4 py-3 transition-colors hover:bg-[#EFEFEC] dark:border dark:border-white/[0.05] dark:bg-[#1C1D21] dark:hover:bg-[#23242A]"
                 >
-                  <span className="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums text-[#7A7A7A]">
+                  <span className="mt-0.5 shrink-0 font-mono text-[12px] tabular-nums text-[#66666D]">
                     {e.ts}
                   </span>
                   <span
                     className={cn(
-                      "shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider",
+                      "shrink-0 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider",
                       KIND_STYLE[e.kind],
                     )}
                   >
@@ -381,8 +427,8 @@ export function Overview({
                   </span>
                   <span
                     className={cn(
-                      "flex-1 text-[12.5px] leading-snug",
-                      e.level === "warn" ? "text-[#7A5210]" : "text-[#4A4A4A]",
+                      "flex-1 text-[13.5px] leading-snug",
+                      e.level === "warn" ? "text-[#7A5210]" : "text-[#3A3A40]",
                     )}
                   >
                     {e.text}
@@ -394,21 +440,28 @@ export function Overview({
         </Card>
       </section>
 
-      {/* Program IDs */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)]">
-        <div>
-          <p className="text-sm font-semibold text-[#191919]">
-            {PROGRAM_IDS.deployedAt
-              ? `Programs — devnet since ${PROGRAM_IDS.deployedAt}`
-              : "Programs — NS-3 devnet deployment pending"}
-          </p>
-          <p className="mt-0.5 text-xs text-[#7A7A7A]">
-            Deterministic NS-3 program addresses · click any chip to copy
-          </p>
+      {/* Program IDs — synchronized truthfully with live pulse read */}
+      <section className="gy-card-sm flex flex-wrap items-center justify-between gap-4 p-5 sm:px-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-display text-[15px] font-semibold text-[#121214]">
+                {bothProgramsLive
+                  ? "Programs — live on Solana Devnet (NS-3)"
+                  : PROGRAM_IDS.deployedAt
+                    ? `Programs — devnet since ${PROGRAM_IDS.deployedAt}`
+                    : "Programs — Solana Devnet (NS-3)"}
+              </p>
+              {bothProgramsLive && <ToneBadge tone="ok" dot>executable</ToneBadge>}
+            </div>
+            <p className="mt-0.5 text-[13px] text-[#525258]">
+              Canonical NS-3 program addresses · click any chip to copy
+            </p>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px]">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#7A7A7A]">Scanner</span>
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[12px]">
+          <div className="flex items-center gap-2">
+            <span className="text-[#66666D]">Scanner</span>
             <CopyChip
               text={PROGRAM_IDS.graveScanner}
               displayText={shortAddr(PROGRAM_IDS.graveScanner, 6, 4)}
@@ -418,13 +471,13 @@ export function Overview({
               target="_blank"
               rel="noopener noreferrer"
               aria-label="View GraveScanner on Solana Explorer"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.09] bg-[#F5F5F5] text-[#6E6E6E] transition-colors hover:border-black/25 hover:text-[#191919]"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.1] bg-[#F6F6F4] text-[#525258] transition-colors hover:border-black/25 hover:text-[#121214]"
             >
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink className="h-3.5 w-3.5" />
             </a>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#7A7A7A]">Vault</span>
+          <div className="flex items-center gap-2">
+            <span className="text-[#66666D]">Vault</span>
             <CopyChip
               text={PROGRAM_IDS.graveVault}
               displayText={shortAddr(PROGRAM_IDS.graveVault, 6, 4)}
@@ -434,9 +487,9 @@ export function Overview({
               target="_blank"
               rel="noopener noreferrer"
               aria-label="View GraveVault on Solana Explorer"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-black/[0.09] bg-[#F5F5F5] text-[#6E6E6E] transition-colors hover:border-black/25 hover:text-[#191919]"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.1] bg-[#F6F6F4] text-[#525258] transition-colors hover:border-black/25 hover:text-[#121214]"
             >
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink className="h-3.5 w-3.5" />
             </a>
           </div>
         </div>

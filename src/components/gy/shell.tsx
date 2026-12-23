@@ -59,34 +59,41 @@ function NavList({
             onClick={() => onSelect(item.id)}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,box-shadow,color] duration-150",
+              "group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-[background-color,box-shadow,color] duration-150",
               isActive
-                ? "border-black/[0.12] bg-white text-[#191919] shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)]"
-                : "border-transparent text-[#575757] hover:bg-[#F5F5F5] hover:text-[#191919]",
+                ? "bg-white text-[#000000] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_6px_16px_-4px_rgba(0,0,0,0.09)] dark:bg-[#1C1D21] dark:text-white dark:ring-1 dark:ring-white/10"
+                : "text-[#525258] hover:bg-[#ECECE8] hover:text-[#121214]",
             )}
           >
-            <Icon
+            <span
               className={cn(
-                "h-6 w-6 shrink-0 text-[#191919] transition-opacity duration-150",
-                isActive ? "opacity-100" : "opacity-75 group-hover:opacity-100",
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors duration-150",
+                isActive
+                  ? "bg-[#121214] text-white dark:bg-white dark:text-[#0D0E10]"
+                  : "bg-[#EFEFEC] text-[#525258] group-hover:text-[#121214] dark:bg-[#151619] dark:text-[#A1A1AA] dark:group-hover:text-white",
               )}
-              strokeWidth={2.35}
-              aria-hidden="true"
-            />
+            >
+              <Icon className="h-[17px] w-[17px]" strokeWidth={1.95} aria-hidden="true" />
+            </span>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-[13.5px] font-medium leading-tight text-[#191919]">
+              <span
+                className={cn(
+                  "truncate text-[14px] leading-tight",
+                  isActive ? "font-semibold text-[#000000] dark:text-white" : "font-medium text-[#121214]",
+                )}
+              >
                 {item.label}
               </span>
-              <span className="truncate text-[11.5px] leading-tight text-[#868686]">
+              <span className="truncate text-[12px] leading-tight text-[#66666D]">
                 {item.hint}
               </span>
             </span>
             {badge !== undefined ? (
-              <span className="shrink-0 rounded-full border border-black/[0.09] bg-[#F5F5F5] px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-[#575757]">
+              <span className="shrink-0 rounded-full border border-black/[0.08] bg-[#F6F6F4] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#525258]">
                 {badge}
               </span>
             ) : showKeyHints ? (
-              <kbd className="hidden shrink-0 rounded border border-black/[0.08] bg-[#F5F5F5] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#868686] opacity-0 transition-opacity group-hover:opacity-100 lg:inline-block">
+              <kbd className="hidden shrink-0 rounded-md border border-black/[0.08] bg-[#F6F6F4] px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-[#73737A] opacity-0 transition-opacity group-hover:opacity-100 lg:inline-block">
                 {item.keyHint}
               </kbd>
             ) : null}
@@ -107,10 +114,10 @@ function ThemeToggle() {
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
       aria-label="Toggle dark and light theme"
       title="Toggle dark / light theme"
-      className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] transition-[background-color,border-color,transform] duration-150 hover:border-black/30 hover:bg-[#F5F5F5] active:scale-[0.96]"
+      className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.14] bg-white text-[#121214] transition-[background-color,border-color,transform] duration-150 hover:border-black/30 hover:bg-[#F6F6F4] active:scale-[0.96] sm:h-[38px] sm:w-[38px]"
     >
-      <Moon className="h-4 w-4 dark:hidden" strokeWidth={2.1} aria-hidden="true" />
-      <Sun className="hidden h-4 w-4 dark:block" strokeWidth={2.1} aria-hidden="true" />
+      <Moon className="h-[15px] w-[15px] sm:h-4 sm:w-4 dark:hidden" strokeWidth={2} aria-hidden="true" />
+      <Sun className="hidden h-[15px] w-[15px] sm:h-4 sm:w-4 dark:block" strokeWidth={2} aria-hidden="true" />
     </button>
   );
 }
@@ -186,8 +193,6 @@ function WalletButton() {
   const onPick = (name: WalletName) => {
     setOpen(false);
     if (wallet?.adapter.name === name) {
-      // Wallet already selected: invoke connect() directly inside the click
-      // gesture (errors surface via WalletProvider onError toast).
       connect().catch(() => {});
     } else {
       select(name);
@@ -212,17 +217,17 @@ function WalletButton() {
         aria-expanded={open}
         aria-label={connected ? "Wallet menu" : "Connect wallet"}
         className={cn(
-          "inline-flex h-[34px] items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition-[background-color,border-color,transform] duration-150 active:scale-[0.98]",
+          "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[12.5px] font-medium transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] sm:h-[38px] sm:gap-2 sm:px-4 sm:text-[13.5px]",
           connected
-            ? "border-black/[0.16] bg-white font-mono text-[#191919] hover:border-black/30 hover:bg-[#F5F5F5]"
-            : "border-[#191919] bg-[#191919] text-white hover:bg-[#2E2E2E]",
+            ? "border-black/[0.15] bg-white font-mono text-[#121214] hover:border-black/30 hover:bg-[#F6F6F4]"
+            : "border-[#121214] bg-[#121214] text-white hover:bg-[#222226]",
         )}
       >
         {connected && address ? (
           <>
-            <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] animate-pulse-dot" />
+            <i className="h-2 w-2 rounded-full bg-[#14F195] shadow-[0_0_8px_rgba(20,241,149,0.55)] animate-pulse-dot" />
             {shortAddr(address)}
-            <ChevronDown className="h-3 w-3 opacity-60" />
+            <ChevronDown className="h-3.5 w-3.5 opacity-60" />
           </>
         ) : connecting ? (
           <>
@@ -237,20 +242,20 @@ function WalletButton() {
       {open && (
         <div
           role="menu"
-          className="animate-fade-up absolute right-0 top-[calc(100%+0.5rem)] z-50 w-64 rounded-2xl border border-black/[0.12] bg-white p-1.5 shadow-[0_2px_6px_rgba(25,25,25,0.09),0_12px_32px_-4px_rgba(25,25,25,0.16)]"
+          className="animate-fade-up gy-card-sm absolute right-0 top-[calc(100%+0.5rem)] z-50 w-68 border border-black/[0.08] p-2"
         >
           {connected && address ? (
             <div className="p-1">
-              <div className="rounded-xl border border-black/[0.08] bg-[#FCFCFC] px-3 py-2.5">
+              <div className="rounded-2xl bg-[#F6F6F4] px-3.5 py-3 dark:bg-[#1C1D21]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 font-mono text-[11px] break-all text-[#191919]">
+                  <span className="min-w-0 font-mono text-[11.5px] break-all text-[#121214]">
                     {address}
                   </span>
                   <button
                     type="button"
                     onClick={onCopy}
                     aria-label="Copy address"
-                    className="shrink-0 text-[#868686] transition-colors hover:text-[#191919]"
+                    className="shrink-0 text-[#66666D] transition-colors hover:text-[#121214]"
                   >
                     {copied ? (
                       <Check className="h-3.5 w-3.5 text-[#1F5138]" />
@@ -259,7 +264,7 @@ function WalletButton() {
                     )}
                   </button>
                 </div>
-                <p className="mt-1 font-mono text-[11px] tabular-nums text-[#868686]">
+                <p className="mt-1.5 font-mono text-[12px] tabular-nums text-[#525258]">
                   {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · devnet
                 </p>
               </div>
@@ -268,9 +273,9 @@ function WalletButton() {
                 href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
+                className="mt-1.5 flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
               >
-                <ExternalLink className="h-3.5 w-3.5 text-[#868686]" />
+                <ExternalLink className="h-3.5 w-3.5 text-[#73737A]" />
                 View on explorer
               </a>
               <button
@@ -280,15 +285,15 @@ function WalletButton() {
                   setOpen(false);
                   disconnect().catch(() => {});
                 }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] text-[#575757] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] text-[#525258] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
               >
-                <LogOut className="h-3.5 w-3.5 text-[#868686]" />
+                <LogOut className="h-3.5 w-3.5 text-[#73737A]" />
                 Disconnect
               </button>
             </div>
           ) : (
             <div className="p-1">
-              <p className="px-2 pb-1 pt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
+              <p className="px-2.5 pb-1.5 pt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#66666D]">
                 {detected.length ? "Detected wallets" : "No wallet detected"}
               </p>
               {detected.map((w) => (
@@ -297,7 +302,7 @@ function WalletButton() {
                   type="button"
                   role="menuitem"
                   onClick={() => onPick(w.adapter.name)}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] text-[#191919] transition-colors hover:bg-[#F5F5F5]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] text-[#121214] transition-colors hover:bg-[#EFEFEC]"
                 >
                   {w.adapter.icon && (
                     <img src={w.adapter.icon} alt="" className="h-5 w-5 rounded" />
@@ -309,7 +314,7 @@ function WalletButton() {
                 </button>
               ))}
               {detected.length === 0 && (
-                <p className="px-2 py-1.5 text-xs leading-relaxed text-[#6E6E6E]">
+                <p className="px-2.5 py-1.5 text-[12.5px] leading-relaxed text-[#525258]">
                   {mobileLinks.length > 0
                     ? "Open this console inside Phantom or Solflare to connect on mobile."
                     : "Install a Solana Wallet Standard extension, then reload the page."}
@@ -317,7 +322,7 @@ function WalletButton() {
               )}
               {mobileLinks.length > 0 && (
                 <>
-                  <p className="px-2 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
+                  <p className="px-2.5 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#66666D]">
                     Mobile wallet browser
                   </p>
                   {mobileLinks.map((m) => (
@@ -325,16 +330,16 @@ function WalletButton() {
                       key={m.name}
                       role="menuitem"
                       href={m.url}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-[#191919] transition-colors hover:bg-[#F5F5F5]"
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] font-medium text-[#121214] transition-colors hover:bg-[#EFEFEC]"
                     >
                       <Wallet className="h-3.5 w-3.5 text-[#1F5138]" />
                       <span className="flex-1">{m.name}</span>
-                      <ArrowUpRight className="h-3 w-3 text-[#868686]" />
+                      <ArrowUpRight className="h-3.5 w-3.5 text-[#73737A]" />
                     </a>
                   ))}
                 </>
               )}
-              <p className="px-2 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#868686]">
+              <p className="px-2.5 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#66666D]">
                 {mobileLinks.length > 0 ? "Install wallets" : "Popular wallets"}
               </p>
               {INSTALL_SUGGESTIONS.map((s) => (
@@ -344,11 +349,11 @@ function WalletButton() {
                   href={s.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] text-[#575757] transition-colors hover:bg-[#F5F5F5] hover:text-[#191919]"
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
                 >
-                  <Wallet className="h-3.5 w-3.5 text-[#868686]" />
+                  <Wallet className="h-3.5 w-3.5 text-[#73737A]" />
                   <span className="flex-1">{s.name}</span>
-                  <ArrowUpRight className="h-3 w-3 text-[#868686]" />
+                  <ArrowUpRight className="h-3.5 w-3.5 text-[#73737A]" />
                 </a>
               ))}
             </div>
@@ -361,14 +366,14 @@ function WalletButton() {
 
 export function BrandMark() {
   return (
-    <div className="flex items-center">
+    <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
       <Image
         src="/gy-mark-black.png"
         alt="GraveYield"
         width={512}
         height={478}
         priority
-        className="h-[24px] w-auto shrink-0 dark:hidden"
+        className="h-[18px] w-auto shrink-0 sm:h-[20px] dark:hidden"
       />
       <Image
         src="/gy-mark-white.png"
@@ -376,8 +381,14 @@ export function BrandMark() {
         width={512}
         height={478}
         priority
-        className="hidden h-[24px] w-auto shrink-0 dark:block"
+        className="hidden h-[18px] w-auto shrink-0 sm:h-[20px] dark:block"
       />
+      <span className="truncate font-display text-[13px] font-semibold uppercase tracking-[0.04em] text-[#000000] sm:text-[14.5px] sm:tracking-[0.06em] dark:text-white">
+        GRAVEYIELD
+      </span>
+      <span className="hidden rounded-full border border-black/[0.09] bg-[#EFEFEC] px-2 py-0.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#525258] sm:inline-flex dark:border-white/10 dark:bg-[#1C1D21] dark:text-[#A1A1AA]">
+        Console
+      </span>
     </div>
   );
 }
@@ -413,64 +424,63 @@ function TopBar({
       : null;
 
   return (
-    <header className="topbar-glass sticky top-0 z-40 h-[58px] border-b border-black/[0.09]">
-      <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3.5">
+    <header className="topbar-glass sticky top-0 z-40 h-[62px] border-b border-black/[0.065]">
+      <div className="flex h-full items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3.5">
           <button
             type="button"
             onClick={onToggleMobile}
             aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
             aria-expanded={mobileOpen}
-            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.16] bg-white text-[#191919] transition-[background-color,transform] duration-150 hover:bg-[#F5F5F5] active:scale-[0.96] lg:hidden"
+            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full border border-black/[0.14] bg-white text-[#121214] transition-[background-color,transform] duration-150 hover:bg-[#F6F6F4] active:scale-[0.96] sm:h-[38px] sm:w-[38px] lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
 
           <BrandMark />
 
-          <div className="hidden items-center gap-2.5 border-l border-black/[0.09] pl-3.5 md:flex">
-            <span className="font-mono text-[11px] uppercase tracking-[0.05em] text-[#868686]">
-              Epoch
-            </span>
-            <span
-              className="font-mono text-xs font-medium tabular-nums text-[#191919]"
+          {epochState === "live" && epoch !== null ? (
+            <div
+              className="hidden items-center gap-2.5 rounded-full border border-black/[0.08] bg-white px-3 py-1 md:flex dark:border-white/10 dark:bg-[#151619]"
+              title={`live getEpochInfo from ${epoch.rpcHost} (read-only; fetched once per load)`}
+            >
+              <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#66666D]">
+                Epoch
+              </span>
+              <span className="font-mono text-[12px] font-semibold tabular-nums text-[#121214]">
+                {epoch.epoch}
+              </span>
+              <div className="relative h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-[#EFEFEC] dark:bg-[#24252B]">
+                <div
+                  className="absolute inset-y-0 left-0 rounded-full bg-[#121214] transition-[width] duration-500 ease-out dark:bg-white"
+                  style={{ width: `${pct ?? 0}%` }}
+                />
+              </div>
+              <span className="font-mono text-[11.5px] tabular-nums text-[#525258]">
+                {pct}%
+              </span>
+            </div>
+          ) : (
+            <div
+              className="hidden items-center gap-2 rounded-full border border-black/[0.07] bg-[#EFEFEC]/80 px-3 py-1 font-mono text-[11px] text-[#66666D] md:flex dark:border-white/[0.08] dark:bg-[#151619] dark:text-[#94949E]"
               title={
-                epochState === "live"
-                  ? `live getEpochInfo from ${epoch?.rpcHost} (read-only; fetched once per load)`
-                  : epochState === "unavailable"
-                    ? "epoch lookup unavailable — the RPC did not answer; no value is fabricated"
-                    : "checking the RPC…"
+                epochState === "unavailable"
+                  ? "epoch lookup unavailable — the RPC did not answer; no value is fabricated"
+                  : "checking the RPC…"
               }
             >
-              {epochState === "live" && epoch !== null
-                ? epoch.epoch
-                : epochState === "unavailable"
-                  ? "—"
-                  : "…"}
-            </span>
-            <div className="relative h-1.5 w-20 shrink-0 overflow-hidden rounded-full border border-black/[0.08] bg-[#F5F5F5]">
-              <div
-                className="absolute inset-y-0 left-0 rounded-full bg-[#191919] transition-[width] duration-500 ease-out"
-                style={{ width: `${pct ?? 0}%` }}
-              />
+              <span className="uppercase tracking-[0.06em]">Epoch</span>
+              <span>·</span>
+              <span>{epochState === "unavailable" ? "RPC unavailable" : "syncing…"}</span>
             </div>
-            <span className="font-mono text-[11px] tabular-nums text-[#868686]">
-              {pct !== null ? `${pct}%` : epochState === "unavailable" ? "unavailable" : "…"}
-            </span>
-          </div>
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <ToneBadge tone="brand" dot className="hidden xl:inline-flex">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <div className="hidden items-center gap-2 rounded-full border border-black/[0.09] bg-white px-3.5 py-1.5 font-mono text-[11.5px] font-medium tracking-[0.03em] text-[#121214] xl:inline-flex dark:border-white/10 dark:bg-[#151619] dark:text-[#E4E4E7]">
+            <i className="h-2 w-2 rounded-full bg-[#14F195] shadow-[0_0_8px_rgba(20,241,149,0.55)]" />
             SOLANA DEVNET · NS-3
-          </ToneBadge>
-          <ToneBadge
-            tone="warn"
-            title="Mixed data — per-view labels: Graveyard real (snapshot), epoch live (RPC), fleet ingested or withheld (FLEET_STATE_DIR), claims real (sealed distribution + devnet), overview simulated"
-            className="hidden sm:inline-flex"
-          >
-            MIXED DATA · LABELED PER VIEW
-          </ToneBadge>
+          </div>
           <ThemeToggle />
           <WalletButton />
         </div>
@@ -502,21 +512,21 @@ export function Shell({
   }, [mobileOpen]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FCFCFC] text-[#191919]">
+    <div className="flex min-h-screen flex-col bg-[#F6F6F4] text-[#121214]">
       <TopBar mobileOpen={mobileOpen} onToggleMobile={() => setMobileOpen((v) => !v)} />
 
       {/* Mobile slide-over navigation drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 top-[58px] z-50 bg-black/20 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 top-[62px] z-50 bg-black/25 backdrop-blur-[2px] lg:hidden"
           onClick={() => setMobileOpen(false)}
         >
           <div
-            className="flex h-full w-[284px] max-w-[86vw] flex-col justify-between overflow-y-auto border-r border-black/[0.12] bg-[#FCFCFC]/95 px-3 py-4 backdrop-blur-md"
+            className="flex h-full w-[296px] max-w-[86vw] flex-col justify-between overflow-y-auto border-r border-black/[0.08] bg-[#F6F6F4]/95 px-3.5 py-5 backdrop-blur-md"
             onClick={(e) => e.stopPropagation()}
           >
             <div>
-              <p className="px-2.5 pb-2 font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#868686]">
+              <p className="px-3 pb-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#66666D]">
                 Console
               </p>
               <NavList
@@ -528,7 +538,7 @@ export function Shell({
                 }}
               />
             </div>
-            <div className="mt-6 flex flex-col gap-2 border-t border-black/[0.09] px-2.5 pt-4 text-xs text-[#6E6E6E]">
+            <div className="mt-6 flex flex-col gap-2.5 border-t border-black/[0.08] px-3 pt-4 text-[13px] text-[#525258]">
               <ToneBadge tone="brand" dot className="w-fit">
                 SOLANA DEVNET · NS-3
               </ToneBadge>
@@ -536,7 +546,7 @@ export function Shell({
                 href="https://graveyield.vercel.app"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-1 flex items-center justify-between py-0.5 transition-colors hover:text-[#191919]"
+                className="mt-1 flex items-center justify-between py-0.5 transition-colors hover:text-[#121214]"
               >
                 Website <span>↗</span>
               </a>
@@ -544,7 +554,7 @@ export function Shell({
                 href="https://github.com/GraveYield/graveyield-protocol"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between py-0.5 transition-colors hover:text-[#191919]"
+                className="flex items-center justify-between py-0.5 transition-colors hover:text-[#121214]"
               >
                 Protocol repo <span>↗</span>
               </a>
@@ -552,7 +562,7 @@ export function Shell({
                 href="https://github.com/GraveYield/graveyield-console"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between py-0.5 transition-colors hover:text-[#191919]"
+                className="flex items-center justify-between py-0.5 transition-colors hover:text-[#121214]"
               >
                 Console repo <span>↗</span>
               </a>
@@ -562,26 +572,28 @@ export function Shell({
       )}
 
       <div className="flex w-full flex-1">
-        {/* Desktop Swiss-grid left rail */}
-        <aside className="sticky top-[58px] hidden h-[calc(100vh-58px)] w-[244px] shrink-0 flex-col justify-between border-r border-black/[0.09] bg-[#FCFCFC] px-3 py-5 lg:flex">
+        {/* Desktop left rail — wider 268px, zero truncation, flat active pill */}
+        <aside className="sticky top-[62px] hidden h-[calc(100vh-62px)] w-[268px] shrink-0 flex-col justify-between border-r border-black/[0.06] bg-[#F6F6F4] px-3.5 py-6 lg:flex">
           <div>
-            <div className="flex items-center justify-between px-2.5 pb-2.5">
-              <p className="font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#868686]">
+            <div className="flex items-center justify-between px-3 pb-3">
+              <p className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#66666D]">
                 Console
               </p>
-              <span className="font-mono text-[10px] text-[#8A8A8A]" title="Press 1–6 to switch views">
+              <span className="font-mono text-[11px] text-[#73737A]" title="Press 1–6 to switch views">
                 1–6
               </span>
             </div>
             <NavList active={active} onSelect={onSelect} badges={badges} showKeyHints />
           </div>
-          <div className="flex flex-col gap-2 border-t border-black/[0.09] px-2.5 pt-4 text-xs text-[#6E6E6E]">
-            <span className="font-mono text-[11px] text-[#868686]">NS-3 · Pre-Mainnet</span>
+          <div className="flex flex-col gap-2.5 border-t border-black/[0.07] px-3 pt-4 text-[13px] text-[#525258]">
+            <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#66666D]">
+              NS-3 · Pre-Mainnet
+            </span>
             <a
               href="https://graveyield.vercel.app"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between transition-colors hover:text-[#191919]"
+              className="flex items-center justify-between transition-colors hover:text-[#121214]"
             >
               Website <span>↗</span>
             </a>
@@ -589,7 +601,7 @@ export function Shell({
               href="https://github.com/GraveYield/graveyield-protocol"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between transition-colors hover:text-[#191919]"
+              className="flex items-center justify-between transition-colors hover:text-[#121214]"
             >
               Protocol repo <span>↗</span>
             </a>
@@ -597,7 +609,7 @@ export function Shell({
               href="https://github.com/GraveYield/graveyield-console"
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between transition-colors hover:text-[#191919]"
+              className="flex items-center justify-between transition-colors hover:text-[#121214]"
             >
               Console repo <span>↗</span>
             </a>
@@ -606,15 +618,15 @@ export function Shell({
 
         {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="w-full max-w-[1240px] flex-1 px-4 py-6 sm:px-8 sm:py-8">
+          <main className="w-full max-w-[1260px] flex-1 px-4 py-7 sm:px-9 sm:py-9">
             {children}
           </main>
-          <footer className="mt-auto border-t border-black/[0.09] bg-[#FCFCFC] px-4 py-5 sm:px-8">
-            <div className="flex max-w-[1176px] flex-wrap items-center justify-between gap-3">
-              <p className="text-xs text-[#868686]">
+          <footer className="mt-auto border-t border-black/[0.06] bg-[#F6F6F4] px-4 py-5 sm:px-9">
+            <div className="flex max-w-[1188px] flex-wrap items-center justify-between gap-3">
+              <p className="text-[12.5px] text-[#66666D]">
                 GraveYield Salvage Console · Solana Devnet (NS-3) · Not financial advice
               </p>
-              <p className="font-mono text-[11px] text-[#868686]">Apache-2.0</p>
+              <p className="font-mono text-[11.5px] text-[#66666D]">APACHE-2.0</p>
             </div>
           </footer>
         </div>

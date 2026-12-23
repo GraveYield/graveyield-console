@@ -3,7 +3,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { RefreshCw } from "lucide-react";
-import { FaultBeaconIcon, MiniStat, SalvorRadarIcon, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
+import { FailClosedPanel, FaultBeaconIcon, MiniStat, SalvorRadarIcon, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
 import { FLEET_IDENTITY, type FleetAlert, type FleetTrailEvent } from "@/lib/gy/fleetContract";
 import type { FleetTransportPayload } from "@/lib/gy/fleetTransport";
 import { fmtDuration, fmtUtcClock } from "@/lib/gy/format";
@@ -50,40 +50,70 @@ export function Fleet({
   const trails = fleet?.fleet ?? null;
 
   /* Fail-closed, no-fabrication: without a contract-clean trail there is
-     no fleet data at all — the view renders the transport's honest state
-     and a fix-it hint instead of bot cards. */
+     no fleet data at all — render one calm unified status card with collapsible
+     operator diagnostics instead of duplicating the error message twice. */
   if (!fleet || !trails) {
+    const diagSource = fleet ?? latestTransport;
+    const badge = loading
+      ? { tone: "muted" as const, label: "checking fleet state…" }
+      : error === "unreachable"
+        ? { tone: "bad" as const, label: "fleet transport unreachable" }
+        : error === "malformed"
+          ? { tone: "bad" as const, label: "transport payload rejected" }
+          : diagSource === null
+            ? { tone: "muted" as const, label: "checking fleet state…" }
+            : diagSource.artifactState === "corrupt"
+              ? { tone: "bad" as const, label: "fleet corrupt" }
+              : { tone: "warn" as const, label: "fleet unavailable" };
+
     return (
-      <div className="animate-fade-up space-y-5">
+      <div className="animate-fade-up space-y-6">
         <SectionHead
           kicker="03 · SALVOR FLEET"
           title="Fleet Telemetry."
           accent="Read-only trail ingestion."
           subtitle="Ingested directly from FLEET_STATE_DIR. The console never substitutes simulated bots for real operator trails."
         />
-        <FleetBanner
-          transport={fleet}
-          latestTransport={latestTransport}
-          cachedAtUnixMs={cachedAtUnixMs}
-          latestFailure={latestFailure}
-          loading={loading}
-          error={error}
+        <FailClosedPanel
+          icon={SalvorRadarIcon}
+          badgeTone={badge.tone}
+          badgeLabel={badge.label}
+          title={
+            loading
+              ? "Checking operator fleet trails…"
+              : "No fleet trail is currently served"
+          }
+          description="Fleet telemetry is withheld fail-closed — the console never substitutes simulated bots for real operator trails."
           refreshing={refreshing}
+          loading={loading}
           onRefresh={onRefresh}
+          refreshAriaLabel="Manually refresh fleet state"
+          diagnostics={
+            <>
+              <p>
+                <span className="text-[#66666D]">status: </span>
+                {error === "unreachable"
+                  ? "The console could not reach /api/gy/fleet."
+                  : error === "malformed"
+                    ? "The transport payload failed client-side re-validation (fail-closed)."
+                    : (diagSource?.reason ?? latestFailure ?? "No fleet trail available.")}
+              </p>
+              {diagSource && (
+                <p>
+                  <span className="text-[#66666D]">checked: </span>
+                  {fmtUtcClock(new Date(diagSource.checkedAtUnixMs))} UTC ·{" "}
+                  <span className="text-[#66666D]">source: </span>
+                  {diagSource.source.kind === "none"
+                    ? "none configured"
+                    : `${diagSource.source.kind}${diagSource.source.uri ? ` (${diagSource.source.uri})` : ""}`}
+                </p>
+              )}
+              <p className="text-[#66666D]">
+                Configure GY_FLEET_STATE_PATH to the salvor fleet&apos;s FLEET_STATE_DIR (mounted volume, self-hosted deploys). See docs/fleet-ingestion.md, then use Refresh (manual — no auto-polling).
+              </p>
+            </>
+          }
         />
-        <Card className="px-6 py-12 text-center">
-          <span className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5] text-[#575757]">
-            <SalvorRadarIcon className="h-6 w-6" strokeWidth={2.2} />
-          </span>
-          <p className="text-sm font-medium text-[#191919]">
-            No fleet trail is being served — fleet data is withheld (fail-closed).
-          </p>
-          <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-[#7A7A7A]">
-            Configure GY_FLEET_STATE_PATH — the salvor fleet&apos;s FLEET_STATE_DIR
-            (mounted volume, self-hosted deploys). See docs/fleet-ingestion.md, then use
-            Refresh. The console never substitutes simulated bots for the real fleet.
-          </p>
-        </Card>
       </div>
     );
   }
@@ -94,7 +124,7 @@ export function Fleet({
   const visibleEvents = events.slice(-12);
 
   return (
-    <div className="animate-fade-up space-y-5">
+    <div className="animate-fade-up space-y-6">
       <SectionHead
         kicker="03 · SALVOR FLEET"
         title="Fleet Telemetry."

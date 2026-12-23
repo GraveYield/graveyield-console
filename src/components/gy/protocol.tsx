@@ -258,52 +258,51 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
       {/* ── Live protocol operations (P4.5) ──────────────────────────── */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex flex-wrap items-center justify-between gap-3 text-base">
-            <span className="flex items-center gap-2">
-              <ProtocolPulseIcon className="h-4 w-4 text-[#404040]" />
+          <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex items-center gap-2.5">
+              <ProtocolPulseIcon className="h-[18px] w-[18px] text-[#3A3A40]" />
               Live protocol operations · devnet
             </span>
             <div className="flex items-center gap-2">
-              {pulseLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6E6E6E]" />}
+              {pulseLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#66666D]" />}
               <button
                 type="button"
                 onClick={refreshPulse}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 bg-[#F5F5F5] px-2.5 py-1.5 text-[11px] font-medium text-[#4A4A4A] transition-colors hover:bg-[#EFEFEF]"
+                className="inline-flex h-[34px] items-center gap-1.5 rounded-full border border-black/[0.14] bg-white px-3.5 text-[12.5px] font-medium text-[#121214] transition-colors hover:border-black/30 hover:bg-[#F6F6F4]"
               >
-                <RefreshCw className="h-3 w-3" />
+                <RefreshCw className="h-3.5 w-3.5" />
                 Refresh
               </button>
             </div>
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-4">
           {/* RPC health — this console's own configured path, measured on the
               read above. A failed read never substitutes a default. */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <MiniStat label="RPC host" value={pulse?.rpcHost ?? "unavailable"} />
-            <MiniStat label="read latency" value={latencyMs !== null ? `${(latencyMs / 1000).toFixed(2)} s` : "—"} />
+            <MiniStat label="Read latency" value={latencyMs !== null ? `${(latencyMs / 1000).toFixed(2)} s` : "—"} />
             <MiniStat
-              label="last success"
-              value={lastSuccessAtUnixMs !== null ? fmtUtcClock(new Date(lastSuccessAtUnixMs)) : "never"}
+              label="Last success"
+              value={lastSuccessAtUnixMs !== null ? `${fmtUtcClock(new Date(lastSuccessAtUnixMs))} UTC` : "never"}
             />
-            <MiniStat label="pulse error" value={pulseError ?? (pulse === null ? "—" : "none")} />
+            <MiniStat label="Pulse error" value={pulseError ?? (pulse === null ? "—" : "none")} />
           </div>
 
           {pulse === null ? (
-            <p className="rounded-lg border border-[#7A5210]/22 bg-[#FAF6EE] px-3 py-2.5 text-[12px] leading-relaxed text-[#7A5210]">
+            <p className="rounded-2xl border border-[#7A5210]/22 bg-[#FAF6EE] px-4 py-3 text-[13.5px] leading-relaxed text-[#7A5210]">
               {pulseLoading
                 ? "Reading the live ProtocolConfigs…"
                 : `The live pulse is unavailable${pulseError ? ` — ${pulseError}` : ""}. Nothing below is substituted: the pause states, authorities and oracle keys render only from a real devnet read (fail-closed).`}
             </p>
           ) : (
-            <div className="grid gap-3 lg:grid-cols-2">
-              {/* GraveScanner — live authority / pause / oracles.
-                  min-w-0: this box is a grid item — without it the unbreakable
-                  44-char authority chip drives min-content width (~463px) and
-                  blows the box through the card and the mobile viewport. */}
-              <div className="min-w-0 space-y-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">GraveScanner</span>
+            <div className="grid gap-4 lg:grid-cols-2">
+              {/* GraveScanner — live authority / pause / oracles (deduplicated single CopyChip) */}
+              <div className="min-w-0 space-y-3 rounded-2xl border border-black/[0.07] bg-[#F6F6F4] p-4 dark:border-white/[0.07] dark:bg-[#1C1D21]">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.06] pb-2.5 dark:border-white/[0.07]">
+                  <span className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[#121214]">
+                    GraveScanner
+                  </span>
                   <ToneBadge tone={scannerCfg === null ? "muted" : scannerCfg.paused ? "bad" : "ok"}>
                     {scannerCfg === null ? "config unavailable" : scannerCfg.paused ? "paused" : "not paused"}
                   </ToneBadge>
@@ -312,34 +311,49 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                   </ToneBadge>
                 </div>
                 {scannerCfg === null ? (
-                  <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
+                  <p className="text-[13px] leading-relaxed text-[#525258]">
                     Config read failed{pulse.scanner.configError ? ` — ${pulse.scanner.configError}` : ""}. Authority and
                     oracle rows are withheld rather than guessed.
                   </p>
                 ) : (
-                  <div className="min-w-0 space-y-1.5 font-mono text-[11px]">
+                  <div className="min-w-0 space-y-2.5 font-mono text-[12.5px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[#7A7A7A]">authority</span>
-                      <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 text-[#4A4A4A]">
-                        <span className="whitespace-nowrap">{shortAddr(scannerCfg.authority, 6, 6)}</span> <CopyChip text={scannerCfg.authority} label="Copy scanner authority" />
-                      </span>
+                      <span className="shrink-0 text-[#66666D]">authority</span>
+                      <CopyChip
+                        text={scannerCfg.authority}
+                        displayText={shortAddr(scannerCfg.authority, 6, 6)}
+                        label="Copy scanner authority"
+                        className="bg-white"
+                      />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[#7A7A7A]">activity oracle</span>
-                      <span className="text-[#4A4A4A]">{shortAddr(scannerCfg.activityOracle, 6, 6)}</span>
+                      <span className="shrink-0 text-[#66666D]">activity oracle</span>
+                      <CopyChip
+                        text={scannerCfg.activityOracle}
+                        displayText={shortAddr(scannerCfg.activityOracle, 6, 6)}
+                        label="Copy activity oracle"
+                        className="bg-white"
+                      />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[#7A7A7A]">launch-price oracle</span>
-                      <span className="text-[#4A4A4A]">{shortAddr(scannerCfg.launchPriceOracle, 6, 6)}</span>
+                      <span className="shrink-0 text-[#66666D]">launch-price oracle</span>
+                      <CopyChip
+                        text={scannerCfg.launchPriceOracle}
+                        displayText={shortAddr(scannerCfg.launchPriceOracle, 6, 6)}
+                        label="Copy launch-price oracle"
+                        className="bg-white"
+                      />
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* GraveVault — live authority / pause (same min-w-0 discipline) */}
-              <div className="min-w-0 space-y-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">GraveVault</span>
+              {/* GraveVault — live authority / pause (deduplicated single CopyChip) */}
+              <div className="min-w-0 space-y-3 rounded-2xl border border-black/[0.07] bg-[#F6F6F4] p-4 dark:border-white/[0.07] dark:bg-[#1C1D21]">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.06] pb-2.5 dark:border-white/[0.07]">
+                  <span className="font-mono text-[12px] font-semibold uppercase tracking-[0.06em] text-[#121214]">
+                    GraveVault
+                  </span>
                   <ToneBadge tone={vaultCfg === null ? "muted" : vaultCfg.emergencyPaused ? "bad" : "ok"}>
                     {vaultCfg === null ? "config unavailable" : vaultCfg.emergencyPaused ? "emergency paused" : "not paused"}
                   </ToneBadge>
@@ -348,21 +362,26 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                   </ToneBadge>
                 </div>
                 {vaultCfg === null ? (
-                  <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
+                  <p className="text-[13px] leading-relaxed text-[#525258]">
                     Config read failed{pulse.vault.configError ? ` — ${pulse.vault.configError}` : ""}. The authority row
                     is withheld rather than guessed.
                   </p>
                 ) : (
-                  <div className="min-w-0 space-y-1.5 font-mono text-[11px]">
+                  <div className="min-w-0 space-y-2.5 font-mono text-[12.5px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[#7A7A7A]">authority</span>
-                      <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 text-[#4A4A4A]">
-                        <span className="whitespace-nowrap">{shortAddr(vaultCfg.authority, 6, 6)}</span> <CopyChip text={vaultCfg.authority} label="Copy vault authority" />
-                      </span>
+                      <span className="shrink-0 text-[#66666D]">authority</span>
+                      <CopyChip
+                        text={vaultCfg.authority}
+                        displayText={shortAddr(vaultCfg.authority, 6, 6)}
+                        label="Copy vault authority"
+                        className="bg-white"
+                      />
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[#7A7A7A]">pause gates</span>
-                      <span className="min-w-0 text-right text-[#6E6E6E]">salvage_pool only — claim_lp_proceeds stays live</span>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="shrink-0 text-[#66666D]">pause gates</span>
+                      <span className="min-w-0 text-right text-[#3A3A40]">
+                        salvage_pool only · claims stay live
+                      </span>
                     </div>
                   </div>
                 )}
@@ -370,13 +389,10 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
             </div>
           )}
 
-          {/* Oracle parity — presence/parity AS FACTS. The console never
-              claims rotation readiness and never suggests an action: oracle
-              registration/rotation is an authority-side process (the
-              assessment's B1/B2), not something a read-only view does. */}
+          {/* Oracle parity — presence/parity AS FACTS. */}
           {parity !== null && (
-            <p className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5 text-[11.5px] leading-relaxed text-[#6E6E6E]">
-              <span className="font-semibold text-[#4A4A4A]">Oracle parity:</span> {parity.summary}
+            <p className="rounded-2xl bg-[#F6F6F4] px-4 py-3 text-[13px] leading-relaxed text-[#525258] dark:border dark:border-white/[0.06] dark:bg-[#1C1D21]">
+              <span className="font-semibold text-[#121214]">Oracle parity:</span> {parity.summary}
             </p>
           )}
         </CardContent>
@@ -385,20 +401,20 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
       {/* Indexer health (P4.1 transport, surfaced here per P4.5) */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Indexer health · snapshot transport</CardTitle>
+          <CardTitle>Indexer health · snapshot transport</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2.5">
+        <CardContent className="space-y-3">
           {snapshotHealth === null ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-[14px] text-[#525258]">
               The snapshot transport has not completed a check in this session — no indexer health is asserted.
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <ToneBadge tone={snapshotHealth.dataState === "real" ? "ok" : snapshotHealth.dataState === "stale" ? "warn" : "muted"} dot>
                   artifact {snapshotHealth.artifactState} · {snapshotHealth.dataState}
                 </ToneBadge>
-                <span className="font-mono text-[11px] text-[#7A7A7A]">
+                <span className="font-mono text-[12px] text-[#66666D]">
                   checked {fmtUtcClock(new Date(snapshotHealth.checkedAtUnixMs))} UTC
                   {snapshotHealth.maxAgeMs !== null && snapshotHealth.ageMs !== null
                     ? ` · age ${(snapshotHealth.ageMs / 3_600_000).toFixed(1)} h / budget ${(snapshotHealth.maxAgeMs / 3_600_000).toFixed(0)} h`
@@ -406,15 +422,15 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                 </span>
               </div>
               {snapshotHealth.counts !== null && (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <MiniStat label="raw accounts" value={snapshotHealth.counts.rawAccounts.toLocaleString()} />
-                  <MiniStat label="parsed pools" value={snapshotHealth.counts.parsedPools.toLocaleString()} />
-                  <MiniStat label="supported WSOL pairs" value={snapshotHealth.counts.supportedWsolPairs.toLocaleString()} />
-                  <MiniStat label="M1 sourcing rejected" value={snapshotHealth.counts.m1SourcingRejected.toLocaleString()} />
-                  <MiniStat label="enriched" value={snapshotHealth.counts.enriched.toLocaleString()} />
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  <MiniStat label="Raw accounts" value={snapshotHealth.counts.rawAccounts.toLocaleString()} />
+                  <MiniStat label="Parsed pools" value={snapshotHealth.counts.parsedPools.toLocaleString()} />
+                  <MiniStat label="WSOL pairs" value={snapshotHealth.counts.supportedWsolPairs.toLocaleString()} />
+                  <MiniStat label="M1 rejected" value={snapshotHealth.counts.m1SourcingRejected.toLocaleString()} />
+                  <MiniStat label="Enriched" value={snapshotHealth.counts.enriched.toLocaleString()} />
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#7A7A7A]">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-[12px] text-[#66666D]">
                 <span>cluster {snapshotHealth.cluster ?? "—"}</span>
                 <span>indexer {snapshotHealth.indexerGitHead ? snapshotHealth.indexerGitHead.slice(0, 7) : "—"}</span>
                 <span>source {snapshotHealth.sourceKind}</span>
@@ -423,48 +439,58 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
               {snapshotHealth.failures.length > 0 && (
                 <ul className="space-y-1">
                   {snapshotHealth.failures.slice(0, 4).map((f, i) => (
-                    <li key={`${f.stage}-${f.pool ?? ""}-${i}`} className="font-mono text-[11px] text-[#7A7A7A]">
+                    <li key={`${f.stage}-${f.pool ?? ""}-${i}`} className="font-mono text-[12px] text-[#525258]">
                       {f.stage}
                       {f.pool ? ` · ${shortAddr(f.pool, 4, 4)}` : ""} — {f.reason}
                     </li>
                   ))}
                   {snapshotHealth.failures.length > 4 && (
-                    <li className="font-mono text-[11px] text-[#8A8A8A]">… {snapshotHealth.failures.length - 4} more</li>
+                    <li className="font-mono text-[12px] text-[#73737A]">… {snapshotHealth.failures.length - 4} more</li>
                   )}
                 </ul>
               )}
               {snapshotHealth.reason !== null && snapshotHealth.counts === null && (
-                <p className="text-[11.5px] leading-relaxed text-[#7A5210]">{snapshotHealth.reason}</p>
+                <details className="rounded-2xl bg-[#F6F6F4] px-4 py-2.5 text-[12.5px] text-[#525258] dark:border dark:border-white/[0.06] dark:bg-[#1C1D21]">
+                  <summary className="cursor-pointer font-mono text-[12px] font-medium text-[#7A5210]">
+                    Transport diagnostic detail
+                  </summary>
+                  <p className="mt-2 font-mono text-[12px] leading-relaxed text-[#7A5210]">
+                    {snapshotHealth.reason}
+                  </p>
+                </details>
               )}
             </>
           )}
         </CardContent>
       </Card>
 
-      {/* Invariants — compact register */}
+      {/* Invariants — crisp elevated register */}
       <Card>
         <CardContent className="p-0">
-          <div className="flex items-center justify-between border-b border-black/[0.09] px-4 py-2.5 sm:px-5">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
+          <div className="flex items-center justify-between border-b border-black/[0.06] px-6 py-4 dark:border-white/[0.07]">
+            <span className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-[#66666D]">
               Charter invariants
             </span>
-            <span className="font-mono text-[11px] tabular-nums text-[#8A8A8A]">
-              {CHARTER_INVARIANTS.length}
+            <span className="font-mono text-[12px] tabular-nums text-[#66666D]">
+              {CHARTER_INVARIANTS.length} rules
             </span>
           </div>
-          <ul className="divide-y divide-black/[0.08]">
+          <ul className="divide-y divide-black/[0.06]">
             {CHARTER_INVARIANTS.map((inv) => (
-              <li key={inv.id} className="px-4 py-2.5 sm:px-5">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <span className="font-mono text-[11px] font-semibold text-[#7A7A7A]">
+              <li
+                key={inv.id}
+                className="px-6 py-4 transition-colors hover:bg-[#F6F6F4]/70 dark:hover:bg-[#1C1D21]/60"
+              >
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <span className="font-mono text-[12px] font-semibold text-[#66666D]">
                     {inv.id}
                   </span>
-                  <span className="text-[13px] font-semibold text-foreground">
+                  <span className="text-[15px] font-medium text-[#121214]">
                     {inv.title}
                   </span>
-                  <span className="ml-auto flex items-center gap-2">
+                  <span className="ml-auto flex items-center gap-2.5">
                     {inv.error && (
-                      <span className="font-mono text-[11px] tabular-nums text-[#8C2323]/85">
+                      <span className="font-mono text-[12px] font-medium tabular-nums text-[#8C2323]">
                         {inv.error.split(" · ")[0]}
                       </span>
                     )}
@@ -481,7 +507,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                     </ToneBadge>
                   </span>
                 </div>
-                <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
+                <p className="mt-1 text-[13.5px] leading-relaxed text-[#525258]">
                   {inv.detail}
                 </p>
               </li>
@@ -491,24 +517,28 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
       </Card>
 
       {/* Programs */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <VaultChamberIcon className="h-4 w-4 text-[#1F5138]" />
-              GraveScanner · eligibility
+            <CardTitle className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2.5">
+                <VaultChamberIcon className="h-[18px] w-[18px] text-[#1F5138]" />
+                GraveScanner · eligibility
+              </span>
+              <ToneBadge tone="brand">devnet</ToneBadge>
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <CopyChip text={PROGRAM_IDS.graveScanner} label="Copy scanner program ID" />
-              <ToneBadge tone="brand">devnet</ToneBadge>
-            </div>
-            <ul className="space-y-1.5">
+          <CardContent className="space-y-4">
+            <CopyChip
+              text={PROGRAM_IDS.graveScanner}
+              displayText={shortAddr(PROGRAM_IDS.graveScanner, 10, 8)}
+              label="Copy scanner program ID"
+            />
+            <ul className="space-y-2.5">
               {SCANNER_IX.map(([name, desc]) => (
-                <li key={name} className="text-[12.5px] leading-relaxed">
-                  <span className="font-mono text-[#1F5138]">{name}</span>
-                  <span className="text-[#7A7A7A]"> — {desc}</span>
+                <li key={name} className="text-[13.5px] leading-relaxed">
+                  <span className="font-mono text-[12.5px] font-medium text-[#1F5138]">{name}</span>
+                  <span className="text-[#525258]"> — {desc}</span>
                 </li>
               ))}
             </ul>
@@ -517,21 +547,25 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
 
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <VaultChamberIcon className="h-4 w-4 text-[#404040]" />
-              GraveVault · settlement
+            <CardTitle className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2.5">
+                <VaultChamberIcon className="h-[18px] w-[18px] text-[#3A3A40]" />
+                GraveVault · settlement
+              </span>
+              <ToneBadge tone="brand">devnet</ToneBadge>
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <CopyChip text={PROGRAM_IDS.graveVault} label="Copy vault program ID" />
-              <ToneBadge tone="brand">devnet</ToneBadge>
-            </div>
-            <ul className="space-y-1.5">
+          <CardContent className="space-y-4">
+            <CopyChip
+              text={PROGRAM_IDS.graveVault}
+              displayText={shortAddr(PROGRAM_IDS.graveVault, 10, 8)}
+              label="Copy vault program ID"
+            />
+            <ul className="space-y-2.5">
               {VAULT_IX.map(([name, desc]) => (
-                <li key={name} className="text-[12.5px] leading-relaxed">
-                  <span className="font-mono text-[#404040]">{name}</span>
-                  <span className="text-[#7A7A7A]"> — {desc}</span>
+                <li key={name} className="text-[13.5px] leading-relaxed">
+                  <span className="font-mono text-[12.5px] font-medium text-[#121214]">{name}</span>
+                  <span className="text-[#525258]"> — {desc}</span>
                 </li>
               ))}
             </ul>
@@ -541,96 +575,100 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
 
       {/* Reference tables */}
       <Tabs defaultValue="config" className="w-full">
-        <TabsList className="flex h-auto flex-wrap gap-1 border-black/10 bg-[#F5F5F5] p-1">
-          <TabsTrigger value="config" className="data-[state=active]:bg-[#191919] data-[state=active]:text-white">Config</TabsTrigger>
-          <TabsTrigger value="pdas" className="data-[state=active]:bg-[#191919] data-[state=active]:text-white">PDA map</TabsTrigger>
-          <TabsTrigger value="errors" className="data-[state=active]:bg-[#191919] data-[state=active]:text-white">Error decoder</TabsTrigger>
+        <TabsList>
+          <TabsTrigger value="config">Config</TabsTrigger>
+          <TabsTrigger value="pdas">PDA map</TabsTrigger>
+          <TabsTrigger value="errors">Error decoder</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="config" className="mt-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
-                  <span className="flex items-center gap-2">
-                    <InvariantCoreIcon className="h-4 w-4 text-[#1F5138]" />
-                    ProtocolConfig — spec vs live
-                  </span>
-                  <ToneBadge tone={scannerCfg !== null && vaultCfg !== null ? "ok" : "muted"}>
-                    {scannerCfg !== null && vaultCfg !== null ? "live read" : "live read unavailable"}
-                  </ToneBadge>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <dl className="divide-y divide-black/[0.08] font-mono text-[12.5px]">
-                  {liveChecks.map((c) => (
-                    <div key={c.label} className="flex items-baseline justify-between gap-3 py-1.5">
-                      <dt className="text-[#7A7A7A]">{c.label}</dt>
-                      {/* min-w-0 lets the dd shrink so the nowrap "live …" badge
-                          wraps below the spec value on ≤320px screens */}
-                      <dd className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 text-right">
-                        <span className="text-[#8A8A8A]">spec {c.reference}</span>
-                        <ToneBadge tone={specCheckTone(c.status)}>
-                          {c.status === "unavailable" ? "live —" : c.status === "match" ? `live ${c.live} ✓` : `live ${c.live} ≠ spec`}
-                        </ToneBadge>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-                <p className="mt-2 text-[11px] leading-relaxed text-[#8A8A8A]">
-                  "differs" is not an error — the multisig authority may move config inside its Charter bounds; both
-                  values are shown. Reference-only rows are enforced in-transaction, not stored in config.
-                </p>
-              </CardContent>
-            </Card>
-
-            <div className="mx-auto w-full max-w-[28rem] space-y-4 lg:max-w-none">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Governance parameters</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <dl className="divide-y divide-black/[0.08] font-mono text-[12.5px]">
-                    {[
-                      ["timelock (parameter changes)", `${CONFIG.timelockHours} h`],
-                      ["public notice (standard upgrades)", `${CONFIG.noticeDays} days`],
-                      ["emergency timelock", `${CONFIG.emergencyTimelockHours} h + ${CONFIG.postMortemDays}-day post-mortem`],
-                      ["multisig", CONFIG.multisig],
-                    ].map(([k, v]) => (
-                      <div key={k} className="flex items-baseline justify-between gap-3 py-1.5">
-                        <dt className="text-[#7A7A7A]">{k}</dt>
-                        <dd className="text-right tabular-nums text-[#191919]">{v}</dd>
-                      </div>
+        <TabsContent value="config" className="mt-4 space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2.5">
+                  <InvariantCoreIcon className="h-[18px] w-[18px] text-[#1F5138]" />
+                  ProtocolConfig — spec vs live
+                </span>
+                <ToneBadge tone={scannerCfg !== null && vaultCfg !== null ? "ok" : "muted"} dot={scannerCfg !== null && vaultCfg !== null}>
+                  {scannerCfg !== null && vaultCfg !== null ? "live read" : "live read unavailable"}
+                </ToneBadge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] text-left font-mono text-[13px]">
+                  <thead>
+                    <tr className="border-b border-black/[0.06] bg-[#F6F6F4] text-[11px] uppercase tracking-[0.07em] text-[#66666D] dark:border-white/[0.07] dark:bg-[#1C1D21]">
+                      <th className="px-6 py-3 font-medium">Parameter</th>
+                      <th className="px-6 py-3 font-medium">Canonical spec</th>
+                      <th className="px-6 py-3 text-right font-medium">Live devnet</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black/[0.06]">
+                    {liveChecks.map((c) => (
+                      <tr key={c.label} className="transition-colors hover:bg-[#F6F6F4]/60 dark:hover:bg-[#1C1D21]/50">
+                        <td className="px-6 py-3 font-sans text-[13.5px] font-medium text-[#121214]">
+                          {c.label}
+                        </td>
+                        <td className="px-6 py-3 text-[#525258]">{c.reference}</td>
+                        <td className="px-6 py-3 text-right">
+                          <ToneBadge tone={specCheckTone(c.status)}>
+                            {c.status === "unavailable"
+                              ? "live —"
+                              : c.status === "match"
+                                ? `live ${c.live} ✓`
+                                : `live ${c.live} ≠ spec`}
+                          </ToneBadge>
+                        </td>
+                      </tr>
                     ))}
-                  </dl>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
+                  </tbody>
+                </table>
+              </div>
+              <p className="border-t border-black/[0.06] px-6 py-3.5 text-[12.5px] leading-relaxed text-[#66666D] dark:border-white/[0.07]">
+                &ldquo;differs&rdquo; is not an error — the multisig authority may move config inside its Charter bounds; both
+                values are shown. Reference-only rows are enforced in-transaction, not stored in config.
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Governance parameters</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <MiniStat label="Parameter timelock" value={`${CONFIG.timelockHours} h`} />
+                <MiniStat label="Upgrade notice" value={`${CONFIG.noticeDays} days`} />
+                <MiniStat label="Emergency timelock" value={`${CONFIG.emergencyTimelockHours} h + ${CONFIG.postMortemDays}d`} />
+                <MiniStat label="Multisig policy" value={CONFIG.multisig} />
+              </div>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="pdas" className="mt-4">
           <Card>
             <CardContent className="p-0">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-[12.5px]">
+                <table className="w-full min-w-[640px] text-left text-[13.5px]">
                   <thead>
-                    <tr className="border-b border-black/[0.09] bg-[#FCFCFC] font-mono text-[11px] uppercase tracking-[0.06em] text-[#868686]">
-                      <th className="px-4 py-3 font-medium">PDA</th>
-                      <th className="px-4 py-3 font-medium">Program</th>
-                      <th className="px-4 py-3 font-medium">Seeds</th>
-                      <th className="px-4 py-3 font-medium">Mutability</th>
+                    <tr className="border-b border-black/[0.06] bg-[#F6F6F4] font-mono text-[11px] uppercase tracking-[0.07em] text-[#66666D] dark:border-white/[0.07] dark:bg-[#1C1D21]">
+                      <th className="px-6 py-3.5 font-medium">PDA</th>
+                      <th className="px-6 py-3.5 font-medium">Program</th>
+                      <th className="px-6 py-3.5 font-medium">Seeds</th>
+                      <th className="px-6 py-3.5 font-medium">Mutability</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-black/[0.06]">
                     {PDAS.map(([name, prog, seeds, mut]) => (
-                      <tr key={name} className="border-b border-black/[0.07] last:border-0">
-                        <td className="px-4 py-2.5 font-mono text-[#191919]">{name}</td>
-                        <td className="px-4 py-2.5">
+                      <tr key={name} className="transition-colors hover:bg-[#F6F6F4]/60 dark:hover:bg-[#1C1D21]/50">
+                        <td className="px-6 py-3 font-mono text-[13px] font-medium text-[#121214]">{name}</td>
+                        <td className="px-6 py-3">
                           <ToneBadge tone={prog === "scanner" ? "ok" : "info"}>{prog}</ToneBadge>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#6E6E6E]">{seeds}</td>
-                        <td className="px-4 py-2.5 text-[#6E6E6E]">{mut}</td>
+                        <td className="px-6 py-3 font-mono text-[12px] text-[#525258]">{seeds}</td>
+                        <td className="px-6 py-3 text-[#525258]">{mut}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -643,54 +681,70 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
         <TabsContent value="errors" className="mt-4">
           <Card>
             <CardHeader>
-              <CardTitle className="flex flex-wrap items-center justify-between gap-3 text-base">
-                <span className="flex items-center gap-2">
-                  <FaultBeaconIcon className="h-4 w-4 text-[#7A5210]" />
+              <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+                <span className="flex items-center gap-2.5">
+                  <FaultBeaconIcon className="h-[18px] w-[18px] text-[#7A5210]" />
                   On-chain error decoder
                 </span>
-                <div className="relative w-full sm:w-72">
-                  <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A7A7A]" />
+                <div className="relative w-full sm:w-80">
+                  <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#73737A]" />
                   <Input
                     value={errQuery}
                     onChange={(e) => setErrQuery(e.target.value)}
                     placeholder="Code or name — try 7005"
-                    className="border-black/10 bg-[#F5F5F5] pl-8 font-mono text-xs placeholder:text-[#8A8A8A]"
+                    className="bg-[#F6F6F4] pl-10 font-mono text-[13px] placeholder:text-[#73737A]"
                     aria-label="Decode error code"
                   />
                 </div>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[11.5px] uppercase tracking-[0.06em] text-[#66666D]">
+                  Quick lookup:
+                </span>
+                {["7005", "7006", "6001", "6016", "7010"].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setErrQuery(preset)}
+                    className="rounded-full border border-black/[0.1] bg-[#F6F6F4] px-3 py-1 font-mono text-[12px] font-medium text-[#3A3A40] transition-colors hover:border-black/30 hover:text-[#121214]"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
               {codeMatch && (
-                <div className="rounded-[10px] border border-[#7A5210]/25 bg-[#FAF6EE] p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-lg font-bold tabular-nums text-[#7A5210]">
+                <div className="rounded-2xl border border-[#7A5210]/25 bg-[#FAF6EE] p-5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-mono text-[22px] font-semibold tabular-nums text-[#7A5210]">
                       {codeMatch.code}
                     </span>
-                    <span className="font-mono text-sm font-semibold text-foreground">
+                    <span className="font-mono text-[15px] font-semibold text-[#121214]">
                       {codeMatch.name}
                     </span>
                     <ToneBadge tone={codeMatch.program === "GraveScanner" ? "ok" : "info"}>
                       {codeMatch.program}
                     </ToneBadge>
                   </div>
-                  <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#4A4A4A]">
+                  <p className="mt-2 text-[14px] leading-relaxed text-[#3A3A40]">
                     {codeMatch.condition}
                   </p>
                 </div>
               )}
               {errMatches.length > 0 && !codeMatch && (
-                <ul className="space-y-1.5">
+                <ul className="space-y-2">
                   {errMatches.map((e) => (
                     <li
                       key={`${e.program}-${e.code}`}
-                      className="flex flex-wrap items-baseline gap-2 rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2 text-[12.5px]"
+                      className="flex flex-wrap items-baseline gap-2.5 rounded-2xl border border-black/[0.07] bg-[#F6F6F4] px-4 py-3 text-[13.5px]"
                     >
                       <span className="font-mono font-semibold tabular-nums text-[#7A5210]">
                         {e.code}
                       </span>
-                      <span className="font-mono text-[#191919]">{e.name}</span>
-                      <span className="flex-1 text-[#7A7A7A]">{e.condition}</span>
+                      <span className="font-mono font-medium text-[#121214]">{e.name}</span>
+                      <span className="flex-1 text-[#525258]">{e.condition}</span>
                       <ToneBadge tone={e.program === "GraveScanner" ? "ok" : "info"}>
                         {e.program === "GraveScanner" ? "scanner" : "vault"}
                       </ToneBadge>
@@ -699,12 +753,12 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                 </ul>
               )}
               {!errQuery && (
-                <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                  Scanner codes run 6000–6034, vault codes 7000–7022.
+                <p className="text-[13.5px] leading-relaxed text-[#525258]">
+                  GraveScanner custom error codes run 6000–6034; GraveVault codes run 7000–7022.
                 </p>
               )}
               {errQuery && errMatches.length === 0 && !codeMatch && (
-                <p className="text-[12.5px] text-[#7A7A7A]">
+                <p className="text-[13.5px] text-[#525258]">
                   No match — codes run 6000–6034 (GraveScanner) and 7000–7022 (GraveVault).
                 </p>
               )}
