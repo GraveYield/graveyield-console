@@ -59,22 +59,22 @@ function NavList({
             onClick={() => onSelect(item.id)}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-[background-color,box-shadow,color] duration-150",
+              "group flex w-full items-center gap-3.5 rounded-2xl px-3.5 py-2.5 text-left transition-[background-color,box-shadow,color] duration-150",
               isActive
                 ? "bg-white text-[#000000] shadow-[0_1px_4px_rgba(0,0,0,0.06),0_6px_16px_-4px_rgba(0,0,0,0.09)] dark:bg-[#1C1D21] dark:text-white dark:ring-1 dark:ring-white/10"
                 : "text-[#525258] hover:bg-[#ECECE8] hover:text-[#121214]",
             )}
           >
-            <span
+            <Icon
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors duration-150",
+                "h-6 w-6 shrink-0 transition-colors duration-150",
                 isActive
-                  ? "bg-[#121214] text-white dark:bg-white dark:text-[#0D0E10]"
-                  : "bg-[#EFEFEC] text-[#525258] group-hover:text-[#121214] dark:bg-[#151619] dark:text-[#A1A1AA] dark:group-hover:text-white",
+                  ? "text-[#000000] dark:text-white"
+                  : "text-[#525258] group-hover:text-[#121214] dark:text-[#A1A1AA] dark:group-hover:text-white",
               )}
-            >
-              <Icon className="h-[17px] w-[17px]" strokeWidth={1.95} aria-hidden="true" />
-            </span>
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span
                 className={cn(
