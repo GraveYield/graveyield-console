@@ -1,4 +1,4 @@
-# Graph Report - graveyield-console  (2026-12-23)
+# Graph Report - graveyield-console  (2026-12-24)
 
 ## Corpus Check
 - cluster-only mode — file stats not available
@@ -9,7 +9,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `67a21888`
+- Built from commit: `b2711724`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -588,7 +588,7 @@ Nodes (10): AckBody, dynamic, POST(), runtime, dynamic, GET(), runtime, timingSa
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `@solana/web3.js` connect `ref_bun_test` to `claims.tsx`, `claimsD4.test.ts`, `use-toast.ts`, `d6Observation.test.ts`, `claimsD6Gate.test.ts`, `claimsContract.ts`, `d6Acceptance17x6.test.ts`, `observation.ts`, `d6Suppression.test.ts`, `dependencies`, `d6Reconcile.test.ts`, `pdas.ts`, `inventory.ts`, `accountDecoders.ts`, `package.json`, `ownerCommit.ts`, `d6Classify.test.ts`, `config.ts`, `suppression.ts`, `claimsTransport.test.ts`, `SnapshotMerkleTree`, `d6-a-6-10-local-fork-drill.ts`, `claimsContract.test.ts`, `protocolLive.test.ts`, `claimsOnchain.ts`?**
-  _High betweenness centrality (0.145) - this node is a cross-community bridge._
+  _High betweenness centrality (0.149) - this node is a cross-community bridge._
 - **Are the 13 inferred relationships involving `runD6TickOnce()` (e.g. with `.admitRun()` and `.releaseRun()`) actually correct?**
   _`runD6TickOnce()` has 13 INFERRED edges - model-reasoned connections that need verification._
 - **Should `fleetContract.ts` be split into smaller, more focused modules?**
