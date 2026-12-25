@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { type Transaction } from "@solana/web3.js";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -30,7 +29,8 @@ import {
 } from "@/lib/gy/tx/machine";
 import {
   blockhashExpired,
-  buildClaimTransaction,
+  buildPreferredClaimTransaction,
+  type ClaimTransaction,
   deserializeClaimInstruction,
   fetchFreshBlockhash,
   simulateClaimTransaction,
@@ -431,7 +431,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
   const [prepError, setPrepError] = useState<string | null>(null);
   /** The exact unsigned transaction the RPC simulated — what the wallet will
    * be asked to sign is byte-for-byte what was shown. */
-  const [staged, setStaged] = useState<{ tx: Transaction; blockhash: string; lastValidBlockHeight: number } | null>(null);
+  const [staged, setStaged] = useState<{ tx: ClaimTransaction; blockhash: string; lastValidBlockHeight: number } | null>(null);
   const [simulation, setSimulation] = useState<{ ok: boolean; error: string | null; logs: string[] | null } | null>(null);
   /** A fresh machine run on explicit operator request after a terminal state. */
   const [runId, setRunId] = useState(0);
@@ -482,18 +482,19 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     if (!prepared || !connection || !publicKey) throw new Error("claim is not operable");
     const ix = deserializeClaimInstruction(prepared);
     const bh = await fetchFreshBlockhash(connection, "confirmed");
-    const stagedTx = buildClaimTransaction({
+    const stagedTx = buildPreferredClaimTransaction({
       instruction: ix,
       feePayer: publicKey,
       blockhash: bh.blockhash,
       lastValidBlockHeight: bh.lastValidBlockHeight,
+      supportedTransactionVersions: wallet?.adapter.supportedTransactionVersions,
     });
     setStaged({ tx: stagedTx, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight });
     return stagedTx;
-  }, [prepared, connection, publicKey]);
+  }, [prepared, connection, publicKey, wallet?.adapter]);
 
   const runSimulation = useCallback(
-    async (stagedTx: Transaction) => {
+    async (stagedTx: ClaimTransaction) => {
       if (!connection) return;
       const sim = await simulateClaimTransaction(connection, stagedTx);
       setSimulation(sim);
@@ -576,7 +577,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     } finally {
       if (mountedRef.current) setRunning(false);
     }
-  }, [wallet?.adapter, staged, connection, tx.signature, dispatch]);
+  }, [wallet?.adapter, staged, connection, tx.state, dispatch]);
 
   /* Stage 3 — submitted → reconciling | failed | confirmation-unknown. */
   useEffect(() => {

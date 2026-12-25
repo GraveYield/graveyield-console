@@ -44,7 +44,7 @@ function vault(over: Partial<VaultConfigLive> = {}): VaultConfigLive {
     protocolShareBps: 2000,
     maxPriorityFeeCeilingLamports: "3000000",
     maxSlippageBps: 300,
-    jupiterDustThresholdLamports: "10000",
+    jupiterDustThresholdLamports: "666666",
     timelockSeconds: "259200",
     emergencyPaused: false,
     bump: 255,

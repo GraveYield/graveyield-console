@@ -20,10 +20,12 @@ import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
 
 import {
+  DEFAULT_DEVNET_RPC_HOST,
   PROTOCOL_CONFIG_DISCRIMINATOR,
   base58Encode,
   decodeScannerConfigLive,
   decodeVaultConfigLive,
+  resolveTelemetryRpc,
   type ScannerConfigLive,
   type VaultConfigLive,
 } from "../protocolLive";
@@ -39,7 +41,7 @@ const NS3_ACTIVITY_ORACLE = "2ZygwHNXUBm3ESuvzxqL8ywdqKo8pkkcS6XfXQoZqf8o";
 /** NS-3 dedicated GraveScanner launch-price (C2) oracle signer — public key only. */
 const NS3_LAUNCH_PRICE_ORACLE = "97JVKVd6E8Tmax8AciUNA4U92hwEQxN9MpeAessQBcee";
 
-/** Build a byte-exact scanner ProtocolConfig account payload (NS-3 authority arrangement). */
+/** Build a byte-exact scanner ProtocolConfig account payload (NS-3 authority arrangement, 252B Phase 1). */
 function buildScannerConfig(): Uint8Array {
   const buf = new Uint8Array(252);
   buf.set(PROTOCOL_CONFIG_DISCRIMINATOR, 0);
@@ -56,10 +58,11 @@ function buildScannerConfig(): Uint8Array {
   putPubkey(buf, 123, NS3_ACTIVITY_ORACLE); // activity oracle — dedicated C1 signer
   putPubkey(buf, 155, NS3_LAUNCH_PRICE_ORACLE); // launch price oracle — dedicated C2 signer
   buf[187] = 255; // bump
+  dv.setBigUint64(188, 259_200n, true); // timelock_seconds (72h, P1.7)
   return buf;
 }
 
-/** Build a byte-exact vault ProtocolConfig account payload (NS-3 authority arrangement). */
+/** Build a byte-exact vault ProtocolConfig account payload (NS-3 authority arrangement, 210B Phase 1). */
 function buildVaultConfig(): Uint8Array {
   const buf = new Uint8Array(210);
   buf.set(PROTOCOL_CONFIG_DISCRIMINATOR, 0);
@@ -74,6 +77,8 @@ function buildVaultConfig(): Uint8Array {
   dv.setBigUint64(104, 259_200n, true); // timelock_seconds
   buf[112] = 1; // emergency_paused
   buf[113] = 255; // bump
+  putPubkey(buf, 114, NS3_ACTIVITY_ORACLE); // snapshot_oracle (P1.3)
+  dv.setUint16(146, 100, true); // min_lp_burn_bps (1.00%, P1.3)
   return buf;
 }
 
@@ -99,6 +104,12 @@ describe("protocolLive — scanner config decoder", () => {
     expect(cfg.activityOracle).toBe(NS3_ACTIVITY_ORACLE);
     expect(cfg.launchPriceOracle).toBe(NS3_LAUNCH_PRICE_ORACLE);
     expect(cfg.bump).toBe(255);
+    expect(cfg.timelockSeconds).toBe("259200");
+  });
+
+  test("decodes legacy 188B scanner payloads without timelockSeconds", () => {
+    const cfg = decodeScannerConfigLive(buildScannerConfig().subarray(0, 188));
+    expect(cfg.timelockSeconds).toBeUndefined();
   });
 
   test("fails closed on discriminator drift, truncation, and invalid bool", () => {
@@ -127,6 +138,14 @@ describe("protocolLive — vault config decoder", () => {
     expect(cfg.timelockSeconds).toBe("259200");
     expect(cfg.emergencyPaused).toBe(true);
     expect(cfg.bump).toBe(255);
+    expect(cfg.snapshotOracle).toBe(NS3_ACTIVITY_ORACLE);
+    expect(cfg.minLpBurnBps).toBe(100);
+  });
+
+  test("decodes legacy 114B vault payloads without Phase 1 snapshot fields", () => {
+    const cfg = decodeVaultConfigLive(buildVaultConfig().subarray(0, 114));
+    expect(cfg.snapshotOracle).toBeUndefined();
+    expect(cfg.minLpBurnBps).toBeUndefined();
   });
 
   test("fails closed on discriminator drift and truncation", () => {
@@ -134,6 +153,66 @@ describe("protocolLive — vault config decoder", () => {
     bad[0] = 0x00;
     expect(() => decodeVaultConfigLive(bad)).toThrow(/discriminator mismatch/);
     expect(() => decodeVaultConfigLive(buildVaultConfig().subarray(0, 30))).toThrow(/too short/);
+  });
+});
+
+describe("protocolLive — resolveTelemetryRpc", () => {
+  test("honors NEXT_PUBLIC_SOLANA_RPC_URL and strips secrets/queries from rpcHost", () => {
+    const prev = process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+    try {
+      process.env.NEXT_PUBLIC_SOLANA_RPC_URL = "https://user:pass@devnet.rpc.example/v2?api-key=SECRET";
+      const r = resolveTelemetryRpc();
+      expect(r.endpoint).toBe("https://user:pass@devnet.rpc.example/v2?api-key=SECRET");
+      expect(r.rpcHost).toBe("devnet.rpc.example");
+      expect(r.rpcHost).not.toContain("SECRET");
+      expect(r.rpcHost).not.toContain("pass");
+
+      // Loopback HTTP allowed for local-fork testing
+      process.env.NEXT_PUBLIC_SOLANA_RPC_URL = "http://127.0.0.1:8899";
+      expect(resolveTelemetryRpc()).toEqual({
+        endpoint: "http://127.0.0.1:8899/",
+        rpcHost: "127.0.0.1:8899",
+      });
+
+      // Non-loopback HTTP, uppercase HTTP, non-HTTP schemes, and protocol-relative URLs rejected
+      for (const bad of [
+        "http://evil.example/rpc",
+        "HTTP://evil.example/rpc",
+        "ws://127.0.0.1:8899",
+        "file:///etc/passwd",
+        "//evil.example/rpc",
+        "javascript:alert(1)",
+        "http://127.0.0.1.evil.com",
+      ]) {
+        process.env.NEXT_PUBLIC_SOLANA_RPC_URL = bad;
+        expect(resolveTelemetryRpc()).toEqual({
+          endpoint: `https://${DEFAULT_DEVNET_RPC_HOST}`,
+          rpcHost: DEFAULT_DEVNET_RPC_HOST,
+        });
+      }
+
+      // IPv6 loopback allowed
+      process.env.NEXT_PUBLIC_SOLANA_RPC_URL = "http://[::1]:8899";
+      expect(resolveTelemetryRpc()).toEqual({
+        endpoint: "http://[::1]:8899/",
+        rpcHost: "[::1]:8899",
+      });
+
+      // Bare host with query strips query secret from rpcHost
+      expect(resolveTelemetryRpc("foo.com?key=SECRET")).toEqual({
+        endpoint: "https://foo.com/?key=SECRET",
+        rpcHost: "foo.com",
+      });
+
+      // Explicit bare-host override works
+      expect(resolveTelemetryRpc("custom.devnet.example")).toEqual({
+        endpoint: "https://custom.devnet.example/",
+        rpcHost: "custom.devnet.example",
+      });
+    } finally {
+      if (prev === undefined) delete process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+      else process.env.NEXT_PUBLIC_SOLANA_RPC_URL = prev;
+    }
   });
 });
 

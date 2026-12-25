@@ -114,15 +114,25 @@ describe("awaitSignatureConfirmation — the bounded wait at the stated commitme
 });
 
 describe("reconcileClaimRecord — the honesty gate", () => {
-  test("a found record is the one path to 'found'", async () => {
-    const c = conn({ getAccountInfo: async () => ({ data: Uint8Array.from([1, 2, 3]) }) });
-    const out = await reconcileClaimRecord(c, "PDA");
+  const VALID_PDA = "5aocH2UAFixQneb5LzoNf2m3b92AUc9zFP6oWEh6Vnda";
+
+  test("a found record is the one path to 'found' and passes a PublicKey to getAccountInfo", async () => {
+    let received: unknown = null;
+    const c = conn({
+      getAccountInfo: async (address) => {
+        received = address;
+        return { data: Uint8Array.from([1, 2, 3]) };
+      },
+    });
+    const out = await reconcileClaimRecord(c, VALID_PDA);
     expect(out.kind).toBe("found");
+    expect(typeof (received as { toBase58?: () => string })?.toBase58).toBe("function");
+    expect((received as { toBase58: () => string }).toBase58()).toBe(VALID_PDA);
   });
 
   test("a clean read showing no account is 'absent' — the honest not-paid", async () => {
     const c = conn({ getAccountInfo: async () => null });
-    const out = await reconcileClaimRecord(c, "PDA");
+    const out = await reconcileClaimRecord(c, VALID_PDA);
     expect(out.kind).toBe("absent");
   });
 
@@ -132,7 +142,7 @@ describe("reconcileClaimRecord — the honesty gate", () => {
         throw new Error("rpc 429");
       },
     });
-    const out = await reconcileClaimRecord(c, "PDA");
+    const out = await reconcileClaimRecord(c, VALID_PDA);
     expect(out.kind).toBe("inconclusive");
     if (out.kind === "inconclusive") expect(out.error).toContain("429");
     expect(out.kind).not.toBe("absent");
@@ -140,8 +150,22 @@ describe("reconcileClaimRecord — the honesty gate", () => {
 
   test("a malformed record (no data) is inconclusive, not found", async () => {
     const c = conn({ getAccountInfo: async () => ({ data: undefined }) as never });
-    const out = await reconcileClaimRecord(c, "PDA");
+    const out = await reconcileClaimRecord(c, VALID_PDA);
     expect(out.kind).toBe("inconclusive");
+  });
+
+  test("an invalid base58 ClaimRecord PDA returns inconclusive without calling getAccountInfo", async () => {
+    let called = false;
+    const c = conn({
+      getAccountInfo: async () => {
+        called = true;
+        return null;
+      },
+    });
+    const out = await reconcileClaimRecord(c, "not-a-valid-base58-pubkey!!!");
+    expect(out.kind).toBe("inconclusive");
+    if (out.kind === "inconclusive") expect(out.error).toContain("invalid ClaimRecord PDA");
+    expect(called).toBe(false);
   });
 });
 

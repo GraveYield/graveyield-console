@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { InvariantCoreIcon, MerkleProofIcon, ProtocolPulseIcon, SalvorRadarIcon, TombstoneIcon, ToneBadge, ViewfinderReticleIcon } from "./widgets";
 import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive";
+import { toast } from "@/hooks/use-toast";
+import { useWalletConnectGuard } from "./providers";
 
 export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "watchlist" | "protocol";
 
@@ -139,6 +141,7 @@ function WalletButton() {
   const [bal, setBal] = useState<{ key: string; value: number } | null>(null);
   const [copied, setCopied] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const { beginUserConnect, hasProviderToasted } = useWalletConnectGuard();
   const address = publicKey?.toBase58() ?? null;
   const balance = address && bal?.key === address ? bal.value : null;
 
@@ -194,9 +197,34 @@ function WalletButton() {
     setOpen(false);
     if (wallet?.adapter.name === name) {
       connect().catch(() => {});
-    } else {
-      select(name);
+      return;
     }
+    const target = wallets.find((w) => w.adapter.name === name);
+    const canDirectConnect =
+      target !== undefined &&
+      (target.readyState === WalletReadyState.Installed ||
+        target.readyState === WalletReadyState.Loadable) &&
+      !target.adapter.connected &&
+      !target.adapter.connecting;
+    if (!canDirectConnect) {
+      select(name);
+      return;
+    }
+    // Suppress WalletProvider's autoConnect effect for this adapter before
+    // calling select(name) so connect() runs exactly once inside the click gesture.
+    beginUserConnect(target.adapter);
+    select(name);
+    target.adapter.connect().catch((err: unknown) => {
+      const msg = String((err as Error)?.message || (err as Error)?.name || "Could not connect to wallet.");
+      if (/not selected/i.test(msg)) return;
+      if (!hasProviderToasted(target.adapter)) {
+        toast({
+          title: "Wallet connection failed",
+          description: msg,
+          variant: "destructive",
+        });
+      }
+    });
   };
 
   const onCopy = async () => {

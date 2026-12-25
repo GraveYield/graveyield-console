@@ -134,10 +134,16 @@ export interface SimulationOutcome {
   logs: string[] | null;
 }
 
+export type ClaimTransaction = Transaction | VersionedTransaction;
+
 export interface SimulatableConnection {
-  simulateTransaction(transaction: Transaction): Promise<{
-    value: { err: unknown; logs: string[] | null } | null;
-  }>;
+  simulateTransaction(
+    transaction: Transaction,
+  ): Promise<{ value: { err: unknown; logs: string[] | null } | null }>;
+  simulateTransaction(
+    transaction: VersionedTransaction,
+    config?: { sigVerify?: boolean },
+  ): Promise<{ value: { err: unknown; logs: string[] | null } | null }>;
 }
 
 /**
@@ -147,10 +153,13 @@ export interface SimulatableConnection {
  */
 export async function simulateClaimTransaction(
   connectionLike: SimulatableConnection,
-  transaction: Transaction,
+  transaction: ClaimTransaction,
 ): Promise<SimulationOutcome> {
   try {
-    const result = await connectionLike.simulateTransaction(transaction);
+    const result =
+      transaction instanceof VersionedTransaction
+        ? await connectionLike.simulateTransaction(transaction, { sigVerify: false })
+        : await connectionLike.simulateTransaction(transaction);
     const value = result?.value ?? null;
     if (value === null) {
       return { ok: false, error: "simulation returned no value", logs: null };
@@ -199,4 +208,29 @@ export function buildVersionedClaimTransaction(opts: {
     instructions: [opts.instruction],
   }).compileToV0Message();
   return new VersionedTransaction(msg);
+}
+
+/**
+ * Build the preferred unsigned claim transaction based on the connected
+ * wallet's advertised `supportedTransactionVersions`: v0 `VersionedTransaction`
+ * when the wallet supports version `0` or `1`, otherwise legacy `Transaction`.
+ */
+export function buildPreferredClaimTransaction(opts: {
+  instruction: TransactionInstruction;
+  feePayer: PublicKey;
+  blockhash: string;
+  lastValidBlockHeight: number;
+  supportedTransactionVersions?: ReadonlySet<unknown> | null;
+}): ClaimTransaction {
+  if (
+    opts.supportedTransactionVersions?.has(0) ||
+    detectWalletTxVersion(opts.supportedTransactionVersions) === 1
+  ) {
+    return buildVersionedClaimTransaction({
+      instruction: opts.instruction,
+      feePayer: opts.feePayer,
+      blockhash: opts.blockhash,
+    });
+  }
+  return buildClaimTransaction(opts);
 }
