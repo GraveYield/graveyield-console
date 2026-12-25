@@ -49,17 +49,16 @@ const RETIRED = {
   },
 } as const;
 
-describe("PROGRAM_IDS — NS-3 assignment (deployment pending)", () => {
+describe("PROGRAM_IDS — NS-3 assignment (deployed 2026-11-12)", () => {
   test("pins the exact assigned NS-3 program IDs", () => {
     expect(PROGRAM_IDS.graveScanner).toBe(EXPECTED.graveScanner);
     expect(PROGRAM_IDS.graveVault).toBe(EXPECTED.graveVault);
   });
 
-  test("deployment state is explicitly PENDING (deployedAt null)", () => {
-    // NS-3 is NOT deployed or initialized yet. Flipping this to a date is
-    // a deliberate post-deployment act — it must happen together with the
-    // docs/DEVNET.md signature record, never silently.
-    expect(PROGRAM_IDS.deployedAt).toBeNull();
+  test("deployment state records the NS-3 Devnet deployment date (2026-11-12)", () => {
+    // Recorded in graveyield-protocol docs/DEVNET.md and
+    // W2_NS3_POST_DEPLOYMENT_ACCEPTANCE.md (56/56 Devnet checks PASS).
+    expect(PROGRAM_IDS.deployedAt).toBe("2026-11-12");
   });
 
   test("config PDAs are the honest derivation of [\"protocol_config\"]", async () => {

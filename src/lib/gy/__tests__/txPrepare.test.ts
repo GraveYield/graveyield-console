@@ -5,12 +5,13 @@
 // simulation ran).
 
 import { describe, expect, test } from "bun:test";
-import { PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 
 import type { PreparedClaimInstruction } from "../claimsContract";
 import {
   blockhashExpired,
   buildClaimTransaction,
+  buildPreferredClaimTransaction,
   buildVersionedClaimTransaction,
   detectWalletTxVersion,
   MAX_SUPPORTED_TX_VERSION,
@@ -240,5 +241,59 @@ describe("solana-dev tx version negotiation & versioned builder", () => {
     });
     expect(vtx.version).toBe(0);
     expect(vtx.message.compiledInstructions.length).toBe(1);
+  });
+
+  test("buildPreferredClaimTransaction picks v0 VersionedTransaction for wallets supporting 0/1, else legacy Transaction", () => {
+    const ix = deserializeClaimInstruction({
+      programId: "7VxUGJNgi1bZ8x4rTtLBNdgLs9sCLmUTpVE3on1nshya",
+      keys: [
+        { pubkey: "11111111111111111111111111111111", isSigner: true, isWritable: true },
+      ],
+      data: btoa("claim"),
+    });
+    const base = {
+      instruction: ix,
+      feePayer: new PublicKey("11111111111111111111111111111111"),
+      blockhash: "11111111111111111111111111111111",
+      lastValidBlockHeight: 123,
+    };
+    expect(
+      buildPreferredClaimTransaction({ ...base, supportedTransactionVersions: new Set(["legacy", 0]) }) instanceof
+        VersionedTransaction,
+    ).toBe(true);
+    expect(
+      buildPreferredClaimTransaction({ ...base, supportedTransactionVersions: new Set(["legacy", 1]) }) instanceof
+        VersionedTransaction,
+    ).toBe(true);
+    expect(
+      buildPreferredClaimTransaction({ ...base, supportedTransactionVersions: new Set(["legacy"]) }) instanceof
+        Transaction,
+    ).toBe(true);
+    expect(buildPreferredClaimTransaction(base) instanceof Transaction).toBe(true);
+  });
+
+  test("simulateClaimTransaction passes { sigVerify: false } for unsigned VersionedTransaction", async () => {
+    const ix = deserializeClaimInstruction({
+      programId: "7VxUGJNgi1bZ8x4rTtLBNdgLs9sCLmUTpVE3on1nshya",
+      keys: [
+        { pubkey: "11111111111111111111111111111111", isSigner: true, isWritable: true },
+      ],
+      data: btoa("claim"),
+    });
+    const vtx = buildVersionedClaimTransaction({
+      instruction: ix,
+      feePayer: new PublicKey("11111111111111111111111111111111"),
+      blockhash: "11111111111111111111111111111111",
+    });
+    let seenConfig: unknown = null;
+    const conn = {
+      simulateTransaction: async (_tx: unknown, config?: unknown) => {
+        seenConfig = config;
+        return { value: { err: null, logs: null } };
+      },
+    } as SimulatableConnection;
+    const out = await simulateClaimTransaction(conn, vtx);
+    expect(out.ok).toBe(true);
+    expect(seenConfig).toEqual({ sigVerify: false });
   });
 });

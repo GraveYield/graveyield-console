@@ -54,7 +54,7 @@ const SCANNER_ERRORS: [number, string, string][] = [
   [6003, "UnsupportedAmm", "AMM program mismatch or unsupported pool layout."],
   [6004, "MathOverflow", "Arithmetic overflow during eligibility computation."],
   [6005, "InvalidClock", "Clock sysvar unavailable or returned invalid data."],
-  [6006, "InvariantViolation", "Config update violates a locked invariant; no-op pause toggle."],
+  [6006, "InvariantViolation", "Config init/update violates a locked invariant (Mainnet floors, timelock bounds, non-zero authority/oracles, or no-op toggle/update)."],
   [6007, "AmmAdapterUnimplemented", "AMM adapter registered but parser is a pre-mainnet stub."],
   [6008, "LockerAdapterUnimplemented", "Locker adapter registered but not implemented."],
   [6009, "PoolDataParseError", "Pool account data did not match the expected layout."],
@@ -80,6 +80,9 @@ const SCANNER_ERRORS: [number, string, string][] = [
   [6032, "InvalidLaunchPrice", "Attested launch price is zero."],
   [6033, "LaunchPriceMintMismatch", "Recorded baseline belongs to a different token pair."],
   [6034, "CertStillValid", "Phase 2 re-run while a live cert exists — wait for TTL, then reissue."],
+  [6035, "TimelockNotElapsed", "Queued config update or pending authority transfer cannot execute before its 72h+ timelock ETA."],
+  [6036, "AuthorityTransferPending", "propose_authority called while a pending_authority transfer is already active; cancel it first."],
+  [6037, "NoPendingAuthorityTransfer", "accept_authority or cancel_authority_transfer called with no pending transfer."],
 ];
 
 const VAULT_ERRORS: [number, string, string][] = [
@@ -90,14 +93,14 @@ const VAULT_ERRORS: [number, string, string][] = [
   [7004, "InvalidShareSplit", "Shares did not sum to 10,000 bps."],
   [7005, "ProtocolShareExceedsCeiling", "Attempted to raise the protocol share above the Charter ceiling."],
   [7006, "LpHolderPoolUnsweepable", "Attempted to sweep the LP vault — unsweepable, ever."],
-  [7007, "SlippageExceeded", "Jupiter swap-leg slippage exceeded the configured maximum."],
+  [7007, "SlippageExceeded", "Jupiter swap-leg slippage exceeded max, or max_slippage_bps configured outside 1..=1,000."],
   [7008, "PriorityFeeExceedsCeiling", "Priority fee above the Charter ceiling (SDK-enforced)."],
   [7009, "MathOverflow", "Overflow during distribution math."],
   [7010, "InvalidClaimProof", "Holder not in the snapshot tree, or proof invalid."],
   [7011, "ClaimAlreadyProcessed", "Already claimed for this (pool, holder) pair."],
   [7012, "BelowDustThreshold", "Quote output below the dust threshold (skipped in v1.0)."],
   [7013, "PreflightFailed", "Pre-flight check against the on-chain pool failed."],
-  [7014, "TimelockNotElapsed", "72h timelock window not yet elapsed (multisig-enforced)."],
+  [7014, "TimelockNotElapsed", "On-chain timelock window (floor 72h) has not elapsed for execute_config_update or accept_authority."],
   [7015, "AmmRedemptionFailed", "remove_liquidity CPI errored or returned zero."],
   [7016, "JupiterSwapFailed", "Jupiter v6 swap CPI errored or returned zero."],
   [7017, "AmmCpiUnimplemented", "CPI adapter is a pre-mainnet stub — not Raydium V4."],
@@ -105,7 +108,18 @@ const VAULT_ERRORS: [number, string, string][] = [
   [7019, "UnsupportedBaseToken", "Pool does not have exactly one WSOL side."],
   [7020, "DustNothingToSweep", "sweep_dust found no retained memecoin."],
   [7021, "DustAlreadySwept", "sweep_dust already ran for this pool — one-shot by design."],
-  [7022, "InvariantViolation", "No-op emergency_pause toggle — refuses first."],
+  [7022, "InvariantViolation", "On-chain invariant violated (no-op pause toggle, invalid init/config bounds, zero oracle/authority, or invalid treasury withdraw destination/amount)."],
+  [7023, "SnapshotAttestationMissing", "salvage_pool was not immediately preceded by an ed25519 verify instruction."],
+  [7024, "InvalidSnapshotAttestationOffsets", "Snapshot ed25519 verify instruction failed canonical layout or CPI-wrapper spoof checks."],
+  [7025, "SnapshotOracleMismatch", "Snapshot attestation signer does not match configured non-zero snapshot_oracle."],
+  [7026, "SnapshotAttestationBindingMismatch", "Signed 192-byte GY_SNAP1 snapshot attestation failed domain, pool, mint, root, supply, or min burn bindings."],
+  [7027, "SnapshotAttestationStale", "Snapshot attestation issued_slot aged out of SlotHashes (~512-slot window)."],
+  [7028, "SnapshotAttestationSlotHashMismatch", "Snapshot attestation slot_hash does not match SlotHashes for issued_slot."],
+  [7029, "SnapshotAttestationSlotInvalid", "Snapshot attestation issued_slot is zero or in the future."],
+  [7030, "InsufficientLpBurn", "salvor_lp_amount is below max(ceil(supply * min_lp_burn_bps / 10_000).max(1), attested_min_lp_burn)."],
+  [7031, "InsufficientTreasuryBalance", "withdraw_protocol_treasury exceeds balance above rent-exempt floor."],
+  [7032, "AuthorityTransferPending", "propose_authority called while another pending_authority transfer is active."],
+  [7033, "NoPendingAuthorityTransfer", "accept_authority or cancel_authority_transfer called with no active proposal."],
 ];
 
 const ALL_ERRORS: { program: string; code: number; name: string; condition: string }[] = [
@@ -114,26 +128,39 @@ const ALL_ERRORS: { program: string; code: number; name: string; condition: stri
 ];
 
 const SCANNER_IX = [
-  ["initialize", "Creates ProtocolConfig — thresholds, cert TTL, pause flag."],
+  ["initialize", "Creates ProtocolConfig — thresholds, cert TTL, timelock (72h..30d), pause flag."],
   ["record_launch_price", "Init-once LaunchPrice PDA (C2 baseline) from an oracle-signed attestation."],
   ["evaluate_pool_phase_1", "Evaluates all six criteria; writes the EligibilityAnchor (first_eligible_epoch)."],
   ["evaluate_pool_phase_2", "Re-evaluates after the epoch gap; bitmap equality required; issues the EligibilityCert."],
   ["invalidate_anchor", "Multisig-only censor of a wrong Phase 1 pass."],
   ["sweep_stale_anchor", "Permissionless rent reclaim for anchors older than 14 days."],
-  ["update_protocol_config", "Multisig-only bounded threshold updates."],
-  ["emergency_pause", "Multisig-only pause; gates evaluate_pool_* only."],
+  ["queue_config_update", "Queues bounded threshold/oracle updates into PendingConfigUpdate (72h+ timelock)."],
+  ["execute_config_update", "Executes a queued config update after its on-chain timelock ETA elapses."],
+  ["cancel_config_update", "Authority-only cancellation of a queued config update."],
+  ["propose_authority", "Starts 2-step authority transfer with 72h+ timelock."],
+  ["accept_authority", "Pending authority finalizes transfer after timelock ETA."],
+  ["cancel_authority_transfer", "Cancels an active pending authority transfer."],
+  ["emergency_pause", "Immediate multisig-only pause; gates evaluate_pool_* only."],
 ] as const;
 
 const VAULT_IX = [
-  ["initialize", "Creates ProtocolConfig — 40/40/20 shares, fee/slippage/dust params, pause flag."],
-  ["salvage_pool", "The settlement instruction. One salvage per pool, ever."],
+  ["initialize", "Creates ProtocolConfig (40/40/20, fee/slippage/dust/min_lp_burn_bps) and pre-seeds protocol_treasury rent."],
+  ["salvage_pool", "Oracle-attested GY_SNAP1 settlement instruction. One salvage per pool, ever."],
   ["claim_lp_proceeds", "Merkle-verified pro-rata withdrawal — live during pause."],
-  ["update_protocol_config", "Multisig-only share updates; 20% ceiling enforced on-chain."],
-  ["emergency_pause", "Multisig-only pause; gates salvage_pool only."],
+  ["sweep_dust", "One-shot sweep of retained below-dust memecoin to protocol_treasury."],
+  ["withdraw_protocol_treasury", "Authority-gated withdrawal preserving protocol_treasury rent-exempt floor."],
+  ["queue_config_update", "Queues bounded share/oracle/floor updates into PendingConfigUpdate (72h+ timelock; 20% ceiling enforced)."],
+  ["execute_config_update", "Executes a queued config update after its on-chain timelock ETA elapses."],
+  ["cancel_config_update", "Authority-only cancellation of a queued config update."],
+  ["propose_authority", "Starts 2-step authority transfer with 72h+ timelock."],
+  ["accept_authority", "Pending authority finalizes transfer after timelock ETA."],
+  ["cancel_authority_transfer", "Cancels an active pending authority transfer."],
+  ["emergency_pause", "Immediate multisig-only pause; gates salvage_pool only."],
 ] as const;
 
 const PDAS = [
   ["ProtocolConfig", "both", "[\"protocol_config\"]", "governance-writable"],
+  ["PendingConfigUpdate", "both", "[\"pending_config_update\"]", "timelock queue (72h+)"],
   ["LaunchPrice", "scanner", "[\"launch_price\", amm_program_id, pool]", "init-once"],
   ["EligibilityAnchor", "scanner", "[\"eligibility_anchor\", amm_program_id, pool]", "per-epoch; sweepable when stale"],
   ["EligibilityCert", "scanner", "[\"eligibility_cert\", amm_program_id, pool]", "expiry-gated reissue"],
@@ -225,7 +252,7 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
     ),
     specCheck("protocol share ceiling", "2,000 bps — Charter", "2000", null), // enforced on-chain (7005), not config — reference-only
     specCheck("max slippage", "300 bps", "300", vaultCfg !== null ? String(vaultCfg.maxSlippageBps) : null),
-    specCheck("jupiter dust threshold", "10,000 lamports", "10000", vaultCfg?.jupiterDustThresholdLamports ?? null),
+    specCheck("jupiter dust threshold", "666,666 lamports (implied WSOL)", "666666", vaultCfg?.jupiterDustThresholdLamports ?? null),
     specCheck("timelock (parameter changes)", `${CONFIG.timelockHours} h`, String(CONFIG.timelockHours * 3600), vaultCfg?.timelockSeconds ?? null),
   ];
 
@@ -754,12 +781,12 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
               )}
               {!errQuery && (
                 <p className="text-[13.5px] leading-relaxed text-[#525258]">
-                  GraveScanner custom error codes run 6000–6034; GraveVault codes run 7000–7022.
+                  GraveScanner custom error codes run 6000–6037; GraveVault codes run 7000–7033.
                 </p>
               )}
               {errQuery && errMatches.length === 0 && !codeMatch && (
                 <p className="text-[13.5px] text-[#525258]">
-                  No match — codes run 6000–6034 (GraveScanner) and 7000–7022 (GraveVault).
+                  No match — codes run 6000–6037 (GraveScanner) and 7000–7033 (GraveVault).
                 </p>
               )}
             </CardContent>

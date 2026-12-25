@@ -22,6 +22,8 @@
 // canonical SDK (the browser never derives PDAs — P4.4 contract); this
 // module only reads the account at that address.
 
+import { PublicKey } from "@solana/web3.js";
+
 export type SignatureConfirmation =
   | { kind: "seen"; commitment: "confirmed" | "finalized" }
   | { kind: "on-chain-failed"; err: string }
@@ -34,7 +36,7 @@ export interface SignatureStatusLike {
 
 export interface StatusConnection {
   getSignatureStatuses(signatures: string[]): Promise<{ value: (SignatureStatusLike | null)[] }>;
-  getAccountInfo(address: string): Promise<{ data: Uint8Array | unknown[] } | null>;
+  getAccountInfo(address: PublicKey): Promise<{ data: Uint8Array | unknown[] } | null>;
 }
 
 export interface AwaitConfirmationOptions {
@@ -103,9 +105,19 @@ export async function reconcileClaimRecord(
   claimRecordPda: string,
 ): Promise<ClaimRecordReconciliation> {
   const atUnixMs = Date.now();
+  let pda: PublicKey;
+  try {
+    pda = new PublicKey(claimRecordPda);
+  } catch (err) {
+    return {
+      kind: "inconclusive",
+      error: `invalid ClaimRecord PDA: ${String((err as Error).message ?? err).slice(0, 160)}`,
+      atUnixMs,
+    };
+  }
   let info: { data: Uint8Array | unknown[] } | null;
   try {
-    info = await connectionLike.getAccountInfo(claimRecordPda);
+    info = await connectionLike.getAccountInfo(pda);
   } catch (err) {
     return {
       kind: "inconclusive",

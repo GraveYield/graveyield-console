@@ -3,7 +3,7 @@
 //
 //   1. BYTE PINS — every byte-identical vendored file must hash exactly to
 //      its recorded value (recorded at vendoring time from
-//      graveyield-protocol@2b0bc240e7db2c551bc9b2034bc133110a353ce2 sdk/src).
+//      graveyield-protocol@d1fa04508ca14794627b931ab84ef835e249716b sdk/src).
 //      Any local edit fails here; taking an upstream update means re-copying
 //      and re-pinning deliberately (see vendor/graveyield-sdk/PROVENANCE.md).
 //   2. LIVE-CLUSTER PDA PIN — the vendored PDA derivation must reproduce the
@@ -36,18 +36,20 @@ import {
   verifyMerkleProof,
 } from "../vendor/graveyield-sdk/merkle";
 import { AccountDisc, VaultIx } from "../vendor/graveyield-sdk/discriminators";
+import { decodeGraveYieldErrorCode } from "../vendor/graveyield-sdk/errors";
 
 const VENDOR = join(import.meta.dir, "..", "vendor", "graveyield-sdk");
 
 /* ── 1. Byte pins (sha256, recorded at vendoring time) ─────────────── */
 
 const BYTE_PINS: Record<string, string> = {
-  "accountDecoders.ts": "35b48cbc0ad0a44a08ee55c7a2af163c38e24cd7a12ad728ac326a29b69ff7c2",
+  "accountDecoders.ts": "abaeeb5e2833cd05ad6545af7f4d433abc9f66ec3c40db2f2f88ceff98b69118",
   "borsh.ts": "116159fdba7c83607eda5108773728c738fb704127ad8fb74918ffe85b3f41ed",
-  "discriminators.ts": "c134f5147766ae4cd028561987d21e8594449f5db6b2165399743097793c56d4",
-  "errors.ts": "faa90fe621c73ae4fbb5f385e494ef4b3d865e00c4290438dc1c14bc482b4bcf",
+  "discriminators.ts": "d98d98f46fe1f8d443325bed618d73d31836485f4411a51ce4dd2475acffaa88",
+  "errors.ts": "0639d7202f776e3f8303d1d6291f8042a246b46ad3be2bff8e6e80b11b680dfd",
   "merkle.ts": "9a9aac02dde491d02b7e7f185f82edf8367f32a556bd4de2af385a6bdcae4f08",
-  "pdas.ts": "a24745c46617da4c05555e107ed8ad1e4e53e7960aecde4b98ef9dfd087b2e0e",
+  "pdas.ts": "4ef363b53485864af09588914dfc76d74f8138b703f9951520b644ffcfdd98f0",
+  "raydiumV4Constants.ts": "083801492a07ddbc0e7d3aecba1e10dfc350d536ebee20ad1651ce3cf45f50a8",
   "web3compat.ts": "cf750ef115d33d90a8dd98bab4e14c67b334a55dc8940cc64f593f2cc5a643e9",
 };
 
@@ -62,7 +64,14 @@ describe("vendored canonical SDK — byte pins", () => {
 
   test("PROVENANCE.md exists and names the canonical commit", () => {
     const md = readFileSync(join(VENDOR, "PROVENANCE.md"), "utf8");
-    expect(md).toContain("2b0bc240e7db2c551bc9b2034bc133110a353ce2");
+    expect(md).toContain("d1fa04508ca14794627b931ab84ef835e249716b");
+  });
+
+  test("decodes Phase 1 custom error codes (7022, 7030, 7033, 6037)", () => {
+    expect(decodeGraveYieldErrorCode(7022)?.name).toBe("InvariantViolation");
+    expect(decodeGraveYieldErrorCode(7030)?.name).toBe("InsufficientLpBurn");
+    expect(decodeGraveYieldErrorCode(7033)?.name).toBe("NoPendingAuthorityTransfer");
+    expect(decodeGraveYieldErrorCode(6037)?.name).toBe("NoPendingAuthorityTransfer");
   });
 });
 

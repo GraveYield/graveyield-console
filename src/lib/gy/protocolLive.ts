@@ -32,6 +32,8 @@ export interface ScannerConfigLive {
   activityOracle: string;
   launchPriceOracle: string;
   bump: number;
+  /** Phase 1 P1.7 / DR-015 timelock window (present on 252B configs). */
+  timelockSeconds?: string;
 }
 
 export interface VaultConfigLive {
@@ -45,6 +47,10 @@ export interface VaultConfigLive {
   timelockSeconds: string;
   emergencyPaused: boolean;
   bump: number;
+  /** Phase 1 P1.3 / DR-014 snapshot attestation oracle (present on 210B configs). */
+  snapshotOracle?: string;
+  /** Phase 1 P1.3 / DR-014 minimum LP burn floor in bps (present on 210B configs). */
+  minLpBurnBps?: number;
 }
 
 export interface ProgramPulse<C> {
@@ -120,7 +126,8 @@ export function decodeScannerConfigLive(data: Uint8Array): ScannerConfigLive {
   const paused = data[o] === 1; o += 1;
   const activityOracle = readPubkey(data, o); o += 32;
   const launchPriceOracle = readPubkey(data, o); o += 32;
-  const bump = data[o];
+  const bump = data[o]; o += 1;
+  const timelockSeconds = data.length >= o + 8 ? readU64(data, o).toString() : undefined;
   if (authority.length === 0) throw new Error("decode produced empty authority");
   return {
     authority,
@@ -135,6 +142,7 @@ export function decodeScannerConfigLive(data: Uint8Array): ScannerConfigLive {
     activityOracle,
     launchPriceOracle,
     bump,
+    ...(timelockSeconds !== undefined ? { timelockSeconds } : {}),
   };
 }
 
@@ -159,7 +167,9 @@ export function decodeVaultConfigLive(data: Uint8Array): VaultConfigLive {
   const jupiterDustThresholdLamports = readU64(data, o); o += 8;
   const timelockSeconds = readU64(data, o); o += 8;
   const emergencyPaused = data[o] === 1; o += 1;
-  const bump = data[o];
+  const bump = data[o]; o += 1;
+  const snapshotOracle = data.length >= o + 34 ? readPubkey(data, o) : undefined;
+  const minLpBurnBps = data.length >= o + 34 ? readU16(data, o + 32) : undefined;
   return {
     authority,
     lpHolderShareBps,
@@ -171,6 +181,8 @@ export function decodeVaultConfigLive(data: Uint8Array): VaultConfigLive {
     timelockSeconds: timelockSeconds.toString(),
     emergencyPaused,
     bump,
+    ...(snapshotOracle !== undefined ? { snapshotOracle } : {}),
+    ...(minLpBurnBps !== undefined ? { minLpBurnBps } : {}),
   };
 }
 
@@ -180,9 +192,62 @@ interface RpcAccountInfo {
   owner: string;
 }
 
+function isAllowedRpcUrl(url: URL): boolean {
+  if (url.protocol === "https:") return true;
+  if (url.protocol === "http:") {
+    return (
+      url.hostname === "127.0.0.1" ||
+      url.hostname === "localhost" ||
+      url.hostname === "[::1]" ||
+      url.hostname === "::1"
+    );
+  }
+  return false;
+}
+
+const HAS_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/**
+ * Resolve telemetry RPC endpoint (honoring NEXT_PUBLIC_SOLANA_RPC_URL when
+ * omitted). Rejects non-loopback http:// URLs, non-HTTP schemes,
+ * protocol-relative URLs, and malformed strings by falling back to the
+ * canonical devnet endpoint. `rpcHost` always returns `url.host`
+ * (host[:port] only — strips userinfo, path, and `?api-key=...` query params
+ * so secrets never reach UI/tooltips).
+ */
+export function resolveTelemetryRpc(rpcOverride?: string): { endpoint: string; rpcHost: string } {
+  const parseCandidate = (raw: string): { endpoint: string; rpcHost: string } | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("//")) return null;
+    try {
+      // Distinguish explicit schemes (HTTP:, ws:, file:, javascript:) from
+      // bare host[:port] values (e.g. custom.devnet.example:8443).
+      const hasExplicitScheme =
+        trimmed.includes("://") ||
+        (HAS_SCHEME_RE.test(trimmed) && !/^[a-zA-Z0-9.-]+:\d+(\/|$|\?|#)/.test(trimmed));
+      const url = hasExplicitScheme ? new URL(trimmed) : new URL(`https://${trimmed}`);
+      if (!isAllowedRpcUrl(url)) return null;
+      return { endpoint: url.toString(), rpcHost: url.host };
+    } catch {
+      return null;
+    }
+  };
+  if (rpcOverride !== undefined && rpcOverride.trim().length > 0) {
+    const parsed = parseCandidate(rpcOverride);
+    if (parsed) return parsed;
+    return { endpoint: `https://${DEFAULT_DEVNET_RPC_HOST}`, rpcHost: DEFAULT_DEVNET_RPC_HOST };
+  }
+  const envRaw = process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+  if (envRaw && envRaw.trim().length > 0) {
+    const parsed = parseCandidate(envRaw);
+    if (parsed) return parsed;
+  }
+  return { endpoint: `https://${DEFAULT_DEVNET_RPC_HOST}`, rpcHost: DEFAULT_DEVNET_RPC_HOST };
+}
+
 /** Minimal JSON-RPC getAccountInfo — base64 payload, no web3.js dependency. */
-async function getAccountInfo(host: string, address: string): Promise<RpcAccountInfo | null> {
-  const res = await fetch(`https://${host}`, {
+async function getAccountInfo(endpoint: string, address: string): Promise<RpcAccountInfo | null> {
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -207,7 +272,7 @@ function b64ToBytes(b64: string): Uint8Array {
 }
 
 async function readProgram<C>(
-  host: string,
+  endpoint: string,
   programId: string,
   configPda: string,
   decode: (data: Uint8Array) => C,
@@ -220,13 +285,13 @@ async function readProgram<C>(
     configError: null,
   };
   try {
-    const prog = await getAccountInfo(host, programId);
+    const prog = await getAccountInfo(endpoint, programId);
     pulse.executable = prog ? prog.executable : false;
   } catch {
     pulse.executable = null; // lookup unavailable — recorded, not guessed
   }
   try {
-    const cfg = await getAccountInfo(host, configPda);
+    const cfg = await getAccountInfo(endpoint, configPda);
     if (!cfg) {
       pulse.configError = "config PDA not found on devnet";
     } else {
@@ -239,10 +304,11 @@ async function readProgram<C>(
 }
 
 /** Fetch the full pulse. Partial availability is preserved per program. */
-export async function fetchProtocolPulse(rpcHost: string = DEFAULT_DEVNET_RPC_HOST): Promise<ProtocolPulse> {
+export async function fetchProtocolPulse(rpcHostOrUrl?: string): Promise<ProtocolPulse> {
+  const { endpoint, rpcHost } = resolveTelemetryRpc(rpcHostOrUrl);
   const [scanner, vault] = await Promise.all([
-    readProgram(rpcHost, PROGRAM_IDS.graveScanner, PROGRAM_IDS.scannerConfigPda, decodeScannerConfigLive),
-    readProgram(rpcHost, PROGRAM_IDS.graveVault, PROGRAM_IDS.vaultConfigPda, decodeVaultConfigLive),
+    readProgram(endpoint, PROGRAM_IDS.graveScanner, PROGRAM_IDS.scannerConfigPda, decodeScannerConfigLive),
+    readProgram(endpoint, PROGRAM_IDS.graveVault, PROGRAM_IDS.vaultConfigPda, decodeVaultConfigLive),
   ]);
   return { fetchedAtUnixMs: Date.now(), rpcHost, scanner, vault };
 }
@@ -275,9 +341,10 @@ function asNonNegativeInt(v: unknown): number | null {
 }
 
 export async function fetchEpochTelemetry(
-  rpcHost: string = DEFAULT_DEVNET_RPC_HOST,
+  rpcHostOrUrl?: string,
 ): Promise<EpochTelemetry> {
-  const res = await fetch(`https://${rpcHost}`, {
+  const { endpoint, rpcHost } = resolveTelemetryRpc(rpcHostOrUrl);
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getEpochInfo", params: [] }),

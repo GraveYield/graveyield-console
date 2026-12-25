@@ -3,8 +3,8 @@
 // Every constant below is transcribed from the canonical sources:
 //   - docs/PROTOCOL_SPEC.md §2–§4 (frozen architecture, six criteria)
 //   - docs/whitepaper.md §3–§5 (criteria, 40/40/20, charter invariants)
-//   - docs/error_codes.md (Scanner 6000–6034, Vault 7000–7022)
-//   - docs/DEVNET.md (program IDs, NS-2 / DR-001 refresh of 2026-10-25)
+//   - docs/error_codes.md (Scanner 6000–6037, Vault 7000–7033)
+//   - docs/DEVNET.md (program IDs, NS-3 deployment recorded 2026-11-12)
 //   - salvor-bots/README.md (the five-bot fleet)
 // Pool telemetry and the Overview bot-event feed are SIMULATED fixtures;
 // the top-bar badge says so. The Fleet view no longer consumes fixtures:
@@ -18,25 +18,21 @@ import type { BotEvent, Invariant, Pool } from "./types";
 
 export const CLUSTER = "devnet" as const;
 
-// NS-3 — the ASSIGNED devnet deployment (DR-002, 2026-11-04; owner-generated,
-// owner-held program keypairs). Deployment and on-chain acceptance are
-// PENDING: until the owner executes the deployment recorded in
-// graveyield-protocol docs/DEVNET.md, nothing on devnet answers at these
-// addresses and the live pulse reads an explicit unavailable state.
-// Config PDAs are the pre-deployment derivations of ['protocol_config']
-// under the assigned program IDs (bump 255).
-// Sources: graveyield-protocol docs/DEVNET.md (NS-3 preparation record),
-// sdk/src/client.ts constants. The NS-2 (2026-10-25) and NS-1 (2026-10-09)
-// deployments are retired — RETIRED_PROGRAM_IDS below; historical records in
-// graveyield-protocol docs/LEGACY_DEPLOYMENTS.md (pinned by
-// src/lib/gy/__tests__/programIds.test.ts).
+// NS-3 — deployed Devnet record (DR-002, 2026-11-04; owner-generated,
+// owner-held program keypairs; deployed, initialized, and post-deployment
+// accepted on 2026-11-12 per graveyield-protocol docs/DEVNET.md and
+// W2_NS3_POST_DEPLOYMENT_ACCEPTANCE.md — 56/56 checks PASS).
+// Devnet record only: NOT Mainnet approval, NOT a security audit.
+// The NS-2 (2026-10-25) and NS-1 (2026-10-09) deployments are retired —
+// RETIRED_PROGRAM_IDS below; historical records in graveyield-protocol
+// docs/LEGACY_DEPLOYMENTS.md (pinned by src/lib/gy/__tests__/programIds.test.ts).
 export const PROGRAM_IDS = {
   graveScanner: "EFJpKtWx5gDnc4Hh6GEEgPLUrPh377E4Nfic8jsJAQJL",
   graveVault: "7VxUGJNgi1bZ8x4rTtLBNdgLs9sCLmUTpVE3on1nshya",
   scannerConfigPda: "5PK9pz4FcmiWGG3h81WquD2QpwuEj2GeAXxLGGMJkKKe",
   vaultConfigPda: "5aocH2UAFixQneb5LzoNf2m3b92AUc9zFP6oWEh6Vnda",
-  /** Deployment date — null until the owner's NS-3 deployment is recorded in docs/DEVNET.md. */
-  deployedAt: null as string | null,
+  /** Recorded NS-3 Devnet deployment date (graveyield-protocol docs/DEVNET.md). */
+  deployedAt: "2026-11-12" as string | null,
 } as const;
 
 /** Retired devnet deployments — must stay obsolete (per-generation record). */
@@ -57,7 +53,7 @@ export const RETIRED_PROGRAM_IDS = {
   },
 } as const;
 
-/** ProtocolConfig defaults (spec §4 + D-sets). */
+/** ProtocolConfig defaults (spec §4 + D-sets + Phase 1 P1.3/P1.5/P1.7). */
 export const CONFIG = {
   inactivitySeconds: 7_776_000, // C1 — 90 days
   priceCollapseBps: 9_900, // C2 — ≥99%
@@ -69,6 +65,8 @@ export const CONFIG = {
   sharesBps: { lpHolders: 4_000, salvor: 4_000, protocol: 2_000 },
   protocolShareCeilingBps: 2_000,
   maxSlippageBps: 300,
+  jupiterDustThresholdLamports: 666_666n, // implied WSOL lamports (P1.5 / O7)
+  minLpBurnBps: 100, // 1.00% default min LP burn floor (P1.3 / DR-014)
   timelockHours: 72,
   noticeDays: 7,
   emergencyTimelockHours: 24,

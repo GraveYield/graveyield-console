@@ -11,8 +11,7 @@ for SDK bridging (Q1, Option A).
 
 - Repository: `GraveYield/graveyield-protocol`
 - Files vendored from `sdk/src/` at canonical commit
-  `2b0bc240e7db2c551bc9b2034bc133110a353ce2` (the `sdk/` tree is untouched
-  by later commits through `78b5d87`, verified before vendoring).
+  `d1fa04508ca14794627b931ab84ef835e249716b` (merged Phase 1 `P1.1`–`P1.8` + `P2.1`/`P2.4`).
 - Upstream license: Apache-2.0 (headers preserved verbatim).
 
 ## Byte-identical files (SHA-256 pinned by `src/lib/gy/__tests__/sdkVendored.test.ts`)
@@ -20,12 +19,13 @@ for SDK bridging (Q1, Option A).
 | File | Role in the claim flow |
 | --- | --- |
 | `borsh.ts` | Hand-rolled borsh reader/writer — instruction + account decoding |
-| `discriminators.ts` | Anchor discriminators (`global:claim_lp_proceeds`, `account:PoolRegistry`, …) |
+| `discriminators.ts` | Anchor discriminators (`global:claim_lp_proceeds`, `account:PoolRegistry`, `account:PendingConfigUpdate`, …) |
 | `web3compat.ts` | Byte-exact synchronous PDA derivation (`find_program_address` mirror) |
-| `pdas.ts` | PDA seeds/derivations: `poolRegistryPda`, `claimRecordPda`, `salvageReceiptPda`, `lpHolderPoolVaultPda` |
+| `raydiumV4Constants.ts` | External program ID constants referenced by `pdas.ts` (`UNCX_RAYDIUM_V4_LOCKER_PROGRAM_ID`, etc.) |
+| `pdas.ts` | PDA seeds/derivations: `poolRegistryPda`, `claimRecordPda`, `salvageReceiptPda`, `lpHolderPoolVaultPda`, `scannerPendingConfigUpdatePda`, `vaultPendingConfigUpdatePda`, `uncxLpTrackerPda` |
 | `merkle.ts` | THE Merkle implementation: `SnapshotMerkleTree`, `computeLeaf`, `verifyMerkleProof` — byte-locked to `grave_vault::merkle` |
-| `accountDecoders.ts` | Decoders for `PoolRegistry`, `SalvageReceipt`, `ClaimRecord`, config accounts |
-| `errors.ts` | Program error decoding (Scanner 6000–6034, Vault 7000–7021) for failed-claim reporting |
+| `accountDecoders.ts` | Decoders for `PoolRegistry`, `SalvageReceipt`, `ClaimRecord`, config accounts (252B scanner / 210B vault) |
+| `errors.ts` | Program error decoding (Scanner 6000–6037, Vault 7000–7033) for failed-claim reporting |
 
 These files MUST remain byte-identical to upstream. The drift test fails on
 any local edit; to take an upstream update, copy the file, update the pin,
@@ -37,12 +37,12 @@ and note it in the console CHANGELOG (that is the deliberate friction).
 | --- | --- |
 | `claimsInstructions.ts` | `buildClaimLpProceedsIx` transcribed verbatim from `sdk/src/instructions.ts`. The canonical file imports `@solana/spl-token` at top level (salvage-side builders); the console tree intentionally carries no spl-token dependency (audit: `bigint-buffer` stays out). Drift protection: the encoded instruction DATA is asserted against an independently computed golden vector (Python `hashlib`/`struct` implementation of the on-chain Anchor convention). |
 
-## Import-shim files (`borsh.js`, `discriminators.js`, `pdas.js`, `web3compat.js`)
+## Import-shim files (`borsh.js`, `discriminators.js`, `pdas.js`, `raydiumV4Constants.js`, `web3compat.js`)
 
 The canonical SDK is ESM with NodeNext-style relative imports (`./borsh.js`),
 which TypeScript maps to the `.ts` sources. Bun and `tsc` apply that mapping;
 Turbopack (Next 16's build bundler) resolves the literal `.js` specifier.
-Four one-line shim files exist so every resolver agrees: each simply
+Five one-line shim files exist so every resolver agrees: each simply
 `export * from "./<name>.ts";`. They carry no logic, are not pinned (they are
 console-side plumbing, not canonical content), and must never be edited to
 contain anything else.
