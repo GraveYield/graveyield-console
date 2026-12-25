@@ -7,13 +7,14 @@ import { WalletReadyState } from "@solana/wallet-adapter-base";
 import type { Wallet } from "@solana/wallet-adapter-react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { InvariantCoreIcon } from "./icons";
 
 function MobileAdapterBadge({ size = "md" }: { size?: "md" | "sm" }) {
-  const cls = size === "sm" ? "h-9 w-9 rounded-full" : "h-8 w-8 rounded-xl";
+  const cls = size === "sm" ? "h-10 w-10 rounded-full" : "h-8 w-8 rounded-[10px]";
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center bg-[#121214] text-white dark:bg-[#27272E]",
+        "flex shrink-0 items-center justify-center bg-[#121214] text-white ring-1 ring-black/[0.08] dark:bg-[#27272E] dark:ring-white/[0.12]",
         cls,
       )}
     >
@@ -72,7 +73,7 @@ const TOP_WALLETS: TopWalletSpec[] = [
   },
   {
     id: "coinbase",
-    label: "Coinbase Wallet",
+    label: "Coinbase",
     matchNames: ["coinbase wallet", "coinbase"],
     desktopUrl: "https://www.coinbase.com/wallet/downloads",
     mobileDeepLink: (href) => `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(href)}`,
@@ -226,7 +227,7 @@ export function WalletConnectModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 backdrop-blur-[4px] sm:items-center sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -234,7 +235,7 @@ export function WalletConnectModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-fade-up w-full max-w-[440px] overflow-hidden rounded-t-[24px] border border-black/[0.08] bg-white text-[#121214] shadow-[0_12px_40px_rgba(0,0,0,0.22)] sm:rounded-2xl dark:border-white/[0.1] dark:bg-[#161619] dark:text-[#F4F4F5] dark:shadow-[0_18px_48px_rgba(0,0,0,0.75)]"
+        className="animate-fade-up w-full max-w-[432px] overflow-hidden rounded-t-[26px] bg-white text-[#121214] shadow-[0_16px_48px_rgba(0,0,0,0.24)] ring-1 ring-black/[0.08] sm:rounded-[22px] dark:bg-[#161619] dark:text-[#F4F4F5] dark:shadow-[0_24px_64px_rgba(0,0,0,0.82)] dark:ring-white/[0.1]"
       >
         {/* Mobile drag handle */}
         <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
@@ -243,32 +244,48 @@ export function WalletConnectModal({
 
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-black/[0.07] px-5 pb-4 pt-3.5 sm:pt-5 dark:border-white/[0.08]">
-          <div>
-            <h2
-              id="gy-wallet-modal-title"
-              className="text-[18px] font-semibold tracking-[-0.02em] text-[#121214] dark:text-[#F4F4F5]"
-            >
-              Connect Wallet
-            </h2>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-[#66666D] dark:text-[#9CA3AF]">
-              Read-only telemetry &amp; deterministic LP claim preparation on Solana Devnet.
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/gy-mark-black.png"
+                alt=""
+                className="h-[18px] w-auto shrink-0 dark:hidden"
+              />
+              <img
+                src="/gy-mark-white.png"
+                alt=""
+                className="hidden h-[18px] w-auto shrink-0 dark:block"
+              />
+              <h2
+                id="gy-wallet-modal-title"
+                className="text-[17.5px] font-semibold tracking-[-0.02em] text-[#121214] dark:text-[#F4F4F5]"
+              >
+                Connect Wallet
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#F5F5F3] px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#525258] dark:border-white/[0.1] dark:bg-[#222228] dark:text-[#A1A1AA]">
+                <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] dark:bg-[#4ADE80]" />
+                Devnet
+              </span>
+            </div>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#66666D] dark:text-[#9CA3AF]">
+              Read-only telemetry &amp; deterministic LP claim preparation.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close wallet dialog"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#66666D] transition-colors hover:bg-black/[0.06] hover:text-[#121214] dark:text-[#9CA3AF] dark:hover:bg-white/[0.08] dark:hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#66666D] transition-colors hover:bg-black/[0.06] hover:text-[#121214] active:scale-95 dark:text-[#9CA3AF] dark:hover:bg-white/[0.08] dark:hover:text-white"
           >
-            <X className="h-4.5 w-4.5" />
+            <X className="h-4 w-4" strokeWidth={2.2} />
           </button>
         </div>
 
         {/* Body */}
         <div className="space-y-5 px-5 py-5">
-          {/* Top Wallets — 2-column tile grid */}
+          {/* Top Wallets — 2-column grid */}
           <div>
-            <p className="mb-2.5 text-[12.5px] font-medium text-[#66666D] dark:text-[#9CA3AF]">
+            <p className="mb-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#73737A] dark:text-[#9CA3AF]">
               Top Wallets
             </p>
             <div className="grid grid-cols-2 gap-2.5">
@@ -282,26 +299,30 @@ export function WalletConnectModal({
                     type="button"
                     onClick={() => handleTopWalletClick(spec)}
                     className={cn(
-                      "group relative flex items-center gap-2.5 rounded-xl border px-3 py-3 text-left transition-all duration-150 active:scale-[0.98]",
+                      "group relative flex items-center gap-2.5 rounded-[14px] px-2.5 py-2.5 text-left transition-all duration-150 active:scale-[0.98]",
                       isSelected
-                        ? "border-[#1F5138]/40 bg-[#F1F6F3] dark:border-[#14F195]/40 dark:bg-[#1B2A23]"
-                        : "border-black/[0.08] bg-[#F6F6F4] hover:border-black/[0.18] hover:bg-[#EFEFEC] dark:border-white/[0.08] dark:bg-[#1F1F25] dark:hover:border-white/[0.18] dark:hover:bg-[#26262E]",
+                        ? "bg-[#F1F6F3] ring-1 ring-[#1F5138]/35 dark:bg-[#192821] dark:ring-[#4ADE80]/35"
+                        : "bg-[#F7F7F5] ring-1 ring-black/[0.07] hover:-translate-y-[1px] hover:bg-white hover:shadow-[0_4px_14px_rgba(25,25,25,0.08)] hover:ring-black/[0.15] dark:bg-[#1E1E24] dark:ring-white/[0.08] dark:hover:bg-[#25252D] dark:hover:shadow-[0_6px_18px_rgba(0,0,0,0.45)] dark:hover:ring-white/[0.16]",
                     )}
                   >
-                    <img
-                      src={iconUrl}
-                      alt=""
+                    <span
                       className={cn(
-                        "h-8 w-8 shrink-0 object-cover",
+                        "flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.12]",
                         spec.roundFull ? "rounded-full" : "rounded-[10px]",
                       )}
-                    />
+                    >
+                      <img
+                        src={iconUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    </span>
                     <div className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px] font-medium text-[#121214] dark:text-[#F4F4F5]">
+                      <span className="block truncate text-[13px] font-medium tracking-[-0.01em] text-[#121214] dark:text-[#F4F4F5]">
                         {spec.label}
                       </span>
                       {detected && (
-                        <span className="mt-0.5 flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[#1F5138] dark:text-[#4ADE80]">
+                        <span className="mt-0.5 flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#1F5138] dark:text-[#4ADE80]">
                           <i className="h-1.5 w-1.5 rounded-full bg-current" />
                           Detected
                         </span>
@@ -311,26 +332,26 @@ export function WalletConnectModal({
                 );
               })}
 
-              {/* Mobile Wallet Adapter tile when detected on Android Chrome (completes symmetric 2-col grid) */}
+              {/* Mobile Wallet Adapter tile when detected on Android Chrome */}
               {mwaAdapter && (
                 <button
                   type="button"
                   onClick={() => onPick(mwaAdapter.adapter.name)}
                   className={cn(
-                    "group relative flex items-center gap-2.5 rounded-xl border px-3 py-3 text-left transition-all duration-150 active:scale-[0.98]",
+                    "group relative flex items-center gap-2.5 rounded-[14px] px-2.5 py-2.5 text-left transition-all duration-150 active:scale-[0.98]",
                     activeWalletName === mwaAdapter.adapter.name
-                      ? "border-[#1F5138]/40 bg-[#F1F6F3] dark:border-[#14F195]/40 dark:bg-[#1B2A23]"
-                      : "border-black/[0.08] bg-[#F6F6F4] hover:border-black/[0.18] hover:bg-[#EFEFEC] dark:border-white/[0.08] dark:bg-[#1F1F25] dark:hover:border-white/[0.18] dark:hover:bg-[#26262E]",
+                      ? "bg-[#F1F6F3] ring-1 ring-[#1F5138]/35 dark:bg-[#192821] dark:ring-[#4ADE80]/35"
+                      : "bg-[#F7F7F5] ring-1 ring-black/[0.07] hover:-translate-y-[1px] hover:bg-white hover:shadow-[0_4px_14px_rgba(25,25,25,0.08)] hover:ring-black/[0.15] dark:bg-[#1E1E24] dark:ring-white/[0.08] dark:hover:bg-[#25252D] dark:hover:shadow-[0_6px_18px_rgba(0,0,0,0.45)] dark:hover:ring-white/[0.16]",
                   )}
                 >
                   <MobileAdapterBadge />
                   <div className="min-w-0 flex-1">
-                    <span className="block truncate text-[13.5px] font-medium text-[#121214] dark:text-[#F4F4F5]">
-                      Mobile Wallet
+                    <span className="block truncate text-[13px] font-medium tracking-[-0.01em] text-[#121214] dark:text-[#F4F4F5]">
+                      Mobile MWA
                     </span>
-                    <span className="mt-0.5 flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[#1F5138] dark:text-[#4ADE80]">
+                    <span className="mt-0.5 flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[#1F5138] dark:text-[#4ADE80]">
                       <i className="h-1.5 w-1.5 rounded-full bg-current" />
-                      Android MWA
+                      Android
                     </span>
                   </div>
                 </button>
@@ -338,12 +359,12 @@ export function WalletConnectModal({
             </div>
           </div>
 
-          {/* More Wallets — compact horizontal icon row */}
+          {/* More Wallets — tactile horizontal icon strip */}
           <div>
-            <p className="mb-2.5 text-[12.5px] font-medium text-[#66666D] dark:text-[#9CA3AF]">
+            <p className="mb-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.07em] text-[#73737A] dark:text-[#9CA3AF]">
               More Wallets
             </p>
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-3">
               {extraDetected.map((w) => (
                 <button
                   key={w.adapter.name}
@@ -351,7 +372,7 @@ export function WalletConnectModal({
                   onClick={() => onPick(w.adapter.name)}
                   title={`${w.adapter.name} (Detected)`}
                   aria-label={`Connect ${w.adapter.name}`}
-                  className="relative flex h-9 w-9 items-center justify-center rounded-full border border-black/[0.1] bg-[#F6F6F4] transition-transform duration-150 hover:scale-105 active:scale-95 dark:border-white/[0.12] dark:bg-[#1F1F25]"
+                  className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#F7F7F5] shadow-[0_1px_3px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.09] transition-all duration-150 hover:-translate-y-[1px] hover:scale-105 active:scale-95 dark:bg-[#1E1E24] dark:ring-white/[0.14]"
                 >
                   {w.adapter.icon ? (
                     <img src={w.adapter.icon} alt="" className="h-6 w-6 rounded-full object-contain" />
@@ -375,9 +396,9 @@ export function WalletConnectModal({
                     title={detected ? `${spec.label} (Detected)` : spec.label}
                     aria-label={spec.label}
                     className={cn(
-                      "relative flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191919]/30 dark:focus-visible:ring-white/30",
+                      "relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.08] transition-all duration-150 hover:-translate-y-[1px] hover:scale-105 hover:shadow-[0_4px_12px_rgba(0,0,0,0.14)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191919]/30 dark:ring-white/[0.14] dark:focus-visible:ring-white/30",
                       spec.padded && !detected?.adapter.icon
-                        ? "border border-black/[0.08] bg-white p-1.5 dark:border-white/[0.1] dark:bg-[#1F1F25]"
+                        ? "bg-white p-[7px] dark:bg-[#222228]"
                         : "",
                     )}
                   >
@@ -387,7 +408,7 @@ export function WalletConnectModal({
                       className={cn(
                         spec.padded && !detected?.adapter.icon
                           ? "h-full w-full object-contain"
-                          : "h-9 w-9 object-cover",
+                          : "h-full w-full object-cover",
                       )}
                     />
                     {detected && (
@@ -404,13 +425,19 @@ export function WalletConnectModal({
                   rel="noreferrer"
                   title="Solana Mobile Wallets"
                   aria-label="Solana Mobile Wallets"
-                  className="rounded-full transition-transform duration-150 hover:scale-105 active:scale-95"
+                  className="rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition-all duration-150 hover:-translate-y-[1px] hover:scale-105 active:scale-95"
                 >
                   <MobileAdapterBadge size="sm" />
                 </a>
               )}
             </div>
           </div>
+        </div>
+
+        {/* Non-custodial trust footer */}
+        <div className="flex items-center gap-2 border-t border-black/[0.07] bg-[#FAFAFA] px-5 py-3 text-[11.5px] text-[#66666D] dark:border-white/[0.08] dark:bg-[#121215] dark:text-[#8B8B94]">
+          <InvariantCoreIcon className="h-3.5 w-3.5 shrink-0 text-[#525258] dark:text-[#A1A1AA]" strokeWidth={2.1} />
+          <span>Non-custodial · GraveYield never requests seed phrases.</span>
         </div>
       </div>
     </div>,
