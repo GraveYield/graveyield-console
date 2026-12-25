@@ -25,6 +25,7 @@ import { InvariantCoreIcon, MerkleProofIcon, ProtocolPulseIcon, SalvorRadarIcon,
 import { fetchEpochTelemetry, type EpochTelemetry } from "@/lib/gy/protocolLive";
 import { toast } from "@/hooks/use-toast";
 import { useWalletConnectGuard } from "./providers";
+import { WalletConnectModal } from "./walletModal";
 
 export type ViewId = "overview" | "graveyard" | "fleet" | "claims" | "watchlist" | "protocol";
 
@@ -124,20 +125,15 @@ function ThemeToggle() {
   );
 }
 
-/* ── Wallet connect (real Wallet Standard adapter stack, monochrome UI) ── */
-const INSTALL_SUGGESTIONS = [
-  { name: "Phantom", url: "https://phantom.app/download" },
-  { name: "Solflare", url: "https://solflare.com/download" },
-  { name: "Backpack", url: "https://backpack.app/downloads" },
-];
-
+/* ── Wallet connect (real Wallet Standard adapter stack + modal UI) ── */
 const shortAddr = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 function WalletButton() {
   const { wallets, wallet, select, connect, disconnect, connecting, connected, publicKey } =
     useWallet();
   const { connection } = useConnection();
-  const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
   const [bal, setBal] = useState<{ key: string; value: number } | null>(null);
   const [copied, setCopied] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -146,12 +142,12 @@ function WalletButton() {
   const balance = address && bal?.key === address ? bal.value : null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!menuOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") setMenuOpen(false);
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -159,7 +155,7 @@ function WalletButton() {
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!publicKey) return;
@@ -175,26 +171,9 @@ function WalletButton() {
     };
   }, [publicKey, connection]);
 
-  // Computed only while the dropdown is open (post-interaction, client-only)
-  // so SSR/hydration stays deterministic and no effect setState is needed.
-  const mobileLinks: { name: string; url: string }[] = (() => {
-    if (!open || typeof window === "undefined") return [];
-    const ua = navigator.userAgent || "";
-    const isMobileUa = /Android|iPhone|iPad|iPod/i.test(ua);
-    const inWalletBrowser = /Phantom|Solflare/i.test(ua);
-    if (!isMobileUa || inWalletBrowser) return [];
-    const target = encodeURIComponent(window.location.href);
-    const ref = encodeURIComponent(window.location.origin);
-    return [
-      { name: "Open in Phantom app", url: `https://phantom.app/ul/browse/${target}?ref=${ref}` },
-      { name: "Open in Solflare app", url: `https://solflare.com/ul/v1/browse/${target}?ref=${ref}` },
-    ];
-  })();
-
-  const detected = wallets.filter((w) => w.readyState !== WalletReadyState.NotDetected);
-
   const onPick = (name: WalletName) => {
-    setOpen(false);
+    setModalOpen(false);
+    setMenuOpen(false);
     if (wallet?.adapter.name === name) {
       connect().catch(() => {});
       return;
@@ -240,9 +219,15 @@ function WalletButton() {
     <div ref={boxRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="menu"
-        aria-expanded={open}
+        onClick={() => {
+          if (connected && address) {
+            setMenuOpen((v) => !v);
+          } else {
+            setModalOpen(true);
+          }
+        }}
+        aria-haspopup={connected ? "menu" : "dialog"}
+        aria-expanded={connected ? menuOpen : modalOpen}
         aria-label={connected ? "Wallet menu" : "Connect wallet"}
         className={cn(
           "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[12.5px] font-medium transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] sm:h-[38px] sm:gap-2 sm:px-4 sm:text-[13.5px]",
@@ -267,127 +252,79 @@ function WalletButton() {
         )}
       </button>
 
-      {open && (
+      {menuOpen && connected && address && (
         <div
           role="menu"
           className="animate-fade-up gy-card-sm absolute right-0 top-[calc(100%+0.5rem)] z-50 w-68 border border-black/[0.08] p-2"
         >
-          {connected && address ? (
-            <div className="p-1">
-              <div className="rounded-2xl bg-[#F6F6F4] px-3.5 py-3 dark:bg-[#1C1D21]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 font-mono text-[11.5px] break-all text-[#121214]">
-                    {address}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onCopy}
-                    aria-label="Copy address"
-                    className="shrink-0 text-[#66666D] transition-colors hover:text-[#121214]"
-                  >
-                    {copied ? (
-                      <Check className="h-3.5 w-3.5 text-[#1F5138]" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                </div>
-                <p className="mt-1.5 font-mono text-[12px] tabular-nums text-[#525258]">
-                  {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · devnet
-                </p>
-              </div>
-              <a
-                role="menuitem"
-                href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-1.5 flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-[#73737A]" />
-                View on explorer
-              </a>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  disconnect().catch(() => {});
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] text-[#525258] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
-              >
-                <LogOut className="h-3.5 w-3.5 text-[#73737A]" />
-                Disconnect
-              </button>
-            </div>
-          ) : (
-            <div className="p-1">
-              <p className="px-2.5 pb-1.5 pt-1.5 font-mono text-[11px] uppercase tracking-wider text-[#66666D]">
-                {detected.length ? "Detected wallets" : "No wallet detected"}
-              </p>
-              {detected.map((w) => (
+          <div className="p-1">
+            <div className="rounded-2xl bg-[#F6F6F4] px-3.5 py-3 dark:bg-[#1C1D21]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 font-mono text-[11.5px] break-all text-[#121214]">
+                  {address}
+                </span>
                 <button
-                  key={w.adapter.name}
                   type="button"
-                  role="menuitem"
-                  onClick={() => onPick(w.adapter.name)}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] text-[#121214] transition-colors hover:bg-[#EFEFEC]"
+                  onClick={onCopy}
+                  aria-label="Copy address"
+                  className="shrink-0 text-[#66666D] transition-colors hover:text-[#121214]"
                 >
-                  {w.adapter.icon && (
-                    <img src={w.adapter.icon} alt="" className="h-5 w-5 rounded" />
-                  )}
-                  <span className="flex-1 truncate">{w.adapter.name}</span>
-                  {wallet?.adapter.name === w.adapter.name && (
-                    <span className="font-mono text-[11px] text-[#1F5138]">selected</span>
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-[#1F5138]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
                   )}
                 </button>
-              ))}
-              {detected.length === 0 && (
-                <p className="px-2.5 py-1.5 text-[12.5px] leading-relaxed text-[#525258]">
-                  {mobileLinks.length > 0
-                    ? "Open this console inside Phantom or Solflare to connect on mobile."
-                    : "Install a Solana Wallet Standard extension, then reload the page."}
-                </p>
-              )}
-              {mobileLinks.length > 0 && (
-                <>
-                  <p className="px-2.5 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#66666D]">
-                    Mobile wallet browser
-                  </p>
-                  {mobileLinks.map((m) => (
-                    <a
-                      key={m.name}
-                      role="menuitem"
-                      href={m.url}
-                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] font-medium text-[#121214] transition-colors hover:bg-[#EFEFEC]"
-                    >
-                      <Wallet className="h-3.5 w-3.5 text-[#1F5138]" />
-                      <span className="flex-1">{m.name}</span>
-                      <ArrowUpRight className="h-3.5 w-3.5 text-[#73737A]" />
-                    </a>
-                  ))}
-                </>
-              )}
-              <p className="px-2.5 pb-1 pt-2.5 font-mono text-[11px] uppercase tracking-wider text-[#66666D]">
-                {mobileLinks.length > 0 ? "Install wallets" : "Popular wallets"}
+              </div>
+              <p className="mt-1.5 font-mono text-[12px] tabular-nums text-[#525258]">
+                {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · devnet
               </p>
-              {INSTALL_SUGGESTIONS.map((s) => (
-                <a
-                  key={s.name}
-                  role="menuitem"
-                  href={s.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
-                >
-                  <Wallet className="h-3.5 w-3.5 text-[#73737A]" />
-                  <span className="flex-1">{s.name}</span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-[#73737A]" />
-                </a>
-              ))}
             </div>
-          )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                setModalOpen(true);
+              }}
+              className="mt-1.5 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
+            >
+              <Wallet className="h-3.5 w-3.5 text-[#73737A]" />
+              Switch wallet
+            </button>
+            <a
+              role="menuitem"
+              href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-[#73737A]" />
+              View on explorer
+            </a>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                disconnect().catch(() => {});
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] text-[#525258] transition-colors hover:bg-[#FBF2F2] hover:text-[#8C2323]"
+            >
+              <LogOut className="h-3.5 w-3.5 text-[#73737A]" />
+              Disconnect
+            </button>
+          </div>
         </div>
       )}
+
+      <WalletConnectModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        wallets={wallets}
+        activeWalletName={wallet?.adapter.name ?? null}
+        onPick={onPick}
+      />
     </div>
   );
 }
