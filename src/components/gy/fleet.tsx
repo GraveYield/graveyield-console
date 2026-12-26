@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -75,9 +75,10 @@ export function Fleet({
   }>({
     gate: "off",
     reason:
-      "GY_FLEET_DEPLOY_GATE is off — deployment submission remains fail-closed until Owner authorization (OD-6 / OD-7).",
+      "GY_FLEET_DEPLOY_GATE is off — deployment submission remains locked until Owner authorization.",
   });
   const [selectedPreview, setSelectedPreview] = useState<FleetDeployPreview | null>(null);
+  const preflightRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -100,11 +101,18 @@ export function Fleet({
     };
   }, []);
 
+  useEffect(() => {
+    if (selectedPreview && preflightRef.current) {
+      preflightRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [selectedPreview]);
+
   const trails = fleet?.fleet ?? null;
   const events = trails?.events ?? [];
   const alerts = trails?.alerts ?? [];
   const newestAge = fleet?.ageMs ?? null;
   const visibleEvents = events.slice(-12);
+  const isFleetSelected = selectedPreview?.mode === "fleet";
 
   const diagSource = fleet ?? latestTransport;
   const noTrailBadge = loading
@@ -125,102 +133,116 @@ export function Fleet({
         kicker="03 · SALVOR FLEET"
         title="Salvor Fleet."
         accent="Individual & full-fleet deploy."
-        subtitle="Deploy Salvor bots one by one or launch the entire 5-bot fleet in one action. Telemetry below stays strictly fail-closed from FLEET_STATE_DIR."
+        subtitle={`Deploy Salvor bots one by one or launch the full ${FLEET_IDENTITY.length}-bot fleet in a single action. Operator telemetry below stays fail-closed and is never simulated.`}
       />
 
       {/* One-time Deploy Fleet action card */}
-      <Card>
+      <Card
+        className={cn(
+          isFleetSelected && "border-[#191919] ring-1 ring-[#191919]",
+        )}
+      >
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
                 <Layers className="h-5 w-5 text-[#191919]" />
               </span>
-              <div>
+              <div className="min-w-0">
                 <CardTitle>One-Time Deploy Fleet (All {FLEET_IDENTITY.length} Bots)</CardTitle>
-                <p className="font-mono text-[11px] text-[#7A7A7A]">
+                <p className="font-mono text-[11px] text-[#525258]">
                   est. gas ~{FLEET_DEPLOY_GAS_LABEL} ({FLEET_IDENTITY.length}x single-bot deploy) · SOL-only
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <ToneBadge tone={deployGate.gate === "on" ? "ok" : "warn"} dot>
-                {deployGate.gate === "on" ? "deploy gate on" : "deploy gate off (fail-closed)"}
+                {deployGate.gate === "on" ? "deploy gate on" : "deploy locked (fail-closed)"}
               </ToneBadge>
               <Button
                 size="sm"
                 onClick={() => setSelectedPreview(buildFleetDeployPreview("fleet"))}
                 aria-label="Review one-time Deploy Fleet pre-flight"
+                aria-pressed={isFleetSelected}
               >
                 <Rocket className="h-3.5 w-3.5" />
-                Deploy Fleet
+                {isFleetSelected ? "Reviewing Fleet…" : "Deploy Fleet"}
               </Button>
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-[12px] leading-relaxed text-[#6E6E6E]">
-            Deploy all {FLEET_IDENTITY.length} Salvor bots together in a single fleet action, or deploy individual bots one by one below.
-            Deploying the full fleet incurs a higher combined Solana network gas fee (~{FLEET_DEPLOY_GAS_LABEL}) than deploying a single Salvor (~{SINGLE_BOT_GAS_LABEL}).
+            Launch all {FLEET_IDENTITY.length} Salvor bots together in one fleet action, or deploy individual bots one by one below.
+            A full-fleet deploy incurs a higher combined Solana network gas fee (~{FLEET_DEPLOY_GAS_LABEL}) than deploying a single Salvor (~{SINGLE_BOT_GAS_LABEL}).
           </p>
         </CardContent>
       </Card>
 
       {/* Pre-flight deploy drawer (opened by any per-bot Deploy or Deploy Fleet button) */}
       {selectedPreview && (
-        <DeployPreflightPanel
-          preview={selectedPreview}
-          gate={deployGate.gate}
-          gateReason={deployGate.reason}
-          connected={connected}
-          walletAddress={publicKey?.toBase58() ?? null}
-          onClose={() => setSelectedPreview(null)}
-        />
+        <div ref={preflightRef} className="scroll-mt-24">
+          <DeployPreflightPanel
+            preview={selectedPreview}
+            gate={deployGate.gate}
+            gateReason={deployGate.reason}
+            connected={connected}
+            walletAddress={publicKey?.toBase58() ?? null}
+            onClose={() => setSelectedPreview(null)}
+          />
+        </div>
       )}
 
-      {/* Individual 5-bot grid — always visible with per-bot Deploy button */}
+      {/* Individual 5-bot grid — balanced 2-column layout with full-width Monitor/Risk observer */}
       <div>
-        <p className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#8A8A8A]">
-          Salvor Bot Roster ({FLEET_IDENTITY.length} bots) — deploy one by one · each deploy incurs ~{SINGLE_BOT_GAS_LABEL} est. gas
+        <p className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#525258]">
+          Salvor Bot Roster ({FLEET_IDENTITY.length} bots) — deploy one by one · ~{SINGLE_BOT_GAS_LABEL} est. gas each
         </p>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {FLEET_IDENTITY.map((bot) => {
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {FLEET_IDENTITY.map((bot, idx) => {
             const botEvents = events.filter((e) => e.botId === bot.id);
             const lastTs = botEvents.length > 0 ? botEvents[botEvents.length - 1].tsMs : null;
             const isSelected =
               selectedPreview?.mode === "single" && selectedPreview.bots[0]?.id === bot.id;
+            const isSpanFull =
+              idx === FLEET_IDENTITY.length - 1 && FLEET_IDENTITY.length % 2 === 1;
 
             return (
               <Card
                 key={bot.id}
                 className={cn(
-                  "mx-auto flex w-full max-w-[28rem] flex-col md:max-w-none",
-                  isSelected && "ring-2 ring-[#191919]/25",
+                  "flex w-full flex-col",
+                  isSpanFull && "md:col-span-2",
+                  isSelected && "border-[#191919] ring-1 ring-[#191919]",
                 )}
               >
                 <CardHeader>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
                         <SalvorRadarIcon className="h-5 w-5 text-[#191919]" />
                       </span>
-                      <div>
-                        <CardTitle>{bot.name}</CardTitle>
-                        <p className="font-mono text-[11px] text-[#7A7A7A]">{bot.pkg}</p>
+                      <div className="min-w-0 flex-1">
+                        <CardTitle className="truncate">{bot.name}</CardTitle>
+                        <p className="truncate font-mono text-[11px] text-[#525258]">
+                          {bot.pkg}
+                        </p>
                       </div>
                     </div>
-                    <ToneBadge tone="muted">~{SINGLE_BOT_GAS_LABEL}</ToneBadge>
+                    <ToneBadge tone="muted" className="shrink-0">
+                      ~{SINGLE_BOT_GAS_LABEL}
+                    </ToneBadge>
                   </div>
                 </CardHeader>
                 <CardContent className="flex flex-1 flex-col justify-between space-y-3.5">
                   <div className="space-y-3">
-                    <p className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-[#525258]">
                       {bot.role}
                     </p>
                     <div className="grid grid-cols-2 gap-2.5">
                       <MiniStat
-                        label="Trail events (botId)"
-                        value={trails ? botEvents.length.toLocaleString() : "— no trail"}
+                        label="Trail events"
+                        value={trails ? botEvents.length.toLocaleString() : "None"}
                       />
                       <MiniStat
                         label="Last trail event"
@@ -228,27 +250,30 @@ export function Fleet({
                           trails
                             ? lastTs !== null
                               ? `${fmtClockMs(lastTs)} UTC`
-                              : "— none in trail"
-                            : "— no trail"
+                              : "None"
+                            : "None"
                         }
                       />
                     </div>
-                    <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
+                    <p className="text-[12px] leading-relaxed text-[#6E6E6E]">
                       {bot.description}
                     </p>
                   </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-black/[0.07] pt-3">
-                    <span className="font-mono text-[11px] text-[#7A7A7A]">
-                      1 tx · est. gas ~{SINGLE_BOT_GAS_LABEL}
-                    </span>
+                  <div className="space-y-2.5 border-t border-black/[0.07] pt-3">
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[#525258]">
+                      <span>1 transaction</span>
+                      <span>est. gas ~{SINGLE_BOT_GAS_LABEL}</span>
+                    </div>
                     <Button
-                      variant="outline"
+                      variant={isSelected ? "default" : "outline"}
                       size="sm"
+                      className="w-full"
                       onClick={() => setSelectedPreview(buildFleetDeployPreview("single", bot.id))}
                       aria-label={`Deploy ${bot.name}`}
+                      aria-pressed={isSelected}
                     >
                       <Rocket className="h-3.5 w-3.5" />
-                      Deploy {bot.name}
+                      {isSelected ? `Reviewing ${bot.name}…` : `Deploy ${bot.name}`}
                     </Button>
                   </div>
                 </CardContent>
@@ -257,10 +282,9 @@ export function Fleet({
           })}
         </div>
         <p className="mt-3 text-[11px] leading-relaxed text-[#8A8A8A]">
-          Attribution note: the ingested state dir carries the Monitor&apos;s trail
-          (fleet-ops) plus any operator-enabled executor trails. The Scout&apos;s own
-          report file (SCOUT_REPORT_FILE) is a separate upstream sink and is not part
-          of this ingestion — an empty Scout card reports exactly that, not a guess.
+          Telemetry attribution: operator trails are ingested from the configured fleet state directory
+          (Monitor plus any enabled executor trails). Scout writes its discovery reports to a separate
+          upstream sink, so an empty Scout count reflects that honestly rather than guessing.
         </p>
       </div>
 
@@ -446,22 +470,23 @@ function DeployPreflightPanel({
     : `Deploy ${preview.bots[0]?.name ?? "Salvor"}`;
 
   return (
-    <Card className="border-black/20">
+    <Card className="border-[#191919]">
       <CardHeader>
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Rocket className="h-4 w-4 text-[#191919]" />
-            <div>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Rocket className="h-4 w-4 shrink-0 text-[#191919]" />
+            <div className="min-w-0">
               <CardTitle>{targetTitle}</CardTitle>
-              <p className="font-mono text-[11px] text-[#7A7A7A]">
-                Pre-flight fee disclosure · {preview.botCount}{" "}
+              <p className="font-mono text-[11px] text-[#525258]">
+                Pre-flight fee review · {preview.botCount}{" "}
                 {preview.botCount === 1 ? "bot" : "bots"} selected
               </p>
             </div>
           </div>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
+            className="h-8 w-8 shrink-0 border-black/15 bg-[#FAFAFA] p-0 text-[#4A4A4A] hover:bg-[#EFEFEF] hover:text-[#191919]"
             onClick={onClose}
             aria-label="Close deploy pre-flight panel"
           >
@@ -481,13 +506,13 @@ function DeployPreflightPanel({
             label="Gas Comparison"
             value={
               isFleet
-                ? `${preview.gasMultiplier}x single-bot (${preview.singleBotGasSol})`
-                : "1x single-bot deploy"
+                ? `${preview.gasMultiplier}x single-bot (~${preview.singleBotGasSol})`
+                : `1/${FLEET_IDENTITY.length} of full fleet (~${preview.fleetGasSol})`
             }
           />
           <MiniStat
             label="Protocol Deployment Fee"
-            value="Pending OD-7 spec"
+            value="TBD (SOL-only)"
           />
         </div>
 
@@ -504,17 +529,20 @@ function DeployPreflightPanel({
           )}
         </div>
 
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#7A5210]/25 bg-[#7A5210]/[0.06] px-3.5 py-3 text-[11.5px] leading-relaxed text-[#7A5210]">
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#7A5210]/24 bg-[#FAF6EE] px-3.5 py-3 text-[11.5px] leading-relaxed text-[#7A5210]">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <div className="space-y-1">
             <p className="font-semibold">
               {gate === "on"
-                ? "Deployment gate enabled — awaiting OD-7 execution wiring"
-                : "Fail-closed: deployment broadcast is currently disabled (GY_FLEET_DEPLOY_GATE=OFF)"}
+                ? "Deployment gate enabled — awaiting on-chain execution wiring"
+                : "Deployment broadcast is currently locked"}
             </p>
-            <p>{gateReason}</p>
-            <p className="text-[11px] opacity-85">
-              {preview.protocolFeeLabel}. No transaction will be signed or broadcast and zero SOL is charged while the gate is off.
+            <p>
+              No transaction will be signed or broadcast and zero SOL is charged while deployment is locked.
+              {" "}{preview.protocolFeeLabel}.
+            </p>
+            <p className="font-mono text-[10.5px] opacity-85">
+              Gate status: {gate === "on" ? "GY_FLEET_DEPLOY_GATE=ON" : "GY_FLEET_DEPLOY_GATE=OFF"} · {gateReason}
             </p>
           </div>
         </div>
@@ -523,9 +551,15 @@ function DeployPreflightPanel({
           <Button variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" disabled aria-disabled="true">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled
+            aria-disabled="true"
+            className="cursor-not-allowed border-black/15 bg-[#F5F5F5] text-[#6E6E6E] opacity-75"
+          >
             <Lock className="h-3.5 w-3.5" />
-            {isFleet ? "Confirm Deploy Fleet (Gated)" : `Confirm Deploy ${preview.bots[0]?.name ?? "Bot"} (Gated)`}
+            {isFleet ? "Confirm Deploy Fleet (Locked)" : `Confirm Deploy ${preview.bots[0]?.name ?? "Bot"} (Locked)`}
           </Button>
         </div>
       </CardContent>

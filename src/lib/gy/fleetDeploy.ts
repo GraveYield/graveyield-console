@@ -5,12 +5,13 @@
 // broadcasting transactions while GY_FLEET_DEPLOY_GATE is off.
 //
 // Binding invariants:
-//   - Fail-closed gate: only an explicit "on" (case-insensitive) unlocks
-//     deployment submission; unset, "off", or invalid values fail closed.
+//   - Fail-closed gate: only the exact literal "on" unlocks deployment
+//     submission (matching parseClaimsActionabilityGate — no case-folding,
+//     whitespace tolerance, or truthy aliases); unset, "off", or any other
+//     value fails closed to "off".
 //   - Honest fee separation: estimated Solana network gas fees are computed
 //     in exact integer lamports (zero floats); protocol deployment fees
-//     remain SOL-only and explicitly labeled Pending OD-7 spec until Owner
-//     sign-off.
+//     remain SOL-only and explicitly labeled TBD until Owner sign-off.
 //   - Full-fleet deployment strictly incurs higher estimated Solana gas
 //     fees than deploying a single Salvor bot.
 
@@ -34,6 +35,8 @@ export interface FleetDeployPreview {
   estimatedGasSol: string;
   singleBotGasLamports: bigint;
   singleBotGasSol: string;
+  fleetGasLamports: bigint;
+  fleetGasSol: string;
   gasMultiplier: number;
   protocolFeeLabel: string;
   summary: string;
@@ -55,7 +58,7 @@ export const SINGLE_BOT_ESTIMATED_GAS_LAMPORTS =
 export const FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS =
   SINGLE_BOT_ESTIMATED_GAS_LAMPORTS * BigInt(FLEET_IDENTITY.length);
 
-export const PROTOCOL_FEE_PENDING_LABEL = "Pending OD-7 spec (SOL-only · zero GY token)";
+export const PROTOCOL_FEE_PENDING_LABEL = "TBD — SOL-only (zero GY token)";
 
 /** Format an integer lamport amount as a fixed-precision SOL string without floats. */
 export function formatLamportsAsSol(lamports: bigint, decimals = 6): string {
@@ -71,7 +74,9 @@ export function formatLamportsAsSol(lamports: bigint, decimals = 6): string {
 
 /**
  * Resolve server-side GY_FLEET_DEPLOY_GATE fail-closed.
- * Only explicit "on" enables deployment submission; everything else fails closed to "off".
+ * Mirrors parseClaimsActionabilityGate: only the exact literal "on" enables
+ * deployment submission; unset/blank and "off" are clean fail-closed defaults,
+ * and any other value fails closed with rawWasInvalid = true.
  */
 export function resolveFleetDeployGate(
   raw: string | null | undefined,
@@ -80,30 +85,29 @@ export function resolveFleetDeployGate(
     return {
       gate: "off",
       reason:
-        "GY_FLEET_DEPLOY_GATE is unset — failing closed to off until Owner authorization (OD-6 / OD-7).",
+        "GY_FLEET_DEPLOY_GATE is unset — failing closed until Owner authorization.",
       rawWasInvalid: false,
     };
   }
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "on") {
+  if (raw === "on") {
     return {
       gate: "on",
       reason: "GY_FLEET_DEPLOY_GATE is explicitly enabled.",
       rawWasInvalid: false,
     };
   }
-  if (normalized === "off") {
+  if (raw === "off") {
     return {
       gate: "off",
       reason:
-        "GY_FLEET_DEPLOY_GATE is set to off — deployment transactions remain disabled until Owner authorization (OD-6 / OD-7).",
+        "GY_FLEET_DEPLOY_GATE is set to off — deployment transactions remain locked until Owner authorization.",
       rawWasInvalid: false,
     };
   }
   return {
     gate: "off",
     reason:
-      'GY_FLEET_DEPLOY_GATE is neither "on" nor "off" — failing closed to off (deployment transactions are disabled).',
+      'GY_FLEET_DEPLOY_GATE is neither exact "on" nor "off" — failing closed (deployment transactions are locked).',
     rawWasInvalid: true,
   };
 }
@@ -117,6 +121,7 @@ export function buildFleetDeployPreview(
   botId?: string,
 ): FleetDeployPreview {
   const singleSol = formatLamportsAsSol(SINGLE_BOT_ESTIMATED_GAS_LAMPORTS);
+  const fleetSol = formatLamportsAsSol(FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS);
 
   if (mode === "single") {
     const bot = FLEET_IDENTITY.find((b) => b.id === botId);
@@ -131,13 +136,14 @@ export function buildFleetDeployPreview(
       estimatedGasSol: singleSol,
       singleBotGasLamports: SINGLE_BOT_ESTIMATED_GAS_LAMPORTS,
       singleBotGasSol: singleSol,
+      fleetGasLamports: FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS,
+      fleetGasSol: fleetSol,
       gasMultiplier: 1,
       protocolFeeLabel: PROTOCOL_FEE_PENDING_LABEL,
-      summary: `Single-bot deployment for ${bot.name} (${bot.pkg}). Incurs one Solana deployment transaction gas fee (~${singleSol}).`,
+      summary: `Deploy ${bot.name} (${bot.pkg}) individually with one Solana transaction (~${singleSol} estimated network gas).`,
     };
   }
 
-  const fleetSol = formatLamportsAsSol(FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS);
   return {
     mode: "fleet",
     bots: FLEET_IDENTITY,
@@ -146,8 +152,10 @@ export function buildFleetDeployPreview(
     estimatedGasSol: fleetSol,
     singleBotGasLamports: SINGLE_BOT_ESTIMATED_GAS_LAMPORTS,
     singleBotGasSol: singleSol,
+    fleetGasLamports: FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS,
+    fleetGasSol: fleetSol,
     gasMultiplier: FLEET_IDENTITY.length,
     protocolFeeLabel: PROTOCOL_FEE_PENDING_LABEL,
-    summary: `One-time full-fleet deployment across all ${FLEET_IDENTITY.length} Salvor bots. Incurs a higher combined Solana gas fee (~${fleetSol}, ${FLEET_IDENTITY.length}x a single-bot deploy).`,
+    summary: `Batch-deploy all ${FLEET_IDENTITY.length} Salvor bots in one action (~${fleetSol} estimated combined gas — ${FLEET_IDENTITY.length}x a single-bot deploy).`,
   };
 }
