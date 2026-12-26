@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 2429 nodes · 5362 edges · 116 communities (87 shown, 29 thin omitted)
+- 2429 nodes · 5364 edges · 116 communities (87 shown, 29 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 276 edges (avg confidence: 0.92)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `d7f2aa4f`
+- Built from commit: `36dc8585`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -519,7 +519,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Are the 13 inferred relationships involving `runD6TickOnce()` (e.g. with `.admitRun()` and `.releaseRun()`) actually correct?**
   _`runD6TickOnce()` has 13 INFERRED edges - model-reasoned connections that need verification._
 - **Should `fleetContract.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.051935081148564294 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.052434456928838954 - nodes in this community are weakly interconnected._
 - **Why does `react` connect `graveyard.tsx` to `claims.tsx`, `protocol.tsx`, `use-toast.ts`, `shell.tsx`, `fleet.tsx`, `package.json`, `dependencies`?**
   _High betweenness centrality (0.047) - this node is a cross-community bridge._
 - **Should `alerts.ts` be split into smaller, more focused modules?**
