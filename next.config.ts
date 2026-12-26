@@ -28,7 +28,7 @@ const CSP = [
   "img-src 'self' data: https:",
   "font-src 'self'",
   isDev
-    ? "connect-src 'self' https: ws: wss:"
+    ? "connect-src 'self' https: ws: wss: http://127.0.0.1:* http://localhost:*"
     : "connect-src 'self' https: wss: ws://127.0.0.1:* ws://localhost:*",
   "object-src 'none'",
   "base-uri 'self'",

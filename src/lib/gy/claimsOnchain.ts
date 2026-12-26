@@ -49,6 +49,68 @@ import type { ClaimsOnchain } from "./claimsTransport";
 
 export const DEFAULT_CLAIMS_RPC_HOST = "api.devnet.solana.com";
 
+function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "127.0.0.1" || h === "localhost" || h === "[::1]" || h === "::1";
+}
+
+const HAS_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/**
+ * Resolve `GY_CLAIMS_RPC_HOST` to an RPC URL + secret-stripped display label.
+ * Accepts:
+ *   - `https://...` URLs (without embedded userinfo — Node's WHATWG fetch rejects them)
+ *   - loopback `http://127.0.0.1[:port]`, `http://localhost[:port]`, `http://[::1][:port]`
+ *   - bare host[:port] values (legacy behavior: treated as `https://${host}`)
+ * Rejects embedded credentials (`user:pass@`), non-loopback `http://` URLs, and
+ * non-HTTP schemes by falling back to `DEFAULT_CLAIMS_RPC_HOST`. `rpcHost` is
+ * always `url.host` (no userinfo/path/query).
+ */
+export function resolveClaimsRpcUrl(rpcHost: string = DEFAULT_CLAIMS_RPC_HOST): {
+  endpoint: string;
+  rpcHost: string;
+} {
+  const trimmed = rpcHost.trim();
+  if (!trimmed || trimmed.startsWith("//")) {
+    return { endpoint: `https://${DEFAULT_CLAIMS_RPC_HOST}`, rpcHost: DEFAULT_CLAIMS_RPC_HOST };
+  }
+  try {
+    const hasExplicitScheme =
+      trimmed.includes("://") ||
+      (HAS_SCHEME_RE.test(trimmed) && !/^[a-zA-Z0-9.-]+:\d+(\/|$|\?|#)/.test(trimmed));
+    const url = hasExplicitScheme ? new URL(trimmed) : new URL(`https://${trimmed}`);
+    const allowed =
+      url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHostname(url.hostname));
+    if (!allowed || !url.host || url.username || url.password) {
+      return { endpoint: `https://${DEFAULT_CLAIMS_RPC_HOST}`, rpcHost: DEFAULT_CLAIMS_RPC_HOST };
+    }
+    const endpoint = url.toString().replace(/\/$/, "");
+    return { endpoint, rpcHost: url.host };
+  } catch {
+    return { endpoint: `https://${DEFAULT_CLAIMS_RPC_HOST}`, rpcHost: DEFAULT_CLAIMS_RPC_HOST };
+  }
+}
+
+/**
+ * Strip RPC endpoint URLs (including path/query secrets or userinfo) before
+ * returning error strings in API JSON or logging them.
+ */
+export function scrubRpcError(err: unknown, endpoint?: string): string {
+  const normalizedEndpoint = endpoint?.replace(/\/$/, "");
+  let msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  msg = msg.replace(/https?:\/\/[^\s"'<>)]+/gi, (match) => {
+    if (normalizedEndpoint && match.replace(/\/$/, "") === normalizedEndpoint) {
+      return "[rpc-endpoint]";
+    }
+    try {
+      return new URL(match).host;
+    } catch {
+      return "[redacted-url]";
+    }
+  });
+  return msg.slice(0, 180);
+}
+
 function hex(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");
 }
@@ -77,20 +139,32 @@ export interface ClaimsOnchainRead {
 }
 
 /** Live epoch facts for the epoch-of-slot display; null when unusable. */
-export async function fetchClaimsEpoch(
-  rpcHost: string,
+async function fetchEpochFromEndpoint(
+  endpoint: string,
 ): Promise<{ epoch: number; slotsInEpoch: number } | null> {
   try {
-    const res = await fetch(`https://${rpcHost}`, {
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getEpochInfo", params: [] }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;
-    const json = (await res.json()) as { result?: { value?: { epoch?: number; slotsInEpoch?: number } }; error?: unknown };
-    const epoch = json.result?.value?.epoch;
-    const slots = json.result?.value?.slotsInEpoch;
+    const json = (await res.json()) as {
+      result?: {
+        epoch?: number;
+        slotsInEpoch?: number;
+        value?: { epoch?: number; slotsInEpoch?: number };
+      };
+      error?: unknown;
+    };
+    if (json.error !== undefined && json.error !== null) return null;
+    const info =
+      json.result?.epoch !== undefined || json.result?.slotsInEpoch !== undefined
+        ? json.result
+        : json.result?.value;
+    const epoch = info?.epoch;
+    const slots = info?.slotsInEpoch;
     if (
       typeof epoch !== "number" || !Number.isInteger(epoch) || epoch < 0 ||
       typeof slots !== "number" || !Number.isInteger(slots) || slots <= 0
@@ -101,6 +175,13 @@ export async function fetchClaimsEpoch(
   } catch {
     return null;
   }
+}
+
+export async function fetchClaimsEpoch(
+  rpcHost: string,
+): Promise<{ epoch: number; slotsInEpoch: number } | null> {
+  const { endpoint } = resolveClaimsRpcUrl(rpcHost);
+  return fetchEpochFromEndpoint(endpoint);
 }
 
 /** The epoch containing a slot, when epoch telemetry is available. */
@@ -124,7 +205,8 @@ export async function readClaimsOnchain(
   wallet: string | null,
   rpcHost: string = DEFAULT_CLAIMS_RPC_HOST,
 ): Promise<ClaimsOnchainRead> {
-  const connection = new Connection(`https://${rpcHost}`, "confirmed");
+  const resolved = resolveClaimsRpcUrl(rpcHost);
+  const connection = new Connection(resolved.endpoint, "confirmed");
   const pool = new PublicKey(poolAddress);
   const vaultProgramId = new PublicKey(PROGRAM_IDS.graveVault);
 
@@ -139,7 +221,7 @@ export async function readClaimsOnchain(
     registry = await fetchPoolRegistry(connection, registryPda);
     if (registry === null) registryAbsent = true;
   } catch (e) {
-    registryError = String((e as Error).message ?? e).slice(0, 180);
+    registryError = scrubRpcError(e, resolved.endpoint);
   }
 
   // ── SalvageReceipt (independent) ──────────────────────────────────────
@@ -148,7 +230,7 @@ export async function readClaimsOnchain(
   try {
     receipt = await fetchSalvageReceipt(connection, receiptPda);
   } catch (e) {
-    receiptError = String((e as Error).message ?? e).slice(0, 180);
+    receiptError = scrubRpcError(e, resolved.endpoint);
   }
 
   // ── Vault lamports (independent) ──────────────────────────────────────
@@ -161,11 +243,11 @@ export async function readClaimsOnchain(
     // an empty one.
     vaultLamports = vaultInfo === null ? null : vaultInfo.lamports.toString(10);
   } catch (e) {
-    vaultError = String((e as Error).message ?? e).slice(0, 180);
+    vaultError = scrubRpcError(e, resolved.endpoint);
   }
 
   // ── Epoch telemetry (independent, best-effort) ────────────────────────
-  const epoch = await fetchClaimsEpoch(rpcHost);
+  const epoch = await fetchEpochFromEndpoint(resolved.endpoint);
 
   // ── ClaimRecord for the queried wallet ────────────────────────────────
   // One read + one decode. Absence (account not found) is a legal
@@ -199,7 +281,7 @@ export async function readClaimsOnchain(
 
   const onchain: ClaimsOnchain = {
     checkedAtUnixMs: Date.now(),
-    rpcHost,
+    rpcHost: resolved.rpcHost,
     poolRegistry: {
       pda: registryPda.toBase58(),
       found: registry !== null,
