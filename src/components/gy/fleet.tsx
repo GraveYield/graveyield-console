@@ -1,10 +1,28 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { RefreshCw } from "lucide-react";
-import { FailClosedPanel, FaultBeaconIcon, MiniStat, SalvorRadarIcon, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
+import { Layers, Lock, RefreshCw, Rocket, ShieldAlert, Wallet, X } from "lucide-react";
+import {
+  FailClosedPanel,
+  FaultBeaconIcon,
+  MiniStat,
+  SalvorRadarIcon,
+  SectionHead,
+  ToneBadge,
+  ViewfinderReticleIcon,
+} from "./widgets";
 import { FLEET_IDENTITY, type FleetAlert, type FleetTrailEvent } from "@/lib/gy/fleetContract";
+import {
+  buildFleetDeployPreview,
+  FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS,
+  formatLamportsAsSol,
+  SINGLE_BOT_ESTIMATED_GAS_LAMPORTS,
+  type FleetDeployGateState,
+  type FleetDeployPreview,
+} from "@/lib/gy/fleetDeploy";
 import type { FleetTransportPayload } from "@/lib/gy/fleetTransport";
 import { fmtDuration, fmtUtcClock } from "@/lib/gy/format";
 import { cn } from "@/lib/utils";
@@ -20,6 +38,9 @@ const SEVERITY_TONE = {
 function fmtClockMs(unixMs: number): string {
   return fmtUtcClock(new Date(unixMs));
 }
+
+const SINGLE_BOT_GAS_LABEL = formatLamportsAsSol(SINGLE_BOT_ESTIMATED_GAS_LAMPORTS);
+const FLEET_DEPLOY_GAS_LABEL = formatLamportsAsSol(FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS);
 
 export function Fleet({
   fleet,
@@ -47,37 +68,208 @@ export function Fleet({
   refreshing: boolean;
   onRefresh: () => void;
 }) {
+  const { connected, publicKey } = useWallet();
+  const [deployGate, setDeployGate] = useState<{
+    gate: FleetDeployGateState;
+    reason: string;
+  }>({
+    gate: "off",
+    reason:
+      "GY_FLEET_DEPLOY_GATE is off — deployment submission remains fail-closed until Owner authorization (OD-6 / OD-7).",
+  });
+  const [selectedPreview, setSelectedPreview] = useState<FleetDeployPreview | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/gy/fleet/deploy-gate", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: unknown) => {
+        if (!alive || !body || typeof body !== "object") return;
+        const rec = body as Record<string, unknown>;
+        if (rec.gate === "on" && typeof rec.reason === "string") {
+          setDeployGate({ gate: "on", reason: rec.reason });
+        } else if (typeof rec.reason === "string") {
+          setDeployGate({ gate: "off", reason: rec.reason });
+        }
+      })
+      .catch(() => {
+        // Fail-closed: network errors always keep deployGate = "off".
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const trails = fleet?.fleet ?? null;
+  const events = trails?.events ?? [];
+  const alerts = trails?.alerts ?? [];
+  const newestAge = fleet?.ageMs ?? null;
+  const visibleEvents = events.slice(-12);
 
-  /* Fail-closed, no-fabrication: without a contract-clean trail there is
-     no fleet data at all — render one calm unified status card with collapsible
-     operator diagnostics instead of duplicating the error message twice. */
-  if (!fleet || !trails) {
-    const diagSource = fleet ?? latestTransport;
-    const badge = loading
-      ? { tone: "muted" as const, label: "checking fleet state…" }
-      : error === "unreachable"
-        ? { tone: "bad" as const, label: "fleet transport unreachable" }
-        : error === "malformed"
-          ? { tone: "bad" as const, label: "transport payload rejected" }
-          : diagSource === null
-            ? { tone: "muted" as const, label: "checking fleet state…" }
-            : diagSource.artifactState === "corrupt"
-              ? { tone: "bad" as const, label: "fleet corrupt" }
-              : { tone: "warn" as const, label: "fleet unavailable" };
+  const diagSource = fleet ?? latestTransport;
+  const noTrailBadge = loading
+    ? { tone: "muted" as const, label: "checking fleet state…" }
+    : error === "unreachable"
+      ? { tone: "bad" as const, label: "fleet transport unreachable" }
+      : error === "malformed"
+        ? { tone: "bad" as const, label: "transport payload rejected" }
+        : diagSource === null
+          ? { tone: "muted" as const, label: "checking fleet state…" }
+          : diagSource.artifactState === "corrupt"
+            ? { tone: "bad" as const, label: "fleet corrupt" }
+            : { tone: "warn" as const, label: "fleet unavailable" };
 
-    return (
-      <div className="animate-fade-up space-y-6">
-        <SectionHead
-          kicker="03 · SALVOR FLEET"
-          title="Fleet Telemetry."
-          accent="Read-only trail ingestion."
-          subtitle="Ingested directly from FLEET_STATE_DIR. The console never substitutes simulated bots for real operator trails."
+  return (
+    <div className="animate-fade-up space-y-6">
+      <SectionHead
+        kicker="03 · SALVOR FLEET"
+        title="Salvor Fleet."
+        accent="Individual & full-fleet deploy."
+        subtitle="Deploy Salvor bots one by one or launch the entire 5-bot fleet in one action. Telemetry below stays strictly fail-closed from FLEET_STATE_DIR."
+      />
+
+      {/* One-time Deploy Fleet action card */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
+                <Layers className="h-5 w-5 text-[#191919]" />
+              </span>
+              <div>
+                <CardTitle>One-Time Deploy Fleet (All {FLEET_IDENTITY.length} Bots)</CardTitle>
+                <p className="font-mono text-[11px] text-[#7A7A7A]">
+                  est. gas ~{FLEET_DEPLOY_GAS_LABEL} ({FLEET_IDENTITY.length}x single-bot deploy) · SOL-only
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ToneBadge tone={deployGate.gate === "on" ? "ok" : "warn"} dot>
+                {deployGate.gate === "on" ? "deploy gate on" : "deploy gate off (fail-closed)"}
+              </ToneBadge>
+              <Button
+                size="sm"
+                onClick={() => setSelectedPreview(buildFleetDeployPreview("fleet"))}
+                aria-label="Review one-time Deploy Fleet pre-flight"
+              >
+                <Rocket className="h-3.5 w-3.5" />
+                Deploy Fleet
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-[12px] leading-relaxed text-[#6E6E6E]">
+            Deploy all {FLEET_IDENTITY.length} Salvor bots together in a single fleet action, or deploy individual bots one by one below.
+            Deploying the full fleet incurs a higher combined Solana network gas fee (~{FLEET_DEPLOY_GAS_LABEL}) than deploying a single Salvor (~{SINGLE_BOT_GAS_LABEL}).
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* Pre-flight deploy drawer (opened by any per-bot Deploy or Deploy Fleet button) */}
+      {selectedPreview && (
+        <DeployPreflightPanel
+          preview={selectedPreview}
+          gate={deployGate.gate}
+          gateReason={deployGate.reason}
+          connected={connected}
+          walletAddress={publicKey?.toBase58() ?? null}
+          onClose={() => setSelectedPreview(null)}
         />
+      )}
+
+      {/* Individual 5-bot grid — always visible with per-bot Deploy button */}
+      <div>
+        <p className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#8A8A8A]">
+          Salvor Bot Roster ({FLEET_IDENTITY.length} bots) — deploy one by one · each deploy incurs ~{SINGLE_BOT_GAS_LABEL} est. gas
+        </p>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {FLEET_IDENTITY.map((bot) => {
+            const botEvents = events.filter((e) => e.botId === bot.id);
+            const lastTs = botEvents.length > 0 ? botEvents[botEvents.length - 1].tsMs : null;
+            const isSelected =
+              selectedPreview?.mode === "single" && selectedPreview.bots[0]?.id === bot.id;
+
+            return (
+              <Card
+                key={bot.id}
+                className={cn(
+                  "mx-auto flex w-full max-w-[28rem] flex-col md:max-w-none",
+                  isSelected && "ring-2 ring-[#191919]/25",
+                )}
+              >
+                <CardHeader>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
+                        <SalvorRadarIcon className="h-5 w-5 text-[#191919]" />
+                      </span>
+                      <div>
+                        <CardTitle>{bot.name}</CardTitle>
+                        <p className="font-mono text-[11px] text-[#7A7A7A]">{bot.pkg}</p>
+                      </div>
+                    </div>
+                    <ToneBadge tone="muted">~{SINGLE_BOT_GAS_LABEL}</ToneBadge>
+                  </div>
+                </CardHeader>
+                <CardContent className="flex flex-1 flex-col justify-between space-y-3.5">
+                  <div className="space-y-3">
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
+                      {bot.role}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <MiniStat
+                        label="Trail events (botId)"
+                        value={trails ? botEvents.length.toLocaleString() : "— no trail"}
+                      />
+                      <MiniStat
+                        label="Last trail event"
+                        value={
+                          trails
+                            ? lastTs !== null
+                              ? `${fmtClockMs(lastTs)} UTC`
+                              : "— none in trail"
+                            : "— no trail"
+                        }
+                      />
+                    </div>
+                    <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
+                      {bot.description}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-black/[0.07] pt-3">
+                    <span className="font-mono text-[11px] text-[#7A7A7A]">
+                      1 tx · est. gas ~{SINGLE_BOT_GAS_LABEL}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSelectedPreview(buildFleetDeployPreview("single", bot.id))}
+                      aria-label={`Deploy ${bot.name}`}
+                    >
+                      <Rocket className="h-3.5 w-3.5" />
+                      Deploy {bot.name}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+        <p className="mt-3 text-[11px] leading-relaxed text-[#8A8A8A]">
+          Attribution note: the ingested state dir carries the Monitor&apos;s trail
+          (fleet-ops) plus any operator-enabled executor trails. The Scout&apos;s own
+          report file (SCOUT_REPORT_FILE) is a separate upstream sink and is not part
+          of this ingestion — an empty Scout card reports exactly that, not a guess.
+        </p>
+      </div>
+
+      {/* Fail-closed operator trail ingestion — never fabricated when FLEET_STATE_DIR is absent */}
+      {!fleet || !trails ? (
         <FailClosedPanel
           icon={SalvorRadarIcon}
-          badgeTone={badge.tone}
-          badgeLabel={badge.label}
+          badgeTone={noTrailBadge.tone}
+          badgeLabel={noTrailBadge.label}
           title={
             loading
               ? "Checking operator fleet trails…"
@@ -114,199 +306,240 @@ export function Fleet({
             </>
           }
         />
-      </div>
-    );
-  }
+      ) : (
+        <>
+          <FleetBanner
+            transport={fleet}
+            latestTransport={latestTransport}
+            cachedAtUnixMs={cachedAtUnixMs}
+            latestFailure={latestFailure}
+            loading={loading}
+            error={error}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+          />
 
-  const newestAge = fleet.ageMs;
-  const events = trails.events;
-  const alerts = trails.alerts;
-  const visibleEvents = events.slice(-12);
+          {/* Observer card — only trail-derived numbers. */}
+          <Card>
+            <CardHeader>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
+                    <ViewfinderReticleIcon className="h-5 w-5 text-[#191919]" />
+                  </span>
+                  <div>
+                    <CardTitle>Observer trail — Monitor / Risk</CardTitle>
+                    <p className="font-mono text-[11px] text-[#7A7A7A]">
+                      fleet-ops · monitor-events.jsonl + alerts.jsonl
+                    </p>
+                  </div>
+                </div>
+                <ToneBadge tone="brand" dot>
+                  ingested state dir
+                </ToneBadge>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <MiniStat label="Trail events" value={events.length.toLocaleString()} />
+                <MiniStat label="Alerts on file" value={alerts.length.toLocaleString()} />
+                <MiniStat
+                  label="Newest line"
+                  value={fleet.newestTsMs !== null ? `${fmtClockMs(fleet.newestTsMs)} UTC` : "none yet"}
+                />
+                <MiniStat
+                  label="Trail age"
+                  value={newestAge !== null ? fmtDuration(newestAge) : "no events yet"}
+                />
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#7A7A7A]">
+                Every number above is counted from the ingested trail lines — nothing is
+                estimated, extrapolated, or carried over from a fixture. The freshness
+                budget ({fmtDuration(fleet.maxAgeMs)}) is console-side; the fleet stamps
+                no freshness header of its own.
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* Alert log — the fleet-ops alert trail, verbatim. */}
+          <Card>
+            <CardHeader>
+              <div className="flex flex-wrap items-center gap-2">
+                <FaultBeaconIcon className="h-4 w-4 text-[#7A5210]" />
+                <CardTitle>Alert trail</CardTitle>
+                {alerts.length === 0 && (
+                  <ToneBadge tone="muted">
+                    {loading
+                      ? "…"
+                      : "zero alerts on file — a legal empty state (fleet-ops creates alerts.jsonl on the first alert)"}
+                  </ToneBadge>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent>
+              {alerts.length === 0 ? (
+                <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
+                  No alert has ever been raised in the ingested trail. Shown as zero —
+                  never as “all clear”, which the console cannot verify.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {alerts.slice(-6).reverse().map((a, i) => (
+                    <AlertRow key={`${a.atMs}-${a.code}-${i}`} alert={a} />
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Event trail — the Monitor's FleetEvent log, verbatim types. */}
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <SalvorRadarIcon className="h-4 w-4 text-[#404040]" />
+                <CardTitle>
+                  Event trail (JSONL · newest {visibleEvents.length} of {events.length.toLocaleString()})
+                </CardTitle>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {events.length === 0 ? (
+                <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
+                  The monitor trail is contract-clean but has zero lines — fleet-ops
+                  created it at process start and has emitted nothing yet. Zero is the
+                  trail&apos;s honest content.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {visibleEvents.map((e, i) => (
+                    <EventRow key={`${e.tsMs}-${i}`} event={e} />
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ── Pre-flight Deploy Review Panel (Option 1 — fail-closed) ────── */
+function DeployPreflightPanel({
+  preview,
+  gate,
+  gateReason,
+  connected,
+  walletAddress,
+  onClose,
+}: {
+  preview: FleetDeployPreview;
+  gate: FleetDeployGateState;
+  gateReason: string;
+  connected: boolean;
+  walletAddress: string | null;
+  onClose: () => void;
+}) {
+  const isFleet = preview.mode === "fleet";
+  const targetTitle = isFleet
+    ? `Deploy Fleet — All ${preview.botCount} Salvor Bots`
+    : `Deploy ${preview.bots[0]?.name ?? "Salvor"}`;
 
   return (
-    <div className="animate-fade-up space-y-6">
-      <SectionHead
-        kicker="03 · SALVOR FLEET"
-        title="Fleet Telemetry."
-        accent="Read-only trail ingestion."
-        subtitle="Ingested directly from FLEET_STATE_DIR. The console never substitutes simulated bots for real operator trails."
-      />
-
-      {/* Data provenance banner — REAL fleet trails, four artifact states
-          plus the cached holding state, freshness re-evaluated against the
-          wall clock, manual refresh only. */}
-      <FleetBanner
-        transport={fleet}
-        latestTransport={latestTransport}
-        cachedAtUnixMs={cachedAtUnixMs}
-        latestFailure={latestFailure}
-        loading={loading}
-        error={error}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-      />
-
-      {/* Observer card — only trail-derived numbers. */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
-                <ViewfinderReticleIcon className="h-5 w-5 text-[#191919]" />
-              </span>
-              <div>
-                <CardTitle>Observer trail — Monitor / Risk</CardTitle>
-                <p className="font-mono text-[11px] text-[#7A7A7A]">
-                  fleet-ops · monitor-events.jsonl + alerts.jsonl
-                </p>
-              </div>
+    <Card className="border-black/20">
+      <CardHeader>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Rocket className="h-4 w-4 text-[#191919]" />
+            <div>
+              <CardTitle>{targetTitle}</CardTitle>
+              <p className="font-mono text-[11px] text-[#7A7A7A]">
+                Pre-flight fee disclosure · {preview.botCount}{" "}
+                {preview.botCount === 1 ? "bot" : "bots"} selected
+              </p>
             </div>
-            <ToneBadge tone="brand" dot>
-              ingested state dir
-            </ToneBadge>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-3.5">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <MiniStat label="Trail events" value={events.length.toLocaleString()} />
-            <MiniStat label="Alerts on file" value={alerts.length.toLocaleString()} />
-            <MiniStat
-              label="Newest line"
-              value={fleet.newestTsMs !== null ? `${fmtClockMs(fleet.newestTsMs)} UTC` : "none yet"}
-            />
-            <MiniStat
-              label="Trail age"
-              value={
-                newestAge !== null
-                  ? fmtDuration(newestAge)
-                  : "no events yet"
-              }
-            />
-          </div>
-          <p className="text-[11px] leading-relaxed text-[#7A7A7A]">
-            Every number above is counted from the ingested trail lines — nothing is
-            estimated, extrapolated, or carried over from a fixture. The freshness
-            budget ({fmtDuration(fleet.maxAgeMs)}) is console-side; the fleet stamps
-            no freshness header of its own.
-          </p>
-        </CardContent>
-      </Card>
-
-      {/* Alert log — the fleet-ops alert trail, verbatim. */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <FaultBeaconIcon className="h-4 w-4 text-[#7A5210]" />
-            <CardTitle>Alert trail</CardTitle>
-            {alerts.length === 0 && (
-              <ToneBadge tone="muted">
-                {loading ? "…" : "zero alerts on file — a legal empty state (fleet-ops creates alerts.jsonl on the first alert)"}
-              </ToneBadge>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
-          {alerts.length === 0 ? (
-            <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
-              No alert has ever been raised in the ingested trail. Shown as zero —
-              never as “all clear”, which the console cannot verify.
-            </p>
-          ) : (
-            <div className="space-y-1.5">
-              {alerts.slice(-6).reverse().map((a, i) => (
-                <AlertRow key={`${a.atMs}-${a.code}-${i}`} alert={a} />
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Event trail — the Monitor's FleetEvent log, verbatim types. */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <SalvorRadarIcon className="h-4 w-4 text-[#404040]" />
-            <CardTitle>
-              Event trail (JSONL · newest {visibleEvents.length} of {events.length.toLocaleString()})
-            </CardTitle>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {events.length === 0 ? (
-            <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">
-              The monitor trail is contract-clean but has zero lines — fleet-ops
-              created it at process start and has emitted nothing yet. Zero is the
-              trail&apos;s honest content.
-            </p>
-          ) : (
-            <div className="space-y-1.5">
-              {visibleEvents.map((e, i) => (
-                <EventRow key={`${e.tsMs}-${i}`} event={e} />
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Documented fleet identity — reference, not telemetry. */}
-      <div>
-        <p className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#8A8A8A]">
-          Documented fleet identity (salvor-bots README) — per-bot numbers are trail counts, not status
-        </p>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {FLEET_IDENTITY.map((bot) => {
-            const botEvents = events.filter((e) => e.botId === bot.id);
-            const lastTs = botEvents.length > 0 ? botEvents[botEvents.length - 1].tsMs : null;
-            return (
-              <Card
-                key={bot.id}
-                className="mx-auto w-full max-w-[28rem] md:max-w-none"
-              >
-                <CardHeader>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
-                        <SalvorRadarIcon className="h-5 w-5 text-[#191919]" />
-                      </span>
-                      <div>
-                        <CardTitle>{bot.name}</CardTitle>
-                        <p className="font-mono text-[11px] text-[#7A7A7A]">{bot.pkg}</p>
-                      </div>
-                    </div>
-                    <ToneBadge tone="muted">reference</ToneBadge>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-3.5">
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-[#7A7A7A]">
-                    {bot.role}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <MiniStat label="Trail events (botId)" value={botEvents.length.toLocaleString()} />
-                    <MiniStat
-                      label="Last trail event"
-                      value={lastTs !== null ? `${fmtClockMs(lastTs)} UTC` : "— none in trail"}
-                    />
-                  </div>
-                  <p className="text-[11.5px] leading-relaxed text-[#7A7A7A]">{bot.description}</p>
-                </CardContent>
-              </Card>
-            );
-          })}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            aria-label="Close deploy pre-flight panel"
+          >
+            <X className="h-4 w-4" />
+          </Button>
         </div>
-        <p className="mt-3 text-[11px] leading-relaxed text-[#8A8A8A]">
-          Attribution note: the ingested state dir carries the Monitor&apos;s trail
-          (fleet-ops) plus any operator-enabled executor trails. The Scout&apos;s own
-          report file (SCOUT_REPORT_FILE) is a separate upstream sink and is not part
-          of this ingestion — an empty Scout card reports exactly that, not a guess.
-        </p>
-      </div>
-    </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-[12px] leading-relaxed text-[#6E6E6E]">{preview.summary}</p>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <MiniStat
+            label="Estimated Solana Gas Fee"
+            value={`~${preview.estimatedGasSol}`}
+          />
+          <MiniStat
+            label="Gas Comparison"
+            value={
+              isFleet
+                ? `${preview.gasMultiplier}x single-bot (${preview.singleBotGasSol})`
+                : "1x single-bot deploy"
+            }
+          />
+          <MiniStat
+            label="Protocol Deployment Fee"
+            value="Pending OD-7 spec"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-black/[0.08] bg-[#FAFAFA] px-3 py-2.5 text-[11.5px] text-[#525258]">
+          <Wallet className="h-4 w-4 shrink-0 text-[#4A4A4A]" />
+          {connected && walletAddress ? (
+            <span className="font-mono">
+              Wallet connected: {walletAddress.slice(0, 6)}…{walletAddress.slice(-6)}
+            </span>
+          ) : (
+            <span>
+              No wallet connected. Connect a Solana wallet in the top bar before signing once deployment is unlocked.
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#7A5210]/25 bg-[#7A5210]/[0.06] px-3.5 py-3 text-[11.5px] leading-relaxed text-[#7A5210]">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              {gate === "on"
+                ? "Deployment gate enabled — awaiting OD-7 execution wiring"
+                : "Fail-closed: deployment broadcast is currently disabled (GY_FLEET_DEPLOY_GATE=OFF)"}
+            </p>
+            <p>{gateReason}</p>
+            <p className="text-[11px] opacity-85">
+              {preview.protocolFeeLabel}. No transaction will be signed or broadcast and zero SOL is charged while the gate is off.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled aria-disabled="true">
+            <Lock className="h-3.5 w-3.5" />
+            {isFleet ? "Confirm Deploy Fleet (Gated)" : `Confirm Deploy ${preview.bots[0]?.name ?? "Bot"} (Gated)`}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
 /* ── Event row — verbatim trail fields ─────────────────────────── */
 function EventRow({ event }: { event: FleetTrailEvent }) {
-  const warn = event.failureClass !== undefined || event.type === "error" || event.type === "monitor-anomaly" || event.type === "monitor-mismatch";
+  const warn =
+    event.failureClass !== undefined ||
+    event.type === "error" ||
+    event.type === "monitor-anomaly" ||
+    event.type === "monitor-mismatch";
   return (
     <div className="flex items-start gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3 py-2 text-[11.5px] leading-snug transition-colors hover:bg-[#F5F5F5]">
       <span className="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums text-[#8A8A8A]">
@@ -324,7 +557,12 @@ function EventRow({ event }: { event: FleetTrailEvent }) {
       >
         {event.type}
       </span>
-      <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px]", warn ? "text-[#7A5210]/85" : "text-[#6E6E6E]")}>
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate font-mono text-[11px]",
+          warn ? "text-[#7A5210]/85" : "text-[#6E6E6E]",
+        )}
+      >
         {event.pool
           ? `pool ${event.pool}`
           : event.identityKey
@@ -348,7 +586,12 @@ function AlertRow({ alert }: { alert: FleetAlert }) {
       <span className="mt-0.5 shrink-0 font-mono text-[11px] font-semibold text-[#4A4A4A]">
         {alert.code}
       </span>
-      <span className={cn("min-w-0 flex-1", alert.severity === "info" ? "text-[#6E6E6E]" : "text-[#7A5210]/85")}>
+      <span
+        className={cn(
+          "min-w-0 flex-1",
+          alert.severity === "info" ? "text-[#6E6E6E]" : "text-[#7A5210]/85",
+        )}
+      >
         {alert.message}
         {alert.suppressed && <span className="ml-1 text-[#8A8A8A]">(suppressed-repeat)</span>}
       </span>
@@ -479,23 +722,36 @@ function FleetBanner({
           )}
           {" "}·{" "}
           <span className="text-[#7A7A7A]">
-            source: {transport.source.kind === "none" ? "none configured" : `${transport.source.kind} ${transport.source.uri ?? ""}`}
+            source:{" "}
+            {transport.source.kind === "none"
+              ? "none configured"
+              : `${transport.source.kind} ${transport.source.uri ?? ""}`}
           </span>
         </span>
       );
     }
   } else if (error === "unreachable") {
-    detail = <span>The console could not reach /api/gy/fleet — the fleet transport itself is down. Retry with Refresh.</span>;
+    detail = (
+      <span>
+        The console could not reach /api/gy/fleet — the fleet transport itself is down. Retry with Refresh.
+      </span>
+    );
   } else if (error === "malformed") {
-    detail = <span>The transport payload failed client-side re-validation (fail-closed) — treated as unavailable. Retry with Refresh.</span>;
+    detail = (
+      <span>
+        The transport payload failed client-side re-validation (fail-closed) — treated as unavailable. Retry with Refresh.
+      </span>
+    );
   } else if (transport === null && latestTransport !== null) {
     detail = (
       <span>
-        {latestTransport.reason ?? "No fleet trail available."}
-        {" "}· checked {fmtUtcClock(new Date(latestTransport.checkedAtUnixMs))} UTC
-        {" "}·{" "}
+        {latestTransport.reason ?? "No fleet trail available."} · checked{" "}
+        {fmtUtcClock(new Date(latestTransport.checkedAtUnixMs))} UTC ·{" "}
         <span className="text-[#7A7A7A]">
-          source: {latestTransport.source.kind === "none" ? "none configured" : `${latestTransport.source.kind} ${latestTransport.source.uri ?? ""}`}
+          source:{" "}
+          {latestTransport.source.kind === "none"
+            ? "none configured"
+            : `${latestTransport.source.kind} ${latestTransport.source.uri ?? ""}`}
         </span>
       </span>
     );
