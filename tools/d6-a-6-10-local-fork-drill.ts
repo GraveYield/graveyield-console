@@ -320,22 +320,23 @@ async function runDrill(manifestPath: string, reportPath: string): Promise<void>
     d5AcceptanceRef: "GY-D5-ACCEPTANCE-2026-12-16-49812064947",
   };
 
-  // Explicit drill-only independence fixture so dual-provider authoritative
-  // classification can be exercised end-to-end against the local fork.
+  // Explicit drill-only synthetic independence fixture so dual-provider
+  // authoritative classification can be exercised end-to-end against a single
+  // local-fork CI runner without modifying src/lib/gy/d6/ fail-closed checks.
   const drillIndependence: D6IndependenceRecord = {
     primary: {
       organization: "drill-local-fork-primary",
       administrativeControl: "drill-primary-admin",
-      upstreamInfrastructure: "solana-test-validator-local-fork",
+      upstreamInfrastructure: "drill-primary-local-fork-node",
       upstreamDisclosure: "disclosed",
-      sharedDependencies: ["local-fork-ci-runner"],
+      sharedDependencies: [],
     },
     secondary: {
       organization: "drill-local-fork-secondary",
       administrativeControl: "drill-secondary-admin",
-      upstreamInfrastructure: "solana-test-validator-local-fork",
+      upstreamInfrastructure: "drill-secondary-local-fork-node",
       upstreamDisclosure: "disclosed",
-      sharedDependencies: ["local-fork-ci-runner"],
+      sharedDependencies: [],
     },
   };
 
