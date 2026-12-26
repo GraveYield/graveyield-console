@@ -71,7 +71,7 @@ import {
   type WalletClaimRecord,
   type WalletClaimView,
 } from "@/lib/gy/claimsContract";
-import { readClaimsOnchain, DEFAULT_CLAIMS_RPC_HOST } from "@/lib/gy/claimsOnchain";
+import { readClaimsOnchain, scrubRpcError, DEFAULT_CLAIMS_RPC_HOST } from "@/lib/gy/claimsOnchain";
 import { PROGRAM_IDS } from "@/lib/gy/data";
 
 // Dynamic + no-store: a cached stale response must never masquerade as a
@@ -88,6 +88,25 @@ export const runtime = "nodejs";
 // discloses lastKnownGoodSource). Produced ONLY by an approved load; any
 // load failure leaves it intact.
 let lastKnownGoodSuppressionInventory: LastKnownGoodMembership | null = null;
+
+// Intentionally active without a NODE_ENV guard so `next start` local-fork
+// E2E can point at a loopback mock GitHub server. Strictly accepts `http:` +
+// loopback hostname with no userinfo/path/query/fragment; `GY_CLAIMS_GITHUB_TOKEN`
+// is never forwarded and all tag/pointer/manifest/checksum/Merkle/D6 gates apply.
+function resolveLoopbackHttpBase(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    const h = url.hostname.toLowerCase();
+    const isLoopback = h === "127.0.0.1" || h === "localhost" || h === "[::1]" || h === "::1";
+    if (url.protocol !== "http:" || !isLoopback || url.username || url.password) return null;
+    if (url.search || url.hash || (url.pathname && url.pathname !== "/")) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -195,6 +214,10 @@ export async function GET(request: Request): Promise<Response> {
       // unreachable through the route — the resolver supports it, but the
       // HTTP composition never forwarded it.
       GY_CLAIMS_GITHUB_REPO: process.env.GY_CLAIMS_GITHUB_REPO ?? null,
+      // Loopback-only test/local-fork overrides (fail-closed to canonical
+      // github.com / api.github.com for any non-loopback host or scheme).
+      GY_CLAIMS_GITHUB_API_BASE: resolveLoopbackHttpBase(process.env.GY_CLAIMS_GITHUB_API_BASE),
+      GY_CLAIMS_GITHUB_ASSETS_BASE: resolveLoopbackHttpBase(process.env.GY_CLAIMS_GITHUB_ASSETS_BASE),
       GY_CLAIMS_MAX_AGE_MS: process.env.GY_CLAIMS_MAX_AGE_MS ?? null,
     },
     {
@@ -241,9 +264,9 @@ export async function GET(request: Request): Promise<Response> {
       claimRecord = read.claimRecord;
       claimRecordError = read.claimRecordError;
     } catch (e) {
-      const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-      console.error(`[gy/claims] on-chain settlement read failed (fail-closed): ${msg.slice(0, 180)}`);
-      registryError = msg.slice(0, 180);
+      const msg = scrubRpcError(e);
+      console.error(`[gy/claims] on-chain settlement read failed (fail-closed): ${msg}`);
+      registryError = msg;
     }
 
     if (wallet !== null) {
