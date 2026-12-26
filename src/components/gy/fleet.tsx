@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Layers, Lock, RefreshCw, Rocket, ShieldAlert, Wallet, X } from "lucide-react";
+import { Crosshair, Eye, FlaskConical, Layers, Lock, Radar, RefreshCw, Rocket, ShieldAlert, ShieldCheck, Wallet, X } from "lucide-react";
 import {
   FailClosedPanel,
   FaultBeaconIcon,
@@ -38,6 +38,14 @@ const SEVERITY_TONE = {
 function fmtClockMs(unixMs: number): string {
   return fmtUtcClock(new Date(unixMs));
 }
+
+const BOT_ROLE_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
+  scout: Radar,
+  conservative: ShieldCheck,
+  sniper: Crosshair,
+  experimental: FlaskConical,
+  monitor: Eye,
+};
 
 const SINGLE_BOT_GAS_LABEL = formatLamportsAsSol(SINGLE_BOT_ESTIMATED_GAS_LAMPORTS);
 const FLEET_DEPLOY_GAS_LABEL = formatLamportsAsSol(FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS);
@@ -195,7 +203,7 @@ export function Fleet({
 
       {/* Individual 5-bot grid — balanced 2-column layout with full-width Monitor/Risk observer */}
       <div>
-        <p className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#525258]">
+        <p className="mb-3 text-center font-mono text-[11px] font-medium uppercase tracking-[0.06em] text-[#525258]">
           Salvor Bot Roster ({FLEET_IDENTITY.length} bots) — deploy one by one · ~{SINGLE_BOT_GAS_LABEL} est. gas each
         </p>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -206,6 +214,7 @@ export function Fleet({
               selectedPreview?.mode === "single" && selectedPreview.bots[0]?.id === bot.id;
             const isSpanFull =
               idx === FLEET_IDENTITY.length - 1 && FLEET_IDENTITY.length % 2 === 1;
+            const BotRoleIcon = BOT_ROLE_ICON[bot.id] ?? SalvorRadarIcon;
 
             return (
               <Card
@@ -217,21 +226,14 @@ export function Fleet({
                 )}
               >
                 <CardHeader>
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.09] bg-[#F5F5F5]">
-                        <SalvorRadarIcon className="h-5 w-5 text-[#191919]" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <CardTitle className="truncate">{bot.name}</CardTitle>
-                        <p className="truncate font-mono text-[11px] text-[#525258]">
-                          {bot.pkg}
-                        </p>
-                      </div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <BotRoleIcon className="h-5 w-5 shrink-0 text-[#191919]" />
+                    <div className="min-w-0 flex-1">
+                      <CardTitle className="truncate">{bot.name}</CardTitle>
+                      <p className="truncate font-mono text-[11px] text-[#525258]">
+                        {bot.pkg}
+                      </p>
                     </div>
-                    <ToneBadge tone="muted" className="shrink-0">
-                      ~{SINGLE_BOT_GAS_LABEL}
-                    </ToneBadge>
                   </div>
                 </CardHeader>
                 <CardContent className="flex flex-1 flex-col justify-between space-y-3.5">
@@ -259,11 +261,7 @@ export function Fleet({
                       {bot.description}
                     </p>
                   </div>
-                  <div className="space-y-2.5 border-t border-black/[0.07] pt-3">
-                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[#525258]">
-                      <span>1 transaction</span>
-                      <span>est. gas ~{SINGLE_BOT_GAS_LABEL}</span>
-                    </div>
+                  <div className="border-t border-black/[0.07] pt-3">
                     <Button
                       variant={isSelected ? "default" : "outline"}
                       size="sm"
