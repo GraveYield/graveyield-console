@@ -11,13 +11,14 @@
 // intentionally does NOT import the protocol SDK (browser bundle, separate
 // repo) — the discriminator + field layout are pinned by unit tests instead.
 
-import { PROGRAM_IDS } from "./data";
+import { resolveClusterProgramIds, resolveTelemetryCluster } from "./data";
 
 export const PROTOCOL_CONFIG_DISCRIMINATOR = new Uint8Array([
   0xcf, 0x5b, 0xfa, 0x1c, 0x98, 0xb3, 0xd7, 0xd1,
 ]); // sha256("account:ProtocolConfig")[0..8] — same account name in both programs
 
 export const DEFAULT_DEVNET_RPC_HOST = "api.devnet.solana.com";
+export const DEFAULT_TESTNET_RPC_HOST = "api.testnet.solana.com";
 
 export interface ScannerConfigLive {
   authority: string;
@@ -232,17 +233,19 @@ export function resolveTelemetryRpc(rpcOverride?: string): { endpoint: string; r
       return null;
     }
   };
+  const defaultHost =
+    resolveTelemetryCluster() === "testnet" ? DEFAULT_TESTNET_RPC_HOST : DEFAULT_DEVNET_RPC_HOST;
   if (rpcOverride !== undefined && rpcOverride.trim().length > 0) {
     const parsed = parseCandidate(rpcOverride);
     if (parsed) return parsed;
-    return { endpoint: `https://${DEFAULT_DEVNET_RPC_HOST}`, rpcHost: DEFAULT_DEVNET_RPC_HOST };
+    return { endpoint: `https://${defaultHost}`, rpcHost: defaultHost };
   }
   const envRaw = process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
   if (envRaw && envRaw.trim().length > 0) {
     const parsed = parseCandidate(envRaw);
     if (parsed) return parsed;
   }
-  return { endpoint: `https://${DEFAULT_DEVNET_RPC_HOST}`, rpcHost: DEFAULT_DEVNET_RPC_HOST };
+  return { endpoint: `https://${defaultHost}`, rpcHost: defaultHost };
 }
 
 /** Minimal JSON-RPC getAccountInfo — base64 payload, no web3.js dependency. */
@@ -306,9 +309,10 @@ async function readProgram<C>(
 /** Fetch the full pulse. Partial availability is preserved per program. */
 export async function fetchProtocolPulse(rpcHostOrUrl?: string): Promise<ProtocolPulse> {
   const { endpoint, rpcHost } = resolveTelemetryRpc(rpcHostOrUrl);
+  const ids = resolveClusterProgramIds();
   const [scanner, vault] = await Promise.all([
-    readProgram(endpoint, PROGRAM_IDS.graveScanner, PROGRAM_IDS.scannerConfigPda, decodeScannerConfigLive),
-    readProgram(endpoint, PROGRAM_IDS.graveVault, PROGRAM_IDS.vaultConfigPda, decodeVaultConfigLive),
+    readProgram(endpoint, ids.graveScanner, ids.scannerConfigPda, decodeScannerConfigLive),
+    readProgram(endpoint, ids.graveVault, ids.vaultConfigPda, decodeVaultConfigLive),
   ]);
   return { fetchedAtUnixMs: Date.now(), rpcHost, scanner, vault };
 }

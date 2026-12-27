@@ -21,6 +21,7 @@ import { PublicKey } from "@solana/web3.js";
 
 import {
   DEFAULT_DEVNET_RPC_HOST,
+  DEFAULT_TESTNET_RPC_HOST,
   PROTOCOL_CONFIG_DISCRIMINATOR,
   base58Encode,
   decodeScannerConfigLive,
@@ -29,6 +30,7 @@ import {
   type ScannerConfigLive,
   type VaultConfigLive,
 } from "../protocolLive";
+import { PROGRAM_IDS, TESTNET_PROGRAM_IDS, resolveClusterProgramIds, resolveTelemetryCluster } from "../data";
 
 function putPubkey(buf: Uint8Array, off: number, pk: string): void {
   buf.set(new PublicKey(pk).toBytes(), off);
@@ -228,6 +230,38 @@ describe("protocolLive — base58 reader", () => {
     ];
     for (const bytes of vectors) {
       expect(base58Encode(bytes)).toBe(new PublicKey(bytes).toBase58());
+    }
+  });
+});
+
+describe("protocolLive — Testnet Scope A cluster selection (DR-018)", () => {
+  test("defaults to devnet and switches to Testnet Scope A when NEXT_PUBLIC_SOLANA_CLUSTER=testnet", () => {
+    const prevCluster = process.env.NEXT_PUBLIC_SOLANA_CLUSTER;
+    const prevRpc = process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+    try {
+      delete process.env.NEXT_PUBLIC_SOLANA_CLUSTER;
+      delete process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+      expect(resolveTelemetryCluster()).toBe("devnet");
+      expect(resolveClusterProgramIds()).toEqual(PROGRAM_IDS);
+      expect(resolveTelemetryRpc()).toEqual({
+        endpoint: `https://${DEFAULT_DEVNET_RPC_HOST}`,
+        rpcHost: DEFAULT_DEVNET_RPC_HOST,
+      });
+
+      process.env.NEXT_PUBLIC_SOLANA_CLUSTER = "testnet";
+      expect(resolveTelemetryCluster()).toBe("testnet");
+      expect(resolveClusterProgramIds()).toEqual(TESTNET_PROGRAM_IDS);
+      expect(TESTNET_PROGRAM_IDS.graveScanner).toBe("HdQCYsmsBunyhDjEadwREY9enkp8iLGETYpPgkT1DdcG");
+      expect(TESTNET_PROGRAM_IDS.graveVault).toBe("5hsG8qUiRv1hhYo9L9eLPXB1nH4MXpiHUjjASftqMH5o");
+      expect(resolveTelemetryRpc()).toEqual({
+        endpoint: `https://${DEFAULT_TESTNET_RPC_HOST}`,
+        rpcHost: DEFAULT_TESTNET_RPC_HOST,
+      });
+    } finally {
+      if (prevCluster === undefined) delete process.env.NEXT_PUBLIC_SOLANA_CLUSTER;
+      else process.env.NEXT_PUBLIC_SOLANA_CLUSTER = prevCluster;
+      if (prevRpc === undefined) delete process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+      else process.env.NEXT_PUBLIC_SOLANA_RPC_URL = prevRpc;
     }
   });
 });

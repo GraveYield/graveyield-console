@@ -35,6 +35,32 @@ export const PROGRAM_IDS = {
   deployedAt: "2026-11-12" as string | null,
 } as const;
 
+export type TelemetryCluster = "devnet" | "testnet";
+
+/**
+ * Solana Testnet Scope A deployment (DR-018 / P4.5.3, deployed & verified 2026-12-27;
+ * v1.1.0 sBPF v3 with exact on-chain ELF SHA-256 parity — see graveyield-protocol docs/TESTNET.md).
+ * Testnet Scope A record only: NOT Mainnet approval (OD-6 / KEYS-003).
+ */
+export const TESTNET_PROGRAM_IDS = {
+  graveScanner: "HdQCYsmsBunyhDjEadwREY9enkp8iLGETYpPgkT1DdcG",
+  graveVault: "5hsG8qUiRv1hhYo9L9eLPXB1nH4MXpiHUjjASftqMH5o",
+  scannerConfigPda: "EHwVwAVLPYq8SLq2QJ8mNxj4swgYW1wJRutRB2h2jqzh",
+  vaultConfigPda: "FQoNzCwZGefowtR8mTBJWvygLtQegTDE6YnU4RuBjYPR",
+  deployedAt: "2026-12-27" as string | null,
+} as const;
+
+/** Resolve active telemetry cluster from NEXT_PUBLIC_SOLANA_CLUSTER (defaults to "devnet"). */
+export function resolveTelemetryCluster(clusterOverride?: string): TelemetryCluster {
+  const raw = (clusterOverride ?? process.env.NEXT_PUBLIC_SOLANA_CLUSTER ?? "").trim().toLowerCase();
+  return raw === "testnet" ? "testnet" : "devnet";
+}
+
+/** Return the program & ProtocolConfig PDA set for the active telemetry cluster. */
+export function resolveClusterProgramIds(clusterOverride?: string) {
+  return resolveTelemetryCluster(clusterOverride) === "testnet" ? TESTNET_PROGRAM_IDS : PROGRAM_IDS;
+}
+
 /** Retired devnet deployments — must stay obsolete (per-generation record). */
 export const RETIRED_PROGRAM_IDS = {
   /** NS-2 — DR-001 refresh (2026-10-25); shared authority key permanently lost (DR-002). */
