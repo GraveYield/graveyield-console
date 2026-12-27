@@ -47,7 +47,7 @@ const BYTE_PINS: Record<string, string> = {
   "borsh.ts": "116159fdba7c83607eda5108773728c738fb704127ad8fb74918ffe85b3f41ed",
   "discriminators.ts": "d98d98f46fe1f8d443325bed618d73d31836485f4411a51ce4dd2475acffaa88",
   "errors.ts": "0639d7202f776e3f8303d1d6291f8042a246b46ad3be2bff8e6e80b11b680dfd",
-  "merkle.ts": "9a9aac02dde491d02b7e7f185f82edf8367f32a556bd4de2af385a6bdcae4f08",
+  "merkle.ts": "eaee49e75b686f7e4f70e01704231e866c49e0d3a83d09ce814b08cff7f61864",
   "pdas.ts": "4ef363b53485864af09588914dfc76d74f8138b703f9951520b644ffcfdd98f0",
   "raydiumV4Constants.ts": "083801492a07ddbc0e7d3aecba1e10dfc350d536ebee20ad1651ce3cf45f50a8",
   "web3compat.ts": "cf750ef115d33d90a8dd98bab4e14c67b334a55dc8940cc64f593f2cc5a643e9",
