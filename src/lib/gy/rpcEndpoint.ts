@@ -1,4 +1,5 @@
 import { clusterApiUrl } from "@solana/web3.js";
+import { resolveTelemetryCluster } from "./data";
 
 function isLoopbackHost(hostname: string): boolean {
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
@@ -22,5 +23,5 @@ export function resolveDevnetRpcEndpoint(): string {
       // Fall through to canonical devnet endpoint.
     }
   }
-  return clusterApiUrl("devnet");
+  return clusterApiUrl(resolveTelemetryCluster());
 }
