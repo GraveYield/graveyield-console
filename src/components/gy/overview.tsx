@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CopyChip, KpiCard, MerkleProofIcon, ProtocolPulseIcon, SectionHead, SplitBar, SplitLedgerIcon, ToneBadge, VaultChamberIcon } from "./widgets";
 import type { ViewId } from "./shell";
-import { PROGRAM_IDS } from "@/lib/gy/data";
+import { explorerClusterQuery, resolveClusterProgramIds, resolveTelemetryCluster } from "@/lib/gy/data";
 import { fetchProtocolPulse, type ProtocolPulse } from "@/lib/gy/protocolLive";
 import type { BotEvent, Pool } from "@/lib/gy/types";
 import { fmtSol, fmtUtcClock, shortAddr } from "@/lib/gy/format";

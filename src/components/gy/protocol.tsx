@@ -10,7 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { CopyChip, FaultBeaconIcon, InvariantCoreIcon, MiniStat, ProtocolPulseIcon, SectionHead, ToneBadge, VaultChamberIcon } from "./widgets";
-import { CHARTER_INVARIANTS, CONFIG, PROGRAM_IDS } from "@/lib/gy/data";
+import { CHARTER_INVARIANTS, CONFIG, resolveClusterProgramIds, resolveTelemetryCluster } from "@/lib/gy/data";
 import {
   fetchProtocolPulse,
   type ProtocolPulse,
