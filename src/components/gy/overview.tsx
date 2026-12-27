@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CopyChip, KpiCard, MerkleProofIcon, ProtocolPulseIcon, SectionHead, SplitBar, SplitLedgerIcon, ToneBadge, VaultChamberIcon } from "./widgets";
 import type { ViewId } from "./shell";
-import { PROGRAM_IDS } from "@/lib/gy/data";
+import { explorerClusterQuery, resolveClusterProgramIds, resolveTelemetryCluster } from "@/lib/gy/data";
 import { fetchProtocolPulse, type ProtocolPulse } from "@/lib/gy/protocolLive";
 import type { BotEvent, Pool } from "@/lib/gy/types";
 import { fmtSol, fmtUtcClock, shortAddr } from "@/lib/gy/format";
@@ -227,7 +227,7 @@ export function Overview({
                                 className="h-7 px-2.5 py-0 text-[12px]"
                               />
                               <a
-                                href={`https://explorer.solana.com/address/${p.programId}?cluster=devnet`}
+                                href={`https://explorer.solana.com/address/${p.programId}${explorerClusterQuery()}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 aria-label={`View ${isScanner ? "GraveScanner" : "GraveVault"} on Solana Explorer`}
@@ -446,16 +446,21 @@ export function Overview({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <p className="font-display text-[15px] font-semibold text-[#121214]">
-                {bothProgramsLive
-                  ? "Programs — live on Solana Devnet (NS-3)"
-                  : PROGRAM_IDS.deployedAt
-                    ? `Programs — devnet since ${PROGRAM_IDS.deployedAt}`
-                    : "Programs — Solana Devnet (NS-3)"}
+                {(() => {
+                  const c = resolveTelemetryCluster();
+                  const ids = resolveClusterProgramIds(c);
+                  const label = c === "testnet" ? "Solana Testnet (Scope A)" : "Solana Devnet (NS-3)";
+                  return bothProgramsLive
+                    ? `Programs — live on ${label}`
+                    : ids.deployedAt
+                      ? `Programs — ${c} since ${ids.deployedAt}`
+                      : `Programs — ${label}`;
+                })()}
               </p>
               {bothProgramsLive && <ToneBadge tone="ok" dot>executable</ToneBadge>}
             </div>
             <p className="mt-0.5 text-[13px] text-[#525258]">
-              Canonical NS-3 program addresses · click any chip to copy
+              Canonical {resolveTelemetryCluster() === "testnet" ? "Testnet Scope A" : "NS-3"} program addresses · click any chip to copy
             </p>
           </div>
         </div>
@@ -463,11 +468,11 @@ export function Overview({
           <div className="flex items-center gap-2">
             <span className="text-[#66666D]">Scanner</span>
             <CopyChip
-              text={PROGRAM_IDS.graveScanner}
-              displayText={shortAddr(PROGRAM_IDS.graveScanner, 6, 4)}
+              text={resolveClusterProgramIds().graveScanner}
+              displayText={shortAddr(resolveClusterProgramIds().graveScanner, 6, 4)}
             />
             <a
-              href={`https://explorer.solana.com/address/${PROGRAM_IDS.graveScanner}?cluster=devnet`}
+              href={`https://explorer.solana.com/address/${resolveClusterProgramIds().graveScanner}${explorerClusterQuery()}`}
               target="_blank"
               rel="noopener noreferrer"
               aria-label="View GraveScanner on Solana Explorer"
@@ -479,11 +484,11 @@ export function Overview({
           <div className="flex items-center gap-2">
             <span className="text-[#66666D]">Vault</span>
             <CopyChip
-              text={PROGRAM_IDS.graveVault}
-              displayText={shortAddr(PROGRAM_IDS.graveVault, 6, 4)}
+              text={resolveClusterProgramIds().graveVault}
+              displayText={shortAddr(resolveClusterProgramIds().graveVault, 6, 4)}
             />
             <a
-              href={`https://explorer.solana.com/address/${PROGRAM_IDS.graveVault}?cluster=devnet`}
+              href={`https://explorer.solana.com/address/${resolveClusterProgramIds().graveVault}${explorerClusterQuery()}`}
               target="_blank"
               rel="noopener noreferrer"
               aria-label="View GraveVault on Solana Explorer"

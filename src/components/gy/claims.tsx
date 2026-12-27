@@ -1,5 +1,7 @@
 "use client";
 
+import { explorerClusterQuery } from "@/lib/gy/data";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -863,7 +865,7 @@ function TxStatusRow({
         {signature !== null && (
           <a
             className="ml-auto font-mono text-[11px] text-[#404040] underline-offset-2 hover:underline"
-            href={`https://explorer.solana.com/tx/${signature}?cluster=devnet`}
+            href={`https://explorer.solana.com/tx/${signature}${explorerClusterQuery()}`}
             target="_blank"
             rel="noreferrer"
           >

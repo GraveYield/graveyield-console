@@ -33,18 +33,36 @@ import { resolveSnapshotArtifact, type StablePointerResolverEnv } from "@/lib/gy
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+// Only allow loopback http:// base overrides for local-fork E2E tests; never
+// forward GY_SNAPSHOT_GITHUB_TOKEN to overridden non-canonical hosts.
+function resolveLoopbackHttpBase(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    const h = url.hostname.toLowerCase();
+    const isLoopback = h === "127.0.0.1" || h === "localhost" || h === "[::1]" || h === "::1";
+    if (url.protocol !== "http:" || !isLoopback || url.username || url.password) return null;
+    if (url.search || url.hash || (url.pathname && url.pathname !== "/")) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(): Promise<Response> {
+  const apiBaseOverride = resolveLoopbackHttpBase(process.env.GY_SNAPSHOT_GITHUB_API_BASE);
+  const assetsBaseOverride = resolveLoopbackHttpBase(process.env.GY_SNAPSHOT_GITHUB_ASSETS_BASE);
   const env: StablePointerResolverEnv = {
     GY_SNAPSHOT_PATH: process.env.GY_SNAPSHOT_PATH ?? null,
     GY_SNAPSHOT_URL: process.env.GY_SNAPSHOT_URL ?? null,
     GY_SNAPSHOT_GITHUB_REPO: process.env.GY_SNAPSHOT_GITHUB_REPO ?? null,
     GY_SNAPSHOT_STABLE_REF: process.env.GY_SNAPSHOT_STABLE_REF ?? null,
-    GY_SNAPSHOT_GITHUB_API_BASE: process.env.GY_SNAPSHOT_GITHUB_API_BASE ?? null,
-    GY_SNAPSHOT_GITHUB_ASSETS_BASE: process.env.GY_SNAPSHOT_GITHUB_ASSETS_BASE ?? null,
+    GY_SNAPSHOT_GITHUB_API_BASE: apiBaseOverride,
+    GY_SNAPSHOT_GITHUB_ASSETS_BASE: assetsBaseOverride,
     // Optional server-side token for authenticated GitHub reads (rate-limit
-    // headroom). Consumed only inside the server-side resolver; never
-    // logged, never echoed into any payload.
-    GY_SNAPSHOT_GITHUB_TOKEN: process.env.GY_SNAPSHOT_GITHUB_TOKEN ?? null,
+    // headroom). Only attached when targeting canonical api.github.com.
+    GY_SNAPSHOT_GITHUB_TOKEN: apiBaseOverride ? null : (process.env.GY_SNAPSHOT_GITHUB_TOKEN ?? null),
   };
 
   const payload = await resolveSnapshotArtifact(env, {

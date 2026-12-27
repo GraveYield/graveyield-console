@@ -10,7 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { CopyChip, FaultBeaconIcon, InvariantCoreIcon, MiniStat, ProtocolPulseIcon, SectionHead, ToneBadge, VaultChamberIcon } from "./widgets";
-import { CHARTER_INVARIANTS, CONFIG, PROGRAM_IDS } from "@/lib/gy/data";
+import { CHARTER_INVARIANTS, CONFIG, resolveClusterProgramIds, resolveTelemetryCluster } from "@/lib/gy/data";
 import {
   fetchProtocolPulse,
   type ProtocolPulse,
@@ -552,13 +552,13 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                 <VaultChamberIcon className="h-[18px] w-[18px] text-[#1F5138]" />
                 GraveScanner · eligibility
               </span>
-              <ToneBadge tone="brand">devnet</ToneBadge>
+              <ToneBadge tone="brand">{resolveTelemetryCluster()}</ToneBadge>
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <CopyChip
-              text={PROGRAM_IDS.graveScanner}
-              displayText={shortAddr(PROGRAM_IDS.graveScanner, 10, 8)}
+              text={resolveClusterProgramIds().graveScanner}
+              displayText={shortAddr(resolveClusterProgramIds().graveScanner, 10, 8)}
               label="Copy scanner program ID"
             />
             <ul className="space-y-2.5">
@@ -579,13 +579,13 @@ export function Protocol({ snapshotHealth }: { snapshotHealth: IndexerHealthSumm
                 <VaultChamberIcon className="h-[18px] w-[18px] text-[#3A3A40]" />
                 GraveVault · settlement
               </span>
-              <ToneBadge tone="brand">devnet</ToneBadge>
+              <ToneBadge tone="brand">{resolveTelemetryCluster()}</ToneBadge>
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <CopyChip
-              text={PROGRAM_IDS.graveVault}
-              displayText={shortAddr(PROGRAM_IDS.graveVault, 10, 8)}
+              text={resolveClusterProgramIds().graveVault}
+              displayText={shortAddr(resolveClusterProgramIds().graveVault, 10, 8)}
               label="Copy vault program ID"
             />
             <ul className="space-y-2.5">

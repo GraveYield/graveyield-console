@@ -61,6 +61,18 @@ export function resolveClusterProgramIds(clusterOverride?: string) {
   return resolveTelemetryCluster(clusterOverride) === "testnet" ? TESTNET_PROGRAM_IDS : PROGRAM_IDS;
 }
 
+/** Return the Solana Explorer query suffix for the active telemetry cluster. */
+export function explorerClusterQuery(clusterOverride?: string): string {
+  return `?cluster=${resolveTelemetryCluster(clusterOverride)}`;
+}
+
+/** Return the canonical public RPC host for the active telemetry cluster. */
+export function resolveClusterRpcHost(clusterOverride?: string): string {
+  return resolveTelemetryCluster(clusterOverride) === "testnet"
+    ? "api.testnet.solana.com"
+    : "api.devnet.solana.com";
+}
+
 /** Retired devnet deployments — must stay obsolete (per-generation record). */
 export const RETIRED_PROGRAM_IDS = {
   /** NS-2 — DR-001 refresh (2026-10-25); shared authority key permanently lost (DR-002). */

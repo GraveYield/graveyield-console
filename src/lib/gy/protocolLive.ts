@@ -296,7 +296,7 @@ async function readProgram<C>(
   try {
     const cfg = await getAccountInfo(endpoint, configPda);
     if (!cfg) {
-      pulse.configError = "config PDA not found on devnet";
+      pulse.configError = `config PDA not found on ${resolveTelemetryCluster()}`;
     } else {
       pulse.config = decode(b64ToBytes(cfg.data[0]));
     }

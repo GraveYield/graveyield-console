@@ -71,8 +71,8 @@ import {
   type WalletClaimRecord,
   type WalletClaimView,
 } from "@/lib/gy/claimsContract";
-import { readClaimsOnchain, scrubRpcError, DEFAULT_CLAIMS_RPC_HOST } from "@/lib/gy/claimsOnchain";
-import { PROGRAM_IDS } from "@/lib/gy/data";
+import { readClaimsOnchain, scrubRpcError } from "@/lib/gy/claimsOnchain";
+import { resolveClusterProgramIds, resolveClusterRpcHost } from "@/lib/gy/data";
 
 // Dynamic + no-store: a cached stale response must never masquerade as a
 // fresh check. Each request is a real evaluation of the configured source.
@@ -255,7 +255,7 @@ export async function GET(request: Request): Promise<Response> {
       const read = await readClaimsOnchain(
         artifact.poolAddress,
         wallet,
-        process.env.GY_CLAIMS_RPC_HOST?.trim() || DEFAULT_CLAIMS_RPC_HOST,
+        process.env.GY_CLAIMS_RPC_HOST?.trim() || resolveClusterRpcHost(),
       );
       onchain = read.onchain;
       registryFacts = read.registryFacts;
@@ -280,7 +280,7 @@ export async function GET(request: Request): Promise<Response> {
         registryError,
         claimRecord,
         claimRecordError,
-        vaultProgramId: PROGRAM_IDS.graveVault,
+        vaultProgramId: resolveClusterProgramIds().graveVault,
       };
       try {
         // D4 (review): actionable claims require the immutable
@@ -305,7 +305,7 @@ export async function GET(request: Request): Promise<Response> {
           registryError: null,
           claimRecord: null,
           claimRecordError: false,
-          vaultProgramId: PROGRAM_IDS.graveVault,
+          vaultProgramId: resolveClusterProgramIds().graveVault,
         });
       }
     }
@@ -320,7 +320,7 @@ export async function GET(request: Request): Promise<Response> {
       registryError: null,
       claimRecord: null,
       claimRecordError: false,
-      vaultProgramId: PROGRAM_IDS.graveVault,
+      vaultProgramId: resolveClusterProgramIds().graveVault,
     });
   }
 

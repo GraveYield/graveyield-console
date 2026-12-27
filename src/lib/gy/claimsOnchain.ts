@@ -43,7 +43,7 @@ import {
   poolRegistryPda,
   salvageReceiptPda,
 } from "./vendor/graveyield-sdk/pdas";
-import { PROGRAM_IDS } from "./data";
+import { resolveClusterProgramIds, resolveClusterRpcHost } from "./data";
 import type { RegistryFacts, WalletClaimRecord } from "./claimsContract";
 import type { ClaimsOnchain } from "./claimsTransport";
 
@@ -203,12 +203,12 @@ export function epochOfSlot(
 export async function readClaimsOnchain(
   poolAddress: string,
   wallet: string | null,
-  rpcHost: string = DEFAULT_CLAIMS_RPC_HOST,
+  rpcHost: string = resolveClusterRpcHost(),
 ): Promise<ClaimsOnchainRead> {
   const resolved = resolveClaimsRpcUrl(rpcHost);
   const connection = new Connection(resolved.endpoint, "confirmed");
   const pool = new PublicKey(poolAddress);
-  const vaultProgramId = new PublicKey(PROGRAM_IDS.graveVault);
+  const vaultProgramId = new PublicKey(resolveClusterProgramIds().graveVault);
 
   const registryPda = poolRegistryPda(vaultProgramId, pool);
   const receiptPda = salvageReceiptPda(vaultProgramId, pool);

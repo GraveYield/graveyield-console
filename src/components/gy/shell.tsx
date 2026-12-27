@@ -1,5 +1,7 @@
 "use client";
 
+import { explorerClusterQuery, resolveTelemetryCluster } from "@/lib/gy/data";
+
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useTheme } from "next-themes";
@@ -277,7 +279,7 @@ function WalletButton() {
                 </button>
               </div>
               <p className="mt-1.5 font-mono text-[12px] tabular-nums text-[#525258]">
-                {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · devnet
+                {balance === null ? "—" : (balance / 1e9).toFixed(4)} SOL · {resolveTelemetryCluster()}
               </p>
             </div>
             <button
@@ -294,7 +296,7 @@ function WalletButton() {
             </button>
             <a
               role="menuitem"
-              href={`https://explorer.solana.com/address/${address}?cluster=devnet`}
+              href={`https://explorer.solana.com/address/${address}${explorerClusterQuery()}`}
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] text-[#525258] transition-colors hover:bg-[#EFEFEC] hover:text-[#121214]"
