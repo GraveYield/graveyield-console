@@ -268,15 +268,23 @@ export function WalletConnectModal({
               >
                 Connect Wallet
               </h2>
-              <span className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#F5F5F3] px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#525258] dark:border-white/[0.1] dark:bg-[#222228] dark:text-[#A1A1AA]">
-                <i
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    cluster === "mainnet-beta"
-                      ? "bg-[#B45309] dark:bg-[#FBBF24]"
-                      : "bg-[#1F5138] dark:bg-[#4ADE80]",
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#F5F5F3] px-2.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#525258] dark:border-white/[0.1] dark:bg-[#222228] dark:text-[#A1A1AA]">
+                <span
+                  className="relative inline-flex h-2 w-2 shrink-0 items-center justify-center"
+                  aria-hidden="true"
+                >
+                  {cluster !== "mainnet-beta" && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#10B981]/75 motion-reduce:animate-none dark:bg-[#34D399]/75" />
                   )}
-                />
+                  <span
+                    className={cn(
+                      "relative inline-flex h-2 w-2 rounded-full",
+                      cluster === "mainnet-beta"
+                        ? "bg-[#B45309] dark:bg-[#FBBF24]"
+                        : "animate-blink-dot bg-[#10B981] shadow-[0_0_6px_rgba(16,185,129,0.7)] motion-reduce:animate-none dark:bg-[#34D399]",
+                    )}
+                  />
+                </span>
                 {activeClusterLabel}
               </span>
             </div>

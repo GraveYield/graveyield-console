@@ -250,6 +250,9 @@
   .animate-pulse-dot {
     animation: pulse-dot 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   }
+  .animate-blink-dot {
+    animation: blink-dot 1.4s ease-in-out infinite;
+  }
   .animate-fade-up {
     animation: fade-up 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
@@ -406,6 +409,11 @@
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.42; }
+}
+
+@keyframes blink-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 
 @keyframes fade-up {
