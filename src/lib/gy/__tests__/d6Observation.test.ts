@@ -254,7 +254,14 @@ describe("D6-2 config contract (§10.3; D6-A-5.1/5.2)", () => {
 
   test("the genesis table entries match the clusters verified live on 2026-12-02", () => {
     expect(D6_GENESIS_HASH_TABLE.devnet).toBe("EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG");
+    expect(D6_GENESIS_HASH_TABLE.testnet).toBe("4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY");
     expect(D6_GENESIS_HASH_TABLE["mainnet-beta"]).toBe("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d");
+  });
+
+  test("accepts GY_D6_CLUSTER=testnet and binds expectedGenesisHash to Solana Testnet (P4.5.7)", () => {
+    const cfg = loadOk({ GY_D6_CLUSTER: "testnet" });
+    expect(cfg.cluster).toBe("testnet");
+    expect(cfg.expectedGenesisHash).toBe("4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY");
   });
 
   test("GraveVault and AMM pins must be DISTINCT identities; AMM pin is optional", () => {
