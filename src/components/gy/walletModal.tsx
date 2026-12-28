@@ -294,7 +294,7 @@ export function WalletConnectModal({
             <div
               role="group"
               aria-label="Solana wallet network"
-              className="mt-3 inline-flex rounded-full border border-black/[0.08] bg-[#F5F5F3] p-0.5 dark:border-white/[0.1] dark:bg-[#1E1F24]"
+              className="mt-3 inline-flex items-center gap-0.5 rounded-full border border-black/[0.12] bg-[#EFEFED] p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.05)] dark:border-white/[0.14] dark:bg-[#1A1B20] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]"
             >
               {WALLET_CLUSTERS.map((net) => {
                 const active = cluster === net.id;
@@ -305,10 +305,10 @@ export function WalletConnectModal({
                     aria-pressed={active}
                     onClick={() => setCluster(net.id)}
                     className={cn(
-                      "rounded-full px-2.5 py-1 font-mono text-[10.5px] font-medium uppercase tracking-[0.05em] transition-colors",
+                      "rounded-full px-3 py-1 font-mono text-[11px] uppercase tracking-[0.06em] antialiased transition-all",
                       active
-                        ? "bg-white text-[#121214] shadow-sm dark:bg-[#2D2F36] dark:text-[#F4F4F5]"
-                        : "text-[#66666D] hover:text-[#121214] dark:text-[#9CA3AF] dark:hover:text-[#F4F4F5]",
+                        ? "bg-white font-bold text-[#09090B] ring-1 ring-black/[0.1] shadow-[0_1px_3px_rgba(0,0,0,0.09)] dark:bg-[#2D2F38] dark:text-white dark:ring-white/[0.14] dark:shadow-[0_1px_3px_rgba(0,0,0,0.4)]"
+                        : "font-semibold text-[#52525B] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-white",
                     )}
                   >
                     {net.label}
