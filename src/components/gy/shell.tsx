@@ -232,7 +232,7 @@ function WalletButton() {
         aria-expanded={connected ? menuOpen : modalOpen}
         aria-label={connected ? "Wallet menu" : "Connect wallet"}
         className={cn(
-          "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[12.5px] font-medium transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] sm:h-[38px] sm:gap-2 sm:px-4 sm:text-[13.5px]",
+          "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-[12.5px] font-semibold tracking-[-0.01em] antialiased transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] sm:h-[38px] sm:gap-2 sm:px-5 sm:text-[13.5px]",
           connected
             ? "border-black/[0.15] bg-white font-mono text-[#121214] hover:border-black/30 hover:bg-[#F6F6F4]"
             : "border-[#121214] bg-[#121214] text-white hover:bg-[#222226]",
@@ -250,7 +250,7 @@ function WalletButton() {
             Connecting…
           </>
         ) : (
-          <>Connect wallet</>
+          <>Connect</>
         )}
       </button>
 
