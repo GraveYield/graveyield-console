@@ -554,7 +554,7 @@ export function Shell({
           </div>
           <div className="flex flex-col gap-2.5 border-t border-black/[0.07] px-3 pt-4 text-[13px] text-[#525258]">
             <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#66666D]">
-              NS-3 · Pre-Mainnet
+              {resolveTelemetryCluster() === "testnet" ? "Scope A · Pre-Mainnet" : "NS-3 · Pre-Mainnet"}
             </span>
             <a
               href="https://graveyield.vercel.app"

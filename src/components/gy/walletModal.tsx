@@ -7,7 +7,9 @@ import { WalletReadyState } from "@solana/wallet-adapter-base";
 import type { Wallet } from "@solana/wallet-adapter-react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { WALLET_CLUSTERS } from "@/lib/gy/rpcEndpoint";
 import { InvariantCoreIcon } from "./icons";
+import { useWalletCluster } from "./providers";
 
 function MobileAdapterBadge({ size = "md" }: { size?: "md" | "sm" }) {
   const cls = size === "sm" ? "h-10 w-10 rounded-full" : "h-8 w-8 rounded-[10px]";
@@ -160,6 +162,10 @@ export function WalletConnectModal({
   activeWalletName: WalletName | null;
   onPick: (name: WalletName) => void;
 }) {
+  const { cluster, setCluster } = useWalletCluster();
+  const activeClusterLabel =
+    WALLET_CLUSTERS.find((c) => c.id === cluster)?.label ?? "Devnet";
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -263,13 +269,50 @@ export function WalletConnectModal({
                 Connect Wallet
               </h2>
               <span className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#F5F5F3] px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-[#525258] dark:border-white/[0.1] dark:bg-[#222228] dark:text-[#A1A1AA]">
-                <i className="h-1.5 w-1.5 rounded-full bg-[#1F5138] dark:bg-[#4ADE80]" />
-                Devnet
+                <i
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    cluster === "mainnet-beta"
+                      ? "bg-[#B45309] dark:bg-[#FBBF24]"
+                      : "bg-[#1F5138] dark:bg-[#4ADE80]",
+                  )}
+                />
+                {activeClusterLabel}
               </span>
             </div>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#66666D] dark:text-[#9CA3AF]">
               Read-only telemetry &amp; deterministic LP claim preparation.
             </p>
+            <div
+              role="group"
+              aria-label="Solana wallet network"
+              className="mt-3 inline-flex rounded-full border border-black/[0.08] bg-[#F5F5F3] p-0.5 dark:border-white/[0.1] dark:bg-[#1E1F24]"
+            >
+              {WALLET_CLUSTERS.map((net) => {
+                const active = cluster === net.id;
+                return (
+                  <button
+                    key={net.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setCluster(net.id)}
+                    className={cn(
+                      "rounded-full px-2.5 py-1 font-mono text-[10.5px] font-medium uppercase tracking-[0.05em] transition-colors",
+                      active
+                        ? "bg-white text-[#121214] shadow-sm dark:bg-[#2D2F36] dark:text-[#F4F4F5]"
+                        : "text-[#66666D] hover:text-[#121214] dark:text-[#9CA3AF] dark:hover:text-[#F4F4F5]",
+                    )}
+                  >
+                    {net.label}
+                  </button>
+                );
+              })}
+            </div>
+            {cluster === "mainnet-beta" && (
+              <p className="mt-2 text-[11.5px] leading-snug text-[#92400E] dark:text-[#FCD34D]">
+                Mainnet wallet connection is read-only — claims and deploy actions remain locked (OD-6).
+              </p>
+            )}
           </div>
           <button
             type="button"
