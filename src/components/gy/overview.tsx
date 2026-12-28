@@ -138,7 +138,7 @@ export function Overview({
               />
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="font-display text-[16px] font-medium tracking-[-0.015em] text-white">
-                  Protocol pulse — live devnet
+                  {resolveTelemetryCluster() === "testnet" ? "Protocol pulse — live testnet" : "Protocol pulse — live devnet"}
                 </span>
                 <span className="font-mono text-[11.5px] uppercase tracking-[0.06em] text-white/45">
                   read-only rpc
