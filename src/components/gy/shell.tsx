@@ -591,7 +591,7 @@ export function Shell({
           <footer className="mt-auto border-t border-black/[0.06] bg-[#F6F6F4] px-4 py-5 sm:px-9">
             <div className="flex max-w-[1188px] flex-wrap items-center justify-between gap-3">
               <p className="text-[12.5px] text-[#66666D]">
-                GraveYield Salvage Console · Solana Devnet (NS-3) · Not financial advice
+                GraveYield Salvage Console · {resolveTelemetryCluster() === "testnet" ? "Solana Testnet (Scope A)" : "Solana Devnet (NS-3)"} · Not financial advice
               </p>
               <p className="font-mono text-[11.5px] text-[#66666D]">APACHE-2.0</p>
             </div>

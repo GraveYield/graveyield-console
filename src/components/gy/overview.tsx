@@ -72,7 +72,7 @@ export function Overview({
       <SectionHead
         kicker="01 · PROTOCOL PULSE"
         title="Salvage Console."
-        accent="Solana Devnet (NS-3)."
+        accent={resolveTelemetryCluster() === "testnet" ? "Solana Testnet (Scope A)." : "Solana Devnet (NS-3)."}
         subtitle="Live protocol telemetry and deterministic LP claim preparation for derelict Solana liquidity pools."
         right={
           onNavigate ? (
