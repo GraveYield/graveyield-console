@@ -27,15 +27,16 @@ import { PublicKey } from "@solana/web3.js";
 
 import { RETIRED_PROGRAM_IDS } from "../data";
 
-/** Clusters the D6 monitor may target (spec §10.3; unchanged from D6-0). */
-export const D6_CLUSTERS = ["devnet", "mainnet-beta"] as const;
+/** Clusters the D6 monitor may target (spec §10.3; extended with Solana Testnet for P4.5.7 / DR-018). */
+export const D6_CLUSTERS = ["devnet", "testnet", "mainnet-beta"] as const;
 export type D6Cluster = (typeof D6_CLUSTERS)[number];
 
 /**
  * Checked-in genesis-hash table (spec §10.3: `GY_D6_CLUSTER` "must match a
- * checked-in genesis-hash table entry"). The two entries were verified
- * against the live public cluster endpoints on 2026-12-02:
+ * checked-in genesis-hash table entry"). Verified against live public cluster
+ * endpoints (`devnet` & `mainnet-beta` on 2026-12-02; `testnet` on 2026-12-27 per DR-018):
  *   - https://api.devnet.solana.com       getGenesisHash → devnet value
+ *   - https://api.testnet.solana.com      getGenesisHash → testnet value
  *   - https://api.mainnet-beta.solana.com getGenesisHash → mainnet value
  * A genesis hash is cluster-constant; if Solana ever publishes a different
  * value for either cluster, correcting this table is a reviewed spec-level
@@ -43,6 +44,7 @@ export type D6Cluster = (typeof D6_CLUSTERS)[number];
  */
 export const D6_GENESIS_HASH_TABLE: Readonly<Record<D6Cluster, string>> = {
   devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+  testnet: "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY",
   "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
 } as const;
 
@@ -241,7 +243,7 @@ export function loadD6ObservationConfig(
       fail(
         "GY_D6_CLUSTER",
         "required-missing",
-        "required: expected cluster (devnet | mainnet-beta); unset ⇒ fail closed",
+        "required: expected cluster (devnet | testnet | mainnet-beta); unset ⇒ fail closed",
       ),
     );
   } else if (!(D6_CLUSTERS as readonly string[]).includes(clusterRaw)) {
