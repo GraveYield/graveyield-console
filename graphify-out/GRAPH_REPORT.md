@@ -1,28 +1,28 @@
-# Graph Report - graveyield-console  (2026-12-27)
+# Graph Report - graveyield-console  (2026-12-28)
 
 ## Corpus Check
 - cluster-only mode — file stats not available
 
 ## Summary
-- 2441 nodes · 5412 edges · 126 communities (98 shown, 28 thin omitted)
+- 2441 nodes · 5416 edges · 120 communities (92 shown, 28 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 276 edges (avg confidence: 0.92)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `1c7f645e`
+- Built from commit: `8213ac3a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - fleetContract.ts
 - alerts.ts
-- runner.ts
+- claims.tsx
 - d6Runner.test.ts
-- coordination.ts
+- d6HealthCoordination.test.ts
 - widgets.tsx
 - page.tsx
 - store.ts
-- stablePointerResolver.ts
+- stablePointer.ts
 - PoolRegistry
 - with
 - use-toast.ts
@@ -33,10 +33,10 @@
 - claimsContract.ts
 - d6Acceptance17x6.test.ts
 - ci.yml
-- runD6TickOnce
-- shell.tsx
-- fleet.tsx
-- claims.tsx
+- runner.ts
+- walletModal.tsx
+- cn
+- txPrepare.test.ts
 - claimsStablePointerResolver.ts
 - d6Suppression.test.ts
 - package.json
@@ -46,9 +46,9 @@
 - d6-a-6-10-drill.yml
 - d6Retention.test.ts
 - pdas.ts
-- health.ts
+- fleetDeploy.ts
 - inventory.ts
-- 7. Failure handling (all fail-closed, all explicit)
+- ClaimRecord
 - accountDecoders.ts
 - dependencies
 - claimsOnchain.ts
@@ -61,8 +61,8 @@
 - observation.ts
 - graphify.yml
 - config.ts
-- PROGRAM_IDS
-- snapshotTransport.ts
+- data.ts
+- claimsTransport.test.ts
 - snapshotContract.ts
 - compilerOptions
 - components.json
@@ -73,41 +73,39 @@
 - d6WatchlistApi.test.ts
 - updates
 - rehearsalArtifacts.test.ts
-- d6HealthCoordination.test.ts
+- tx/reconcile.ts
 - SnapshotMerkleTree
 - devDependencies
-- D6-4 — Alerts, Delivery, Escalation, and Audit Visibility (§18.1 PR 5)
+- D6 Monitoring — Persistence, Scheduling, Health, Retention (D6-3)
 - .processBatch
-- ClaimRecord
-- classify.ts
+- GraveYield — Salvage Console
+- raydiumV4Constants.ts
 - d6Classify.test.ts
 - BorshReader
 - claimsD4.test.ts
 - D6AlertDeliveryEngine
 - D6Rpc
 - createGitHubOwnerCommitSource
-- createD6HealthEmitter
-- D6CoordinationPoint
+- health.ts
+- D6EventSpool
 - Snapshot stable-pointer resolution — Console-side production contract
 - next.config.ts
 - errors.ts
 - d6AlertDelivery.test.ts
-- snapshot/route.ts
+- stablePointerResolver.ts
 - 2. Step-by-Step Owner Staging Procedure
 - d6-a-6-10-local-fork-drill.ts
 - estimator.ts
-- d6AlertsPg.test.ts
+- ref_bun_test
 - eslint.config.mjs
 - scripts
 - protocol.tsx
-- stablePointer.test.ts
-- Committed snapshot fixture — provenance
+- D6OwnerCommitSource
 - tailwindcss
 - Snapshot artifact transport (P4.1 Step 1)
 - clsx
 - @radix-ui/react-aspect-ratio@^1.1.7
 - @radix-ui/react-avatar@^1.1.10
-- D6AlertStore
 - protocolLive.ts
 - input-otp@^1.4.2
 - [Unreleased]
@@ -115,23 +113,19 @@
 - @radix-ui/react-checkbox@^1.3.2
 - memoryArchive
 - @radix-ui/react-collapsible@^1.1.11
-- D6 Monitoring — Persistence, Scheduling, Health, Retention (D6-3)
-- B. Implemented corrections
 - @radix-ui/react-context-menu@^2.2.15
 - @radix-ui/react-select@^2.2.5
 - @radix-ui/react-slot
-- SnapshotError
-- snapshotTransport.test.ts
+- Console snapshot contract — schemaVersion 2 (D-01 M1-sourcing extension)
+- snapshotTransport.ts
 - @radix-ui/react-toggle-group@^1.1.10
 - @radix-ui/react-tabs
 - @radix-ui/react-alert-dialog@^1.1.14
 - @radix-ui/react-toast
 - postcss.config.mjs
 - @radix-ui/react-dropdown-menu@^2.1.15
-- ref_bun_test
-- GraveYield Console — Phase 2 Implementation Report
+- ref_node_crypto
 - claims/route.ts
-- D6-1 — route wiring correction and actionability gate (2026-12-01)
 - react-dom
 - sdkVendored.test.ts
 - @radix-ui/react-separator@^1.1.7
@@ -148,8 +142,8 @@
 4. `overrides` - 34 edges
 5. `@solana/web3.js` - 34 edges
 6. `Protocol()` - 28 edges
-7. `ToneBadge()` - 25 edges
-8. `Claims()` - 25 edges
+7. `Claims()` - 25 edges
+8. `ToneBadge()` - 25 edges
 9. `Overview()` - 25 edges
 10. `Fleet()` - 24 edges
 
@@ -158,57 +152,57 @@
   docs/claims-integration.md → src/lib/gy/vendor/graveyield-sdk/accountDecoders.ts
 - `3. Read strategy: per selected pool, on sheet open (recommended)` --references--> `Pool`  [INFERRED]
   docs/lifecycle-integration-design.md → src/lib/gy/types.ts
-- `C. Deferred findings and owner-gated items (NOT implemented, by instruction)` --references--> `SalvageReceipt`  [INFERRED]
-  GraveYield-Console-Implementation-Report.md → src/lib/gy/vendor/graveyield-sdk/accountDecoders.ts
 - `Client-side double gate` --references--> `hydrateFleetPayload()`  [INFERRED]
   docs/fleet-ingestion.md → src/lib/gy/fleetTransport.ts
 - `Canonical SDK vendoring` --references--> `buildClaimLpProceedsIx()`  [INFERRED]
   docs/claims-integration.md → src/lib/gy/vendor/graveyield-sdk/claimsInstructions.ts
+- `B.5 — A5 (audit finding 5.13) [LOW] — score presentation` --references--> `formatCollapseCell()`  [INFERRED]
+  GraveYield-Console-Implementation-Report.md → src/lib/gy/format.ts
 
 ## Import Cycles
 - None detected.
 
-## Communities (126 total, 28 thin omitted)
+## Communities (120 total, 28 thin omitted)
 
 ### Community 0 - "fleetContract.ts"
-Cohesion: 0.05
-Nodes (75): Fleet-state ingestion — 2026-10-31 (P4.3), dynamic, GET(), runtime, dynamic, GET(), runtime, FLEET_ALERT_SEVERITIES (+67 more)
+Cohesion: 0.07
+Nodes (58): Fleet-state ingestion — 2026-10-31 (P4.3), dynamic, GET(), runtime, FLEET_ALERT_SEVERITIES, FLEET_CLOCK_SKEW_TOLERANCE_MS, FLEET_DEFAULT_MAX_AGE_MS, FLEET_EVENT_TYPES (+50 more)
 
 ### Community 1 - "alerts.ts"
-Cohesion: 0.07
-Nodes (47): claimedDetectionAlertKey(), claimEvidenceSignalAlertKey(), d5GatedAlertKey(), D6_ALERT_DELIVERY_DEFAULTS, D6_ALERT_PRIORITIES, D6_DELIVERY_ATTEMPT_KINDS, D6_DELIVERY_STATES, D6_DELIVERY_TERMINAL_STATES (+39 more)
+Cohesion: 0.08
+Nodes (45): claimedDetectionAlertKey(), claimEvidenceSignalAlertKey(), d5GatedAlertKey(), D6_ALERT_DELIVERY_DEFAULTS, D6_ALERT_PRIORITIES, D6_DELIVERY_ATTEMPT_KINDS, D6_DELIVERY_STATES, D6_DELIVERY_TERMINAL_STATES (+37 more)
 
-### Community 2 - "runner.ts"
-Cohesion: 0.09
-Nodes (26): D6AlertPipeline, planLatencyBudgetAlert(), planProviderFreshnessAlert(), D6InventoryFact, D6CoordinationConfig, D6HealthSinkConfig, claimEvidenceFromRows(), classificationInsertFromResult() (+18 more)
+### Community 2 - "claims.tsx"
+Cohesion: 0.19
+Nodes (26): Claims(), ClaimsBanner(), epochLabel(), FactRow(), rootsMatch(), STATE_META, AlertRow(), BOT_ROLE_ICON (+18 more)
 
 ### Community 3 - "d6Runner.test.ts"
-Cohesion: 0.12
-Nodes (15): governingObsIndices(), scaledProviderWindowBudget(), b58(), coordinationStub(), deps(), GRAVEVAULT, healthStub(), inventoryProvider() (+7 more)
+Cohesion: 0.10
+Nodes (20): governingObsIndices(), loadD6RunnerConfig(), scaledProviderWindowBudget(), D6RunCompletion, D6RunRegistration, D6WalletWriteInput, b58(), coordinationStub() (+12 more)
 
-### Community 4 - "coordination.ts"
-Cohesion: 0.14
-Nodes (13): D6AdmissionDecision, D6AdmissionRequest, D6CoordinationEnv, D6CoordinationLoadResult, D6CoordinationMode, D6CoordinationUnavailableError, InFlightReservation, RecoveryEntry (+5 more)
+### Community 4 - "d6HealthCoordination.test.ts"
+Cohesion: 0.08
+Nodes (21): D6AdmissionDecision, D6AdmissionRequest, D6CoordinationConfig, D6CoordinationEnv, D6CoordinationLoadResult, D6CoordinationMode, D6CoordinationUnavailableError, InFlightReservation (+13 more)
 
 ### Community 5 - "widgets.tsx"
-Cohesion: 0.19
-Nodes (19): IconProps, LifecycleArcIcon(), MerkleProofIcon(), ProtocolPulseIcon(), SalvageExtractIcon(), SalvorRadarIcon(), SplitLedgerIcon(), TombstoneIcon() (+11 more)
+Cohesion: 0.12
+Nodes (27): TxStatusRow(), FaultBeaconIcon(), IconProps, LifecycleArcIcon(), MerkleProofIcon(), ProtocolPulseIcon(), SalvageExtractIcon(), SalvorRadarIcon() (+19 more)
 
 ### Community 6 - "page.tsx"
-Cohesion: 0.09
-Nodes (29): Hygiene + honesty — 2026-10-30 (P4.1 Step 0: audit remediation, owner-approved), IndexerHealthSummary, NAV, ViewId, CHARTER_INVARIANTS, CLUSTER, CONFIG, EVENT_GENERATOR (+21 more)
+Cohesion: 0.14
+Nodes (14): B.1 — A1 (audit finding 5.1) [HIGH] — pool token orientation, GraveYieldConsole(), IndexerHealthSummary, NAV, NavList(), Shell(), resolvePools(), states() (+6 more)
 
 ### Community 7 - "store.ts"
-Cohesion: 0.10
-Nodes (19): D6_MIGRATIONS, D6Migration, D6ClassificationInsert, D6ObservationInsert, D6RunCompletion, D6RunRegistration, D6StoreError, D6StoreOptions (+11 more)
+Cohesion: 0.11
+Nodes (15): D6_MIGRATIONS, D6Migration, D6ClassificationInsert, D6ObservationInsert, D6StoreError, D6StoreOptions, D6TransitionCandidate, D6TransitionRefusal (+7 more)
 
-### Community 8 - "stablePointerResolver.ts"
-Cohesion: 0.12
-Nodes (24): DEFAULT_FETCH_TIMEOUT_MS, redactUrlForDisplay(), SnapshotResolverStage, COMPLETENESS_STAGES, parseAssetDigest(), parsePublicationProvenance(), parseStablePointer(), PROVENANCE_ASSET_NAME (+16 more)
+### Community 8 - "stablePointer.ts"
+Cohesion: 0.14
+Nodes (26): buildStablePointer(), CHECKSUM_ASSET_NAME, COMPLETENESS_STAGES, parseAssetDigest(), parsePublicationProvenance(), parseStablePointer(), PUBLICATION_PROVENANCE_KEYS, REQUIRED_ASSET_NAMES (+18 more)
 
 ### Community 9 - "PoolRegistry"
-Cohesion: 0.14
-Nodes (30): LP Claims integration — 2026-10-31 (P4.4), Data planes, 10. What this design deliberately does NOT do, 11. Test plan (defined now, executed at implementation time), 12. Implementation surface estimate (for the O4 decision), 1. Account set and fact ownership, 3. Read strategy: per selected pool, on sheet open (recommended), 4. RPC commitment, endpoint, and transport (+22 more)
+Cohesion: 0.09
+Nodes (42): LP Claims integration — 2026-10-31 (P4.4), Data planes, 10. What this design deliberately does NOT do, 11. Test plan (defined now, executed at implementation time), 12. Implementation surface estimate (for the O4 decision), 1. Account set and fact ownership, 3. Read strategy: per selected pool, on sheet open (recommended), 4. RPC commitment, endpoint, and transport (+34 more)
 
 ### Community 10 - "with"
 Cohesion: 0.05
@@ -219,24 +213,24 @@ Cohesion: 0.08
 Nodes (37): geistMono, geistSans, metadata, RootLayout(), viewport, SolanaProviders(), WalletConnectGuard, WalletConnectGuardContext (+29 more)
 
 ### Community 12 - "d6Observation.test.ts"
-Cohesion: 0.11
-Nodes (22): D6AccountView, acct(), AMM, baseEnv(), defaultScript(), encodePoolRegistry(), encodePoolRegistryBase(), fakeFetch() (+14 more)
+Cohesion: 0.07
+Nodes (33): D4. Delivery pipeline (mechanisms 1–3 and 5) — at-least-once, bindIdentityToScope(), D6GenesisStatus, D6InventoryScope, D6ProviderQualification, D6ScopeBindingResult, D6UpstreamDisclosure, isRetiredGraveVaultProgramId() (+25 more)
 
 ### Community 13 - "graveyard.tsx"
-Cohesion: 0.10
-Nodes (37): @radix-ui/react-dialog, react, CriteriaRow(), FILTERS, LifecycleStepper(), PoolSheet(), Row(), SheetSectionTitle() (+29 more)
+Cohesion: 0.09
+Nodes (43): Hygiene + honesty — 2026-10-30 (P4.1 Step 0: audit remediation, owner-approved), F. Preservation verification, lucide-react, @radix-ui/react-dialog, CriteriaRow(), FILTERS, Graveyard(), LifecycleStepper() (+35 more)
 
 ### Community 14 - "claimsD6Gate.test.ts"
-Cohesion: 0.07
-Nodes (39): RegistryFacts, enforceActionableClaimsSourcePolicy(), parseClaimsActionabilityGate(), AMM, artifactText(), assertIntermediateDeploymentState(), BALANCES, buildChain() (+31 more)
+Cohesion: 0.08
+Nodes (37): RegistryFacts, AMM, artifactText(), assertIntermediateDeploymentState(), BALANCES, buildChain(), callRoute(), ChainAccountsOptions (+29 more)
 
 ### Community 15 - "overrides"
 Cohesion: 0.05
 Nodes (38): brace-expansion, overrides, ajv, @babel/core, baseline-browser-mapping, brace-expansion, browserslist, cross-spawn (+30 more)
 
 ### Community 16 - "claimsContract.ts"
-Cohesion: 0.12
-Nodes (33): CLAIMS_SINK_LEDGER_SCHEMA_VERSION, ClaimsError, DISTRIBUTION_FORMAT_VERSION, expectedClaimAmountLamports(), hex32(), isObj(), parseDistributionArtifact(), parseDistributionFromTextExact() (+25 more)
+Cohesion: 0.10
+Nodes (38): @solana/web3.js, CLAIMS_SINK_LEDGER_SCHEMA_VERSION, ClaimsError, DISTRIBUTION_FORMAT_VERSION, expectedClaimAmountLamports(), hex32(), isObj(), parseDistributionArtifact() (+30 more)
 
 ### Community 17 - "d6Acceptance17x6.test.ts"
 Cohesion: 0.07
@@ -246,25 +240,25 @@ Nodes (34): AMM, artifactText(), BALANCES, buildChain(), buildInventoryChain(), 
 Cohesion: 0.06
 Nodes (35): concurrency, cancel-in-progress, group, env, BUN_VERSION, GY_TEST_DATABASE_URL, POSTGRES_DB, POSTGRES_PASSWORD (+27 more)
 
-### Community 19 - "runD6TickOnce"
-Cohesion: 0.10
-Nodes (10): composeClassification(), D6HealthEmitter, issueSharedProbes(), observeReadOnly(), planWalletAlertRowsSafe(), runD6Tick(), runD6TickOnce(), transitionCandidateFromComposition() (+2 more)
+### Community 19 - "runner.ts"
+Cohesion: 0.07
+Nodes (30): D6AlertPipeline, planLatencyBudgetAlert(), planProviderFreshnessAlert(), D6HealthEmitter, claimEvidenceFromRows(), classificationInsertFromResult(), COMPOSED_SOURCE, composedSource() (+22 more)
 
-### Community 20 - "shell.tsx"
-Cohesion: 0.13
-Nodes (23): P2.3 — LP-claim fixes, telemetry RPC override, MWA first-click UX, NS-3 parity & vendored SDK refresh — 2026-12-25 (`fix/p2-3-console-hardening`), lucide-react, @solana/wallet-adapter-react, useWalletConnectGuard(), BrandMark(), NavList(), Shell(), shortAddr() (+15 more)
+### Community 20 - "walletModal.tsx"
+Cohesion: 0.25
+Nodes (10): @solana/wallet-adapter-react, findDetectedAdapter(), MobileAdapterBadge(), MORE_WALLETS, MoreWalletSpec, TOP_WALLETS, TopWalletSpec, WalletConnectModal() (+2 more)
 
-### Community 21 - "fleet.tsx"
+### Community 21 - "cn"
 Cohesion: 0.14
-Nodes (38): GraveYieldConsole(), AlertRow(), BOT_ROLE_ICON, DeployPreflightPanel(), EventRow(), Fleet(), FLEET_DEPLOY_GAS_LABEL, FleetBanner() (+30 more)
+Nodes (32): react, DeployPreflightPanel(), KIND_STYLE, Protocol(), FactRow(), isUnavailable(), PRIORITY_TONE, shortAddr() (+24 more)
 
-### Community 22 - "claims.tsx"
-Cohesion: 0.11
-Nodes (33): Claims(), ClaimsBanner(), epochLabel(), FactRow(), rootsMatch(), STATE_META, TxStatusRow(), WalletClaimCard() (+25 more)
+### Community 22 - "txPrepare.test.ts"
+Cohesion: 0.14
+Nodes (22): Protocol operations & transaction UX — 2026-10-31 (P4.5), WalletClaimCard(), base64Of(), FEE_PAYER, HOLDER, makePreparedValid(), PDA, VAULT_PROGRAM (+14 more)
 
 ### Community 23 - "claimsStablePointerResolver.ts"
-Cohesion: 0.12
-Nodes (29): CLAIMS_ARTIFACT_ASSET_NAME, CLAIMS_CHECKSUM_ASSET_NAME, CLAIMS_MANIFEST_ASSET_NAME, CLAIMS_MANIFEST_SCHEMA, CLAIMS_POINTER_KEYS, CLAIMS_STABLE_REF_DEFAULT, CLAIMS_VERSIONED_TAG_PATTERN, ClaimsManifest (+21 more)
+Cohesion: 0.11
+Nodes (30): CLAIMS_ARTIFACT_ASSET_NAME, CLAIMS_CHECKSUM_ASSET_NAME, CLAIMS_MANIFEST_ASSET_NAME, CLAIMS_MANIFEST_SCHEMA, CLAIMS_POINTER_KEYS, CLAIMS_POINTER_SCHEMA, CLAIMS_STABLE_REF_DEFAULT, CLAIMS_VERSIONED_TAG_PATTERN (+22 more)
 
 ### Community 24 - "d6Suppression.test.ts"
 Cohesion: 0.11
@@ -283,8 +277,8 @@ Cohesion: 0.09
 Nodes (29): DistributionEntry, entryForWallet(), ClaimsSourceDeps, ClaimsSourceEnv, ClaimsResolverEnv, D6ArtifactReconciliationStatus, D6D5AcceptanceResolver, d6ReconciliationFromTransport() (+21 more)
 
 ### Community 28 - "createD6AlertDelivery"
-Cohesion: 0.27
-Nodes (9): createD6AlertDelivery(), alertToHealthEvent(), attemptOnChannel(), maybeWriteRecoverySummaryFn(), postJson(), processNewAlertsFn(), qualification(), raiseDeliveryFailureAlert() (+1 more)
+Cohesion: 0.13
+Nodes (14): createD6AlertDelivery(), alertToHealthEvent(), attemptOnChannel(), maybeWriteRecoverySummaryFn(), postJson(), processNewAlertsFn(), qualification(), raiseDeliveryFailureAlert() (+6 more)
 
 ### Community 29 - "d6-a-6-10-drill.yml"
 Cohesion: 0.05
@@ -292,23 +286,23 @@ Nodes (39): concurrency, cancel-in-progress, group, env, name, runs-on, services
 
 ### Community 30 - "d6Retention.test.ts"
 Cohesion: 0.07
-Nodes (23): 10. Retention archive-recovery corrections (third review round, PR #21, 2026-12-02), ArchiveBatch, ArchiveDestination, ArchiveManifest, ArchiveManifestLine, ArchiveWriteResult, buildArchiveBatch(), D6_RETENTION_DEFAULTS (+15 more)
+Nodes (22): 10. Retention archive-recovery corrections (third review round, PR #21, 2026-12-02), ArchiveBatch, ArchiveDestination, ArchiveManifest, ArchiveManifestLine, ArchiveWriteResult, buildArchiveBatch(), D6_RETENTION_DEFAULTS (+14 more)
 
 ### Community 31 - "pdas.ts"
-Cohesion: 0.06
-Nodes (35): CLAIM_RECORD_SEED, ELIGIBILITY_ANCHOR_SEED, ELIGIBILITY_CERT_SEED, LAUNCH_PRICE_SEED, launchPricePda(), LP_HOLDER_POOL_SEED, PENDING_CONFIG_UPDATE_SEED, POOL_REGISTRY_SEED (+27 more)
+Cohesion: 0.08
+Nodes (28): CLAIM_RECORD_SEED, ELIGIBILITY_ANCHOR_SEED, ELIGIBILITY_CERT_SEED, LAUNCH_PRICE_SEED, launchPricePda(), LP_HOLDER_POOL_SEED, PENDING_CONFIG_UPDATE_SEED, POOL_REGISTRY_SEED (+20 more)
 
-### Community 32 - "health.ts"
-Cohesion: 0.12
-Nodes (15): D6CoordinationHealth, D6DatabaseHealth, D6HealthDeliveryAttemptResult, D6HealthDeliveryState, D6HealthDeps, D6HealthEvent, D6HealthEventKind, D6HealthPriority (+7 more)
+### Community 32 - "fleetDeploy.ts"
+Cohesion: 0.16
+Nodes (17): dynamic, GET(), runtime, FLEET_IDENTITY, FleetBotIdentity, buildFleetDeployPreview(), FLEET_DEPLOY_ESTIMATED_GAS_LAMPORTS, FleetDeployGateResolution (+9 more)
 
 ### Community 33 - "inventory.ts"
 Cohesion: 0.10
 Nodes (25): ATTESTATION_KEYS, canonicalJsonBytes(), canonicalize(), D6_WALLET_ROLES, D6InventoryAttestation, D6InventoryDocument, D6InventoryParsed, D6InventoryRejection (+17 more)
 
-### Community 34 - "7. Failure handling (all fail-closed, all explicit)"
-Cohesion: 0.40
-Nodes (5): 7.1 Account absence, 7.2 RPC failures and partial reads, 7.4 Stale reads must not overwrite newer results, 7.5 Cluster time and certificate expiry (no local-time substitution), 7. Failure handling (all fail-closed, all explicit)
+### Community 34 - "ClaimRecord"
+Cohesion: 0.12
+Nodes (18): Canonical SDK vendoring, Claims flow (operator), Env configuration, LP Claims integration (P4.4) — runbook and contract, State vocabulary (normative), What the console still refuses to do, Deliberately out of scope (unchanged by P4.5), The honesty rules (each test-pinned) (+10 more)
 
 ### Community 35 - "accountDecoders.ts"
 Cohesion: 0.17
@@ -319,56 +313,56 @@ Cohesion: 0.07
 Nodes (28): dependencies, class-variance-authority@^0.7.1, embla-carousel-react@^8.6.0, lucide-react@^0.525.0, @radix-ui/react-accordion@^1.2.11, @radix-ui/react-dialog@^1.1.14, @radix-ui/react-hover-card@^1.1.14, @radix-ui/react-navigation-menu@^1.2.13 (+20 more)
 
 ### Community 37 - "claimsOnchain.ts"
-Cohesion: 0.15
-Nodes (18): DEFAULT_CLAIMS_RPC_HOST, fetchClaimsEpoch(), fetchEpochFromEndpoint(), hex(), isLoopbackHostname(), readClaimsOnchain(), resolveClaimsRpcUrl(), toStr() (+10 more)
+Cohesion: 0.23
+Nodes (13): DEFAULT_CLAIMS_RPC_HOST, fetchClaimsEpoch(), fetchEpochFromEndpoint(), hex(), isLoopbackHostname(), readClaimsOnchain(), resolveClaimsRpcUrl(), toStr() (+5 more)
 
 ### Community 38 - "claimsTransport.ts"
-Cohesion: 0.13
-Nodes (31): DistributionPublic, PreparedClaimInstruction, WalletClaimRecord, WalletClaimState, ClaimsOnchainRead, ArtifactState, asCachedClaimsDisplay(), CLAIMS_REASON_CODES (+23 more)
+Cohesion: 0.18
+Nodes (24): PreparedClaimInstruction, WalletClaimRecord, WalletClaimState, ClaimsOnchainRead, ArtifactState, CLAIMS_REASON_CODES, ClaimsOnchain, hydrateClaimsPayload() (+16 more)
 
 ### Community 39 - "claimsSource.ts"
-Cohesion: 0.11
-Nodes (29): @solana/web3.js, DistributionArtifact, publicDistribution(), ClaimsActionabilityGate, claimsBytesToPayload(), unavailable(), ClaimsResolution, DEFAULT_CLAIMS_FETCH_TIMEOUT_MS (+21 more)
+Cohesion: 0.10
+Nodes (28): D6-1 — route wiring correction and actionability gate (2026-12-01), D6-F01 — the stable-pointer source was unreachable through the route, Not delivered by D6-1 (tracked, not forgotten), Privacy, Release conditions, The actionability gate — `GY_CLAIMS_ACTIONABILITY_GATE`, Verification, DistributionArtifact (+20 more)
 
 ### Community 40 - "rpc.ts"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (15): D6-2 — read-only claim-observation service, identity binding, and claim-state classification — 2026-12-02 (GY-D6-SPEC-002 v1.16-draft §8/§9/§10/§11, §18.1 "PR 3"; GY-D6-ODR-001 v1.4), D6Cluster, assertSlot(), D6BatchResponse, D6RpcError, D6RpcFailureKind, D6SingleResponse, decodeAccountJson() (+7 more)
 
 ### Community 41 - "ownerCommit.ts"
-Cohesion: 0.09
-Nodes (16): D6-5 remediation — review findings 1–4 (PR #23 review; §7.2, §8.6, §14.1–14.3, §17.6) — 2026-12-02 (feat/d6-5-suppression-watchlist), D6InventoryParseResult, D6ApprovedVersionHistory, D6ApprovingReview, D6CommitInfo, D6CommitVerification, D6DecisionRecordResolution, D6HistoryVersionFailure (+8 more)
+Cohesion: 0.12
+Nodes (15): D6-5 remediation — review findings 1–4 (PR #23 review; §7.2, §8.6, §14.1–14.3, §17.6) — 2026-12-02 (feat/d6-5-suppression-watchlist), D6InventoryParseResult, D6ApprovedVersionHistory, D6ApprovingReview, D6CommitInfo, D6CommitVerification, D6DecisionRecordResolution, D6HistoryVersionFailure (+7 more)
 
 ### Community 42 - "stablePointerResolver.test.ts"
 Cohesion: 0.12
 Nodes (17): artifactBytes(), assetUrl(), bytesResponse(), checksumBytesFor(), deps(), dispatchDeps(), env(), jsonResponse() (+9 more)
 
 ### Community 43 - "generate-fixture.ts"
-Cohesion: 0.10
-Nodes (12): a, b, digest, enrichments, indexerCheckout, NOW_MS, outPath, snap (+4 more)
+Cohesion: 0.14
+Nodes (9): a, b, digest, enrichments, indexerCheckout, NOW_MS, outPath, snap (+1 more)
 
 ### Community 44 - "observation.ts"
-Cohesion: 0.08
-Nodes (37): D6-3 — PostgreSQL persistence, scheduling/coordination, health monitoring, retention/archival — 2026-12-02 (GY-D6-SPEC-002 v1.16-draft §12/§13/§19, §18.1 "PR 4"; GY-D6-ODR-001 v1.4), D4. Delivery pipeline (mechanisms 1–3 and 5) — at-least-once, D6AlertDeliveryDeps, D6EventDeliveryQualification, D6ObservationConfig, bindIdentityToScope(), D6GenesisCheck, D6GenesisStatus (+29 more)
+Cohesion: 0.12
+Nodes (25): D6-3 — PostgreSQL persistence, scheduling/coordination, health monitoring, retention/archival — 2026-12-02 (GY-D6-SPEC-002 v1.16-draft §12/§13/§19, §18.1 "PR 4"; GY-D6-ODR-001 v1.4), 1. What D6-3 adds (§18.1 PR 4 scope), D6EventDeliveryQualification, D6ObservationConfig, probeStoreAvailability(), D6GenesisCheck, D6IndependenceQualification, D6ProviderRole (+17 more)
 
 ### Community 45 - "graphify.yml"
 Cohesion: 0.09
 Nodes (21): permissions, runs-on, steps, concurrency, cancel-in-progress, group, jobs, build-graph (+13 more)
 
 ### Community 46 - "config.ts"
-Cohesion: 0.20
-Nodes (16): classify(), D6_CLUSTERS, D6_GENESIS_HASH_TABLE, D6_HEAD_LAG_TOLERANCE_SLOTS, D6ConfigError, D6ConfigErrorKind, D6ConfigLoadResult, fail() (+8 more)
+Cohesion: 0.13
+Nodes (19): classify(), D6_CLUSTERS, D6_GENESIS_HASH_TABLE, D6_HEAD_LAG_TOLERANCE_SLOTS, D6ConfigError, D6ConfigErrorKind, D6ConfigLoadResult, fail() (+11 more)
 
-### Community 47 - "PROGRAM_IDS"
-Cohesion: 0.40
-Nodes (4): PROGRAM_IDS, RETIRED_PROGRAM_IDS, EXPECTED, RETIRED
+### Community 47 - "data.ts"
+Cohesion: 0.14
+Nodes (14): CHARTER_INVARIANTS, CLUSTER, CONFIG, EVENT_GENERATOR, INITIAL_EVENTS, initialEvents, POOLS, PROGRAM_IDS (+6 more)
 
-### Community 48 - "snapshotTransport.ts"
-Cohesion: 0.18
-Nodes (18): Eligibility visualization honesty — 2026-10-31 (P4.2: audit D5/D6), asCachedDisplay(), effectiveTransportState(), hydrateTransportPayload(), isObj(), optFinite(), optStr(), resolveDisplayPayload() (+10 more)
+### Community 48 - "claimsTransport.test.ts"
+Cohesion: 0.15
+Nodes (17): D4 — claims artifact verification, stable pointer, and on-chain binding (2026-11-27), Environment, Production source enforcement (D4 review), Required verification before a claim is actionable, Stale/cached data is informational-only, DEFAULT_CLAIMS_MAX_AGE_MS, asCachedClaimsDisplay(), claimsStaleReason() (+9 more)
 
 ### Community 49 - "snapshotContract.ts"
-Cohesion: 0.13
-Nodes (27): F. Preservation verification, RAW_SNAPSHOT, SNAPSHOT, CANONICAL_WSOL_MINT, ConsoleSnapshot, PendingCriterion, poolFromSnapshot(), SNAPSHOT_CLOCK_SKEW_TOLERANCE_MS (+19 more)
+Cohesion: 0.10
+Nodes (38): RAW_SNAPSHOT, SNAPSHOT, bool(), CANONICAL_WSOL_MINT, ConsoleSnapshot, criterionState(), exactKeys(), int() (+30 more)
 
 ### Community 50 - "compilerOptions"
 Cohesion: 0.10
@@ -383,8 +377,8 @@ Cohesion: 0.09
 Nodes (24): D6WatchlistAlert, D6WatchlistClaimEvidence, D6WatchlistDeliveryVisibility, D6WatchlistEntry, D6WatchlistInventoryVersion, D6WatchlistReader, D6WatchlistReaderOptions, D6WatchlistReconciliationEvidence (+16 more)
 
 ### Community 54 - "machine.ts"
-Cohesion: 0.10
-Nodes (25): ALL_EVENTS, Edge, PATHS, run(), commit(), failureNote(), initialTxState(), isTerminalTxState() (+17 more)
+Cohesion: 0.18
+Nodes (17): ALL_EVENTS, Edge, PATHS, run(), commit(), failureNote(), isTerminalTxState(), isTxInFlight() (+9 more)
 
 ### Community 55 - "suppression.ts"
 Cohesion: 0.10
@@ -399,56 +393,60 @@ Cohesion: 0.12
 Nodes (15): npm-security, applies-to, patterns, day, interval, time, timezone, updates (+7 more)
 
 ### Community 58 - "rehearsalArtifacts.test.ts"
-Cohesion: 0.13
-Nodes (12): CHECKSUM_ASSET_NAME, SNAPSHOT_ASSET_NAME, STABLE_REF_DEFAULT, StablePointerResolverDeps, assetUrl(), depsWith(), makeFetch(), pointer (+4 more)
+Cohesion: 0.14
+Nodes (11): PROVENANCE_ASSET_NAME, STABLE_REF_DEFAULT, StablePointerResolverDeps, assetUrl(), depsWith(), makeFetch(), pointer, REAL_CHECKSUM_BYTES (+3 more)
 
-### Community 59 - "d6HealthCoordination.test.ts"
-Cohesion: 0.17
-Nodes (7): loadD6CoordinationConfig(), probeStoreAvailability(), D6_RUNNER_APPROVED_DEFAULTS, d6RunKey(), loadD6RunnerConfig(), retryDelayMs(), LIMITS
+### Community 59 - "tx/reconcile.ts"
+Cohesion: 0.19
+Nodes (9): initialTxState(), AwaitConfirmationOptions, awaitSignatureConfirmation(), ClaimRecordReconciliation, reconcileClaimRecord(), SignatureConfirmation, SignatureStatusLike, sleep() (+1 more)
 
 ### Community 60 - "SnapshotMerkleTree"
-Cohesion: 0.21
+Cohesion: 0.22
 Nodes (7): entryProofVerifies(), compareBytes(), computeLeaf(), hashPair(), HolderEntry, SnapshotMerkleTree, verifyMerkleProof()
 
 ### Community 61 - "devDependencies"
 Cohesion: 0.13
 Nodes (15): devDependencies, bun-types@^1.3.4, eslint@^9, @tailwindcss/postcss@^4, tw-animate-css@^1.3.5, @types/react@^19, @types/react-dom@^19, typescript@^5 (+7 more)
 
-### Community 62 - "D6-4 — Alerts, Delivery, Escalation, and Audit Visibility (§18.1 PR 5)"
-Cohesion: 0.14
-Nodes (13): Console suppression + watchlist UI (D6-5, §18.1 PR 6), D1. What D6-4 adds (§18.1 PR 5 scope), D2. §12.5 alert generation, priorities, dedup, D3. §12.8 event-delivery state machine (§17.18), D5. Machine vs. human acknowledgment, D6-4 — Alerts, Delivery, Escalation, and Audit Visibility (§18.1 PR 5), D6. Missing owner inputs and unqualified capabilities (fail closed, named), D7. Tests (+5 more)
+### Community 62 - "D6 Monitoring — Persistence, Scheduling, Health, Retention (D6-3)"
+Cohesion: 0.10
+Nodes (20): 2. Concurrency guarantees and their honest limits, 3. Health monitoring (D6-4 boundary respected), 4. Retention and archival, 5. Missing owner inputs (fail closed, named — never invented), 6. Tests, 8. Final corrections round (PR #21 review findings 2, 2026-12-02), Console suppression + watchlist UI (D6-5, §18.1 PR 6), D1. What D6-4 adds (§18.1 PR 5 scope) (+12 more)
 
 ### Community 63 - ".processBatch"
-Cohesion: 0.30
-Nodes (6): createD6RetentionExecutor(), batchAlreadyArchivedAndVerified(), hasUnresolvedPublishIntent(), logAction(), persistedArchiveRef(), D6RetentionExecutorDeps
+Cohesion: 0.24
+Nodes (8): 9. Final correction round 2 (PR #21 review findings 3, 2026-12-02), createD6RetentionExecutor(), batchAlreadyArchivedAndVerified(), hasUnresolvedPublishIntent(), logAction(), persistedArchiveRef(), D6RetentionExecutorDeps, deterministicBatchId()
 
-### Community 64 - "ClaimRecord"
-Cohesion: 0.07
-Nodes (29): Canonical SDK vendoring, Claims flow (operator), Env configuration, LP Claims integration (P4.4) — runbook and contract, Privacy, State vocabulary (normative), What the console still refuses to do, Client-side double gate (+21 more)
+### Community 64 - "GraveYield — Salvage Console"
+Cohesion: 0.10
+Nodes (16): Client-side double gate, Console configuration, Explicit out of scope, Fleet ingestion — the Salvor Fleet view's data contract (P4.3), Operator runbook, The state machine, What the fleet actually writes, What the view does and does not show (+8 more)
 
-### Community 65 - "classify.ts"
-Cohesion: 0.27
-Nodes (10): authoritativeCapable(), D6_CLASSIFICATION_VALUES, D6Classification, D6ClassificationResult, D6ScopeExclusion, D6AlertSignal, D6ClaimEvidenceValue, D6EvidenceClass (+2 more)
+### Community 65 - "raydiumV4Constants.ts"
+Cohesion: 0.18
+Nodes (9): ASSOCIATED_TOKEN_PROGRAM_ID, COMPUTE_BUDGET_PROGRAM_ID, JUPITER_V6_PROGRAM_ID, RAYDIUM_V4_AMM_AUTHORITY, RAYDIUM_V4_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID, SYSTEM_PROGRAM_ID, UNCX_RAYDIUM_V4_LOCKER_PROGRAM_ID (+1 more)
 
 ### Community 66 - "d6Classify.test.ts"
-Cohesion: 0.11
-Nodes (17): D6RecordValidation, AMM, APPROVED, compose(), independenceRecordFixture(), LP_MINT, pk(), POOL (+9 more)
+Cohesion: 0.07
+Nodes (30): authoritativeCapable(), composeClassification(), D6_CLASSIFICATION_VALUES, D6Classification, D6ClassificationResult, D6InventoryFact, D6ScopeExclusion, D6AlertSignal (+22 more)
 
 ### Community 68 - "claimsD4.test.ts"
-Cohesion: 0.14
-Nodes (25): D4 — claims artifact verification, stable pointer, and on-chain binding (2026-11-27), Environment, Production source enforcement (D4 review), Required verification before a claim is actionable, Stale/cached data is informational-only, parseAndVerifyDistributionFromText(), walletClaimView(), CLAIMS_POINTER_SCHEMA (+17 more)
+Cohesion: 0.20
+Nodes (19): parseAndVerifyDistributionFromText(), walletClaimView(), AMM, artifactText(), BALANCES, chain(), claimableView(), envelope() (+11 more)
 
 ### Community 70 - "D6Rpc"
-Cohesion: 0.15
-Nodes (9): 1. What D6-2 is, 2. Read-only guarantees (§16.1), 3. Missing owner inputs (fail closed), 4. Documented deviations (reported, not silent), 5. What D6-2 does NOT do, D6 Monitoring — Observation Service (D6-2), D6Rpc, admissionControlledRpc() (+1 more)
+Cohesion: 0.09
+Nodes (12): 1. What D6-2 is, 2. Read-only guarantees (§16.1), 3. Missing owner inputs (fail closed), 4. Documented deviations (reported, not silent), 5. What D6-2 does NOT do, 7. Corrections round (PR #21 review findings, 2026-12-02), D6 Monitoring — Observation Service (D6-2), D6CoordinationPoint (+4 more)
 
 ### Community 71 - "createGitHubOwnerCommitSource"
 Cohesion: 0.28
 Nodes (6): createGitHubOwnerCommitSource(), getCommitDetail(), getJsonAllPages(), getJsonWithRes(), nextPageUrl(), VerificationUnavailableError
 
-### Community 72 - "createD6HealthEmitter"
-Cohesion: 0.13
-Nodes (4): createD6HealthEmitter(), payloadFor(), postJson(), unqualifiedSpool()
+### Community 72 - "health.ts"
+Cohesion: 0.06
+Nodes (19): createD6HealthEmitter(), payloadFor(), postJson(), D6CoordinationHealth, D6DatabaseHealth, D6HealthDeliveryAttemptResult, D6HealthDeliveryState, D6HealthDeps (+11 more)
+
+### Community 73 - "D6EventSpool"
+Cohesion: 0.29
+Nodes (3): D6AlertDeliveryDeps, D6EventSpool, D6IndependenceResolver
 
 ### Community 74 - "Snapshot stable-pointer resolution — Console-side production contract"
 Cohesion: 0.22
@@ -463,12 +461,12 @@ Cohesion: 0.31
 Nodes (7): assertNotGraveYieldError(), DecodedGraveYieldError, decodeGraveYieldError(), decodeGraveYieldErrorCode(), ERROR_TABLE, ErrorMeta, extractCustomErrorCode()
 
 ### Community 77 - "d6AlertDelivery.test.ts"
-Cohesion: 0.12
-Nodes (8): D6_CRITICAL_ACK_TIMEOUT_MS, D6AlertRecord, D6AlertTransitionRequest, D6DeliveryState, D6DeliveryStateHistoryEntry, validateEventDeliveryIndependence(), D6EventSpool, D6IndependenceRecord
+Cohesion: 0.15
+Nodes (9): D6_CRITICAL_ACK_TIMEOUT_MS, D6AlertRecord, D6AlertTransitionRequest, D6DeliveryState, D6DeliveryStateHistoryEntry, validateEventDeliveryIndependence(), D6IndependenceRecord, insertOne() (+1 more)
 
-### Community 78 - "snapshot/route.ts"
-Cohesion: 0.32
-Nodes (7): dynamic, GET(), resolveLoopbackHttpBase(), runtime, SnapshotSourceEnv, resolveSnapshotArtifact(), StablePointerResolverEnv
+### Community 78 - "stablePointerResolver.ts"
+Cohesion: 0.22
+Nodes (11): dynamic, GET(), resolveLoopbackHttpBase(), runtime, SnapshotSourceEnv, SnapshotResolverStage, PublicationProvenance, StablePointerV1 (+3 more)
 
 ### Community 79 - "2. Step-by-Step Owner Staging Procedure"
 Cohesion: 0.25
@@ -479,11 +477,11 @@ Cohesion: 0.33
 Nodes (11): deriveObservationPdas(), canonicalDigest(), deterministicPubkey(), DrillManifest, encodeClaimRecord(), encodePoolRegistry(), main(), prepareAccounts() (+3 more)
 
 ### Community 81 - "estimator.ts"
-Cohesion: 0.20
-Nodes (12): estimateSalvageEconomics(), EstimatorConfigInputs, EstimatorCostInputs, EstimatorPoolInputs, reject(), WSOL_MINT, CONFIG, COSTS_BASE_FEE (+4 more)
+Cohesion: 0.11
+Nodes (20): B.2 — A2 (audit finding 5.11) [LOW] — estimator input orientation, B.4 — A4 (audit finding 5.9) [LOW] — vault instruction reference, B.5 — A5 (audit finding 5.13) [LOW] — score presentation, B.6 — A6 (audit finding 5.7) [LOW] — global footer, B.8 — B2 (audit finding 5.5) [MEDIUM] — genesis-hash cluster verification, B.9 Modification summary, B. Implemented corrections, EconomicEstimate (+12 more)
 
-### Community 82 - "d6AlertsPg.test.ts"
-Cohesion: 0.12
+### Community 82 - "ref_bun_test"
+Cohesion: 0.11
 Nodes (8): postgres@3.4.7, postgres, absenceRpc(), b58(), wallet(), createPerFileTestDb(), expectRejection(), PG_AVAILABLE
 
 ### Community 83 - "eslint.config.mjs"
@@ -495,16 +493,8 @@ Cohesion: 0.29
 Nodes (7): scripts, build, dev, lint, start, test, typecheck
 
 ### Community 85 - "protocol.tsx"
-Cohesion: 0.12
-Nodes (24): Protocol operations & transaction UX — 2026-10-31 (P4.5), InvariantCoreIcon(), ALL_ERRORS, PDAS, Protocol(), SCANNER_ERRORS, SCANNER_IX, VAULT_ERRORS (+16 more)
-
-### Community 86 - "stablePointer.test.ts"
-Cohesion: 0.54
-Nodes (7): buildStablePointer(), sha256Hex(), verifyStablePointerMatchesArtifacts(), artifactBytes(), checksumBytesFor(), provenanceBytesFor(), validTriple()
-
-### Community 87 - "Committed snapshot fixture — provenance"
-Cohesion: 0.29
-Nodes (6): Committed snapshot fixture — provenance, Contract-sharing mechanism (producer ↔ consumer), Current fixture digest, Pinned producer version, Regeneration procedure, What is real, what is synthetic
+Cohesion: 0.13
+Nodes (17): B.3 — A3 (audit finding 5.10) [LOW] — criteriaOf hardening, ALL_ERRORS, PDAS, SCANNER_ERRORS, SCANNER_IX, VAULT_ERRORS, VAULT_IX, ScannerConfigLive (+9 more)
 
 ### Community 88 - "tailwindcss"
 Cohesion: 0.33
@@ -514,53 +504,33 @@ Nodes (5): tailwindcss-animate@^1.0.7, tailwindcss@^4, tailwindcss, tailwindcss-
 Cohesion: 0.22
 Nodes (9): Defense in depth, Explicitly out of scope (Step 1), Operator runbook, Refresh semantics, Snapshot artifact transport (P4.1 Step 1), Sources, The four artifact states, The question this answers (+1 more)
 
-### Community 93 - "D6AlertStore"
-Cohesion: 0.17
-Nodes (5): D6AlertStore, deliveryConfigurationAlertKey(), escalationRenotifyAlertKey(), insertOne(), nowAt()
-
 ### Community 94 - "protocolLive.ts"
-Cohesion: 0.14
-Nodes (28): B.7 — B1 (audit finding 5.4) [MEDIUM] — unified RPC configuration, resolveClusterProgramIds(), resolveTelemetryCluster(), b64ToBytes(), base58Encode(), decodeScannerConfigLive(), decodeVaultConfigLive(), DEFAULT_DEVNET_RPC_HOST (+20 more)
+Cohesion: 0.12
+Nodes (31): P2.3 — LP-claim fixes, telemetry RPC override, MWA first-click UX, NS-3 parity & vendored SDK refresh — 2026-12-25 (`fix/p2-3-console-hardening`), B.7 — B1 (audit finding 5.4) [MEDIUM] — unified RPC configuration, resolveClusterProgramIds(), resolveTelemetryCluster(), TESTNET_PROGRAM_IDS, asNonNegativeInt(), b64ToBytes(), base58Encode() (+23 more)
 
 ### Community 96 - "[Unreleased]"
 Cohesion: 0.09
 Nodes (21): Build + reliability — 2026-10-25 (Phase 1: type gate enforced, first CI, template cleanup), Changelog, D6-1 — claims route wiring correction behind the actionability gate — 2026-12-01 (GY-D6-SPEC-002 v1.15 §14.5, GY-D6-ODR-001 v1.3), D6-3 corrections round — PR #21 review findings — 2026-12-02 (same branch, same PR; reviewed head `4a727c8` preserved), D6-3 final correction round 2 — PR #21 review findings 3 — 2026-12-02 (same branch, same PR; prior heads untouched), D6-3 final corrections round — PR #21 review findings 2 — 2026-12-02 (same branch, same PR; head `19bbdf2` untouched), D6-3 retention archive-recovery corrections — third review round — 2026-12-02 (same branch, same PR; prior heads untouched), D6-4 — alerts, delivery, escalation, and audit visibility — 2026-12-02 (feat/d6-4-alerts-delivery-escalation; §18.1 PR 5) (+13 more)
 
-### Community 101 - "D6 Monitoring — Persistence, Scheduling, Health, Retention (D6-3)"
-Cohesion: 0.20
-Nodes (10): 1. What D6-3 adds (§18.1 PR 4 scope), 2. Concurrency guarantees and their honest limits, 3. Health monitoring (D6-4 boundary respected), 4. Retention and archival, 5. Missing owner inputs (fail closed, named — never invented), 6. Tests, 7. Corrections round (PR #21 review findings, 2026-12-02), 8. Final corrections round (PR #21 review findings 2, 2026-12-02) (+2 more)
+### Community 106 - "Console snapshot contract — schemaVersion 2 (D-01 M1-sourcing extension)"
+Cohesion: 0.11
+Nodes (17): Snapshot contract v2 adoption — 2026-11-21 (D-01 M1-sourcing extension, strict v2-only), Console snapshot contract — schemaVersion 2 (D-01 M1-sourcing extension), Counts consistency (drift is a rejection), Producer/consumer lockstep (cross-repo mechanism), Regenerating a v1 artifact (operator path), Rollout / deployment order (no v2 into a v1-only console), The artifact (schemaVersion 2), Version policy — strict v2-only (explicit decision) (+9 more)
 
-### Community 102 - "B. Implemented corrections"
-Cohesion: 0.20
-Nodes (10): B.1 — A1 (audit finding 5.1) [HIGH] — pool token orientation, B.2 — A2 (audit finding 5.11) [LOW] — estimator input orientation, B.3 — A3 (audit finding 5.10) [LOW] — criteriaOf hardening, B.4 — A4 (audit finding 5.9) [LOW] — vault instruction reference, B.5 — A5 (audit finding 5.13) [LOW] — score presentation, B.6 — A6 (audit finding 5.7) [LOW] — global footer, B.8 — B2 (audit finding 5.5) [MEDIUM] — genesis-hash cluster verification, B.9 Modification summary (+2 more)
+### Community 107 - "snapshotTransport.ts"
+Cohesion: 0.09
+Nodes (37): Eligibility visualization honesty — 2026-10-31 (P4.2: audit D5/D6), Validation / rejection behaviour in the console, bytesToPayload(), unavailable(), DEFAULT_FETCH_TIMEOUT_MS, DEFAULT_MAX_ARTIFACT_BYTES, errText(), redactUrlForDisplay() (+29 more)
 
-### Community 106 - "SnapshotError"
-Cohesion: 0.12
-Nodes (23): Snapshot contract v2 adoption — 2026-11-21 (D-01 M1-sourcing extension, strict v2-only), Console snapshot contract — schemaVersion 2 (D-01 M1-sourcing extension), Counts consistency (drift is a rejection), Producer/consumer lockstep (cross-repo mechanism), Regenerating a v1 artifact (operator path), Rollout / deployment order (no v2 into a v1-only console), The artifact (schemaVersion 2), Version policy — strict v2-only (explicit decision) (+15 more)
-
-### Community 107 - "snapshotTransport.test.ts"
-Cohesion: 0.14
-Nodes (16): Validation / rejection behaviour in the console, bytesToPayload(), unavailable(), DEFAULT_MAX_ARTIFACT_BYTES, errText(), resolveSnapshotSource(), unavailable(), scrubUrl() (+8 more)
-
-### Community 114 - "ref_bun_test"
-Cohesion: 0.33
+### Community 114 - "ref_node_crypto"
+Cohesion: 0.39
 Nodes (6): BASE58_DECODE, decodeBase58To32Bytes(), sha256(), walletAdvisoryLockKey(), b58(), walletFromSeed()
-
-### Community 115 - "GraveYield Console — Phase 2 Implementation Report"
-Cohesion: 0.29
-Nodes (6): A. Baseline verification, C. Deferred findings and owner-gated items (NOT implemented, by instruction), E. Test and build results (exact commands, actual results), G. Remaining risks, GraveYield Console — Phase 2 Implementation Report, H. Final assessment
 
 ### Community 116 - "claims/route.ts"
 Cohesion: 0.20
 Nodes (14): dynamic, GET(), resolveLoopbackHttpBase(), runtime, canonicalQueryWallet(), WalletClaimInput, scrubRpcError(), isClaimsActionabilityGateInvalid() (+6 more)
 
-### Community 117 - "D6-1 — route wiring correction and actionability gate (2026-12-01)"
-Cohesion: 0.33
-Nodes (6): D6-1 — route wiring correction and actionability gate (2026-12-01), D6-F01 — the stable-pointer source was unreachable through the route, Not delivered by D6-1 (tracked, not forgotten), Release conditions, The actionability gate — `GY_CLAIMS_ACTIONABILITY_GATE`, Verification
-
 ### Community 119 - "sdkVendored.test.ts"
-Cohesion: 0.09
-Nodes (20): preparedInstruction(), BYTE_PINS, VENDOR, writer(), buildClaimLpProceedsIx(), metaReadOnly(), metaSigner(), metaWritable() (+12 more)
+Cohesion: 0.12
+Nodes (16): preparedInstruction(), installChainAccounts(), installChainAccounts(), BYTE_PINS, VENDOR, writer(), buildClaimLpProceedsIx(), metaReadOnly() (+8 more)
 
 ## Knowledge Gaps
 - **28 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
@@ -568,17 +538,17 @@ Nodes (20): preparedInstruction(), BYTE_PINS, VENDOR, writer(), buildClaimLpProc
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `@solana/web3.js` connect `claimsSource.ts` to `use-toast.ts`, `d6Observation.test.ts`, `claimsD6Gate.test.ts`, `claimsContract.ts`, `d6Acceptance17x6.test.ts`, `claims.tsx`, `d6Suppression.test.ts`, `package.json`, `d6Reconcile.test.ts`, `pdas.ts`, `inventory.ts`, `accountDecoders.ts`, `dependencies`, `claimsOnchain.ts`, `ownerCommit.ts`, `observation.ts`, `config.ts`, `PROGRAM_IDS`, `machine.ts`, `suppression.ts`, `SnapshotMerkleTree`, `d6Classify.test.ts`, `claimsD4.test.ts`, `d6-a-6-10-local-fork-drill.ts`, `protocolLive.ts`, `sdkVendored.test.ts`?**
-  _High betweenness centrality (0.121) - this node is a cross-community bridge._
+- **Why does `@solana/web3.js` connect `claimsContract.ts` to `use-toast.ts`, `d6Observation.test.ts`, `claimsD6Gate.test.ts`, `d6Acceptance17x6.test.ts`, `txPrepare.test.ts`, `d6Suppression.test.ts`, `package.json`, `d6Reconcile.test.ts`, `pdas.ts`, `inventory.ts`, `accountDecoders.ts`, `dependencies`, `claimsOnchain.ts`, `ownerCommit.ts`, `config.ts`, `data.ts`, `claimsTransport.test.ts`, `suppression.ts`, `tx/reconcile.ts`, `SnapshotMerkleTree`, `raydiumV4Constants.ts`, `d6Classify.test.ts`, `claimsD4.test.ts`, `d6-a-6-10-local-fork-drill.ts`, `protocolLive.ts`, `sdkVendored.test.ts`?**
+  _High betweenness centrality (0.126) - this node is a cross-community bridge._
 - **Are the 13 inferred relationships involving `runD6TickOnce()` (e.g. with `.admitRun()` and `.releaseRun()`) actually correct?**
   _`runD6TickOnce()` has 13 INFERRED edges - model-reasoned connections that need verification._
 - **Should `fleetContract.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.05355276907001045 - nodes in this community are weakly interconnected._
-- **Why does `overrides` connect `overrides` to `package.json`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+  _Cohesion score 0.07287093942054433 - nodes in this community are weakly interconnected._
+- **Why does `react` connect `cn` to `claims.tsx`, `widgets.tsx`, `page.tsx`, `use-toast.ts`, `graveyard.tsx`, `walletModal.tsx`, `package.json`, `dependencies`, `protocol.tsx`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
 - **Should `alerts.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.07256894049346879 - nodes in this community are weakly interconnected._
-- **Why does `[Unreleased]` connect `[Unreleased]` to `fleetContract.ts`, `page.tsx`, `PoolRegistry`, `shell.tsx`, `rpc.ts`, `ownerCommit.ts`, `observation.ts`, `snapshotTransport.ts`, `protocol.tsx`, `SnapshotError`?**
-  _High betweenness centrality (0.029) - this node is a cross-community bridge._
-- **Should `runner.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.0946969696969697 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.07686274509803921 - nodes in this community are weakly interconnected._
+- **Why does `[Unreleased]` connect `[Unreleased]` to `fleetContract.ts`, `PoolRegistry`, `graveyard.tsx`, `txPrepare.test.ts`, `rpc.ts`, `ownerCommit.ts`, `observation.ts`, `protocolLive.ts`, `Console snapshot contract — schemaVersion 2 (D-01 M1-sourcing extension)`, `snapshotTransport.ts`?**
+  _High betweenness centrality (0.030) - this node is a cross-community bridge._
+- **Should `d6Runner.test.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.09852216748768473 - nodes in this community are weakly interconnected._
