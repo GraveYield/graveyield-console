@@ -1,6 +1,7 @@
 "use client";
 
-import { explorerClusterQuery } from "@/lib/gy/data";
+import { explorerClusterQuery, resolveTelemetryCluster } from "@/lib/gy/data";
+import { useWalletCluster } from "./providers";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
@@ -425,6 +426,15 @@ function FactRow({ label, value }: { label: string; value: React.ReactNode }) {
 function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; onRefresh: () => void }) {
   const { publicKey, wallet } = useWallet();
   const { connection } = useConnection();
+  const { cluster: walletCluster } = useWalletCluster();
+  const telemetryCluster = resolveTelemetryCluster();
+  const activeClusterLabel = telemetryCluster === "testnet" ? "Testnet" : "Devnet";
+  const clusterBlockReason =
+    walletCluster === "mainnet-beta"
+      ? `Mainnet claims are locked (OD-6) — switch the wallet network to ${activeClusterLabel} before preparing or submitting a claim.`
+      : walletCluster !== telemetryCluster
+        ? `Wallet network (${walletCluster}) does not match the active ${activeClusterLabel} console — switch the wallet network to ${activeClusterLabel} before continuing.`
+        : null;
   const meta = STATE_META[view.state];
   const [tx, setTx] = useState<TxMachineState>(() => initialTxState(Date.now()));
   /** Retryable preparation hiccup (RPC unreachable, malformed payload) — the
@@ -512,6 +522,10 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
   /* Stage 1 — not-prepared → prepared → simulated. */
   const onPrepareAndSimulate = useCallback(async () => {
     setPrepError(null);
+    if (clusterBlockReason) {
+      setPrepError(clusterBlockReason);
+      return;
+    }
     if (!view.claimRecordPda) {
       setPrepError("The payload carries no ClaimRecord PDA — the console will not build a claim it could not reconcile on-chain.");
       return;
@@ -526,11 +540,15 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     } finally {
       if (mountedRef.current) setRunning(false);
     }
-  }, [dispatch, stage, runSimulation, view.claimRecordPda]);
+  }, [dispatch, stage, runSimulation, view.claimRecordPda, clusterBlockReason]);
 
   /* Stage 1b — prepared → simulated (after a prep hiccup or a re-prepare). */
   const onRetrySimulation = useCallback(async () => {
     setPrepError(null);
+    if (clusterBlockReason) {
+      setPrepError(clusterBlockReason);
+      return;
+    }
     setRunning(true);
     try {
       const stagedTx = await stage();
@@ -540,7 +558,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     } finally {
       if (mountedRef.current) setRunning(false);
     }
-  }, [stage, runSimulation]);
+  }, [stage, runSimulation, clusterBlockReason]);
 
   /* Stage 2 — simulated → awaiting-wallet-approval → submitted. The blockhash
    * is re-checked at approval time: one that expired before the wallet was
@@ -549,6 +567,10 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     const adapter = wallet?.adapter;
     if (!adapter || !staged || !connection) return;
     if (tx.state !== "simulated") return; // one stage per click — never a hidden re-submit
+    if (clusterBlockReason) {
+      setPrepError(clusterBlockReason);
+      return;
+    }
     setPrepError(null);
     setRunning(true);
     try {
@@ -579,7 +601,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     } finally {
       if (mountedRef.current) setRunning(false);
     }
-  }, [wallet?.adapter, staged, connection, tx.state, dispatch]);
+  }, [wallet?.adapter, staged, connection, tx.state, dispatch, clusterBlockReason]);
 
   /* Stage 3 — submitted → reconciling | failed | confirmation-unknown. */
   useEffect(() => {
@@ -595,7 +617,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
       if (outcome.kind === "seen") {
         dispatch({ type: "confirm-seen", commitment: outcome.commitment });
       } else if (outcome.kind === "on-chain-failed") {
-        dispatch({ type: "on-chain-failed", reason: `Devnet rejected the claim: ${outcome.err}` });
+        dispatch({ type: "on-chain-failed", reason: `${activeClusterLabel} rejected the claim: ${outcome.err}` });
       } else {
         dispatch({ type: "confirm-timeout" });
       }
@@ -603,7 +625,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     return () => {
       cancelled = true;
     };
-  }, [tx.state, tx.signature, connection, dispatch]);
+  }, [tx.state, tx.signature, connection, dispatch, activeClusterLabel]);
 
   /* Stage 4 — the honesty gate: reconciling → confirmed | failed | unknown. */
   useEffect(() => {
@@ -652,14 +674,14 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
       if (outcome.kind === "seen") {
         dispatch({ type: "confirm-seen", commitment: outcome.commitment });
       } else if (outcome.kind === "on-chain-failed") {
-        dispatch({ type: "on-chain-failed", reason: `Devnet rejected the claim: ${outcome.err}` });
+        dispatch({ type: "on-chain-failed", reason: `${activeClusterLabel} rejected the claim: ${outcome.err}` });
       } else {
         setPrepError("Still unseen — the transaction may settle later. Check Explorer; the console keeps displaying unknown.");
       }
     } finally {
       if (mountedRef.current) setRunning(false);
     }
-  }, [tx.signature, connection, dispatch]);
+  }, [tx.signature, connection, dispatch, activeClusterLabel]);
 
   const onReprepare = useCallback(() => {
     setPrepError(null);
