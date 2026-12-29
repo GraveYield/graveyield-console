@@ -275,13 +275,21 @@ export function createGitHubOwnerCommitSource(options: {
         merged.set(c, off);
         off += c.byteLength;
       }
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(merged)) as T;
+      try {
+        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(merged)) as T;
+      } catch (err) {
+        throw new VerificationUnavailableError(err);
+      }
     }
     const text = await res.text();
     if (Buffer.byteLength(text, "utf8") > MAX_OWNER_COMMIT_JSON_BYTES) {
       throw new VerificationUnavailableError(new Error(`${what}: response exceeds ${MAX_OWNER_COMMIT_JSON_BYTES} bytes`));
     }
-    return JSON.parse(text) as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw new VerificationUnavailableError(err);
+    }
   }
 
   async function getJsonWithRes<T>(
