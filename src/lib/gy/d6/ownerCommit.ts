@@ -223,16 +223,86 @@ export function createGitHubOwnerCommitSource(options: {
   if (options.token !== undefined && options.token !== "")
     headers.Authorization = `Bearer ${options.token}`;
 
+  const apiOrigin = (() => {
+    try {
+      return new URL(api);
+    } catch {
+      throw new Error(`Invalid GitHub API base URL: ${api}`);
+    }
+  })();
+
+  function assertAllowedGitHubUrl(raw: string, what: string): string {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new VerificationUnavailableError(new Error(`${what}: invalid URL`));
+    }
+    const isLoopbackHttp =
+      apiOrigin.protocol === "http:" &&
+      (apiOrigin.hostname === "127.0.0.1" || apiOrigin.hostname === "localhost" || apiOrigin.hostname === "[::1]");
+    const protocolAllowed = parsed.protocol === "https:" || (isLoopbackHttp && parsed.protocol === "http:");
+    if (!protocolAllowed || parsed.origin !== apiOrigin.origin) {
+      throw new VerificationUnavailableError(
+        new Error(`${what}: refusing cross-origin or non-HTTPS GitHub URL (${parsed.origin})`),
+      );
+    }
+    return parsed.toString();
+  }
+
+  const MAX_OWNER_COMMIT_JSON_BYTES = 2 * 1024 * 1024;
+
+  async function readJsonCapped<T>(res: Response, what: string): Promise<T> {
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > MAX_OWNER_COMMIT_JSON_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new VerificationUnavailableError(new Error(`${what}: response exceeds ${MAX_OWNER_COMMIT_JSON_BYTES} bytes`));
+          }
+          chunks.push(value);
+        }
+      }
+      const merged = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.byteLength;
+      }
+      try {
+        return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(merged)) as T;
+      } catch (err) {
+        throw new VerificationUnavailableError(err);
+      }
+    }
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_OWNER_COMMIT_JSON_BYTES) {
+      throw new VerificationUnavailableError(new Error(`${what}: response exceeds ${MAX_OWNER_COMMIT_JSON_BYTES} bytes`));
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw new VerificationUnavailableError(err);
+    }
+  }
+
   async function getJsonWithRes<T>(
     urlOrPath: string,
   ): Promise<{ data: T; linkHeader: string | null }> {
     // Accepts either a path (joined onto the API base) or an absolute URL
     // (used when following GitHub pagination `Link` headers, which point
     // back at the API host).
-    const url = /^https?:\/\//.test(urlOrPath) ? urlOrPath : `${api}${urlOrPath}`;
+    const rawUrl = /^https?:\/\//.test(urlOrPath) ? urlOrPath : `${api}${urlOrPath}`;
+    const url = assertAllowedGitHubUrl(rawUrl, "ownerCommit");
     let res: Response;
     try {
-      res = await doFetch(url, { headers });
+      res = await doFetch(url, { headers, signal: AbortSignal.timeout(10_000) });
     } catch (err) {
       throw new VerificationUnavailableError(err);
     }
@@ -247,7 +317,7 @@ export function createGitHubOwnerCommitSource(options: {
       throw err;
     }
     const linkHeader = res.headers.get("link");
-    const data = (await res.json()) as T;
+    const data = await readJsonCapped<T>(res, `GET ${urlOrPath}`);
     return { data, linkHeader };
   }
 
@@ -295,7 +365,7 @@ export function createGitHubOwnerCommitSource(options: {
         ),
       );
     }
-    return next;
+    return next === null ? null : assertAllowedGitHubUrl(next, `${what}: Link rel="next"`);
   }
 
   /**

@@ -18,7 +18,7 @@
 // (acknowledged_by/acknowledged_at) as distinct fields. Machine acceptance is
 // never merged with, or rendered as, human acknowledgment (§12.8; D6-A-15.14).
 
-import { createD6Store } from "@/lib/gy/d6/store";
+import { getPooledD6Store } from "@/lib/gy/d6/store";
 import { createD6WatchlistReader } from "@/lib/gy/d6/watchlist";
 
 export const dynamic = "force-dynamic";
@@ -45,14 +45,10 @@ export async function GET(): Promise<Response> {
   }
 
   try {
-    const store = createD6Store(databaseUrl, { maxConnections: 2 });
+    const store = getPooledD6Store(databaseUrl, { maxConnections: 4 });
     const reader = createD6WatchlistReader(store.sql);
-    try {
-      const snapshot = await reader.snapshot();
-      return Response.json(snapshot, { status: 200, headers: { "cache-control": "no-store" } });
-    } finally {
-      await store.close().catch(() => {});
-    }
+    const snapshot = await reader.snapshot();
+    return Response.json(snapshot, { status: 200, headers: { "cache-control": "no-store" } });
   } catch (e) {
     // A store read failure is an explicit envelope state, never fabricated
     // data and never a silent empty answer. Log the raw driver error server-

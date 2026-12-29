@@ -47,6 +47,7 @@
 // the HTTP status: every outcome answers 200 so the envelope stays the single
 // diagnostic surface.
 
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 
 import {
@@ -88,6 +89,15 @@ export const runtime = "nodejs";
 // discloses lastKnownGoodSource). Produced ONLY by an approved load; any
 // load failure leaves it intact.
 let lastKnownGoodSuppressionInventory: LastKnownGoodMembership | null = null;
+
+// In-flight singleflight coalescing only (cleared in finally, zero post-completion
+// caching so force-dynamic + no-store remains strictly preserved).
+const inFlightSuppression = new Map<string, Promise<Awaited<ReturnType<typeof loadSuppressionInventory>>>>();
+const inFlightClaimsSource = new Map<string, Promise<Awaited<ReturnType<typeof resolveClaimsSource>>>>();
+
+function envKey(obj: Record<string, string | null>): string {
+  return createHash("sha256").update(JSON.stringify(obj)).digest("hex");
+}
 
 // Intentionally active without a NODE_ENV guard so `next start` local-fork
 // E2E can point at a loopback mock GitHub server. Strictly accepts `http:` +
@@ -141,23 +151,32 @@ export async function GET(request: Request): Promise<Response> {
   // Cases A/B) supplies the suppression scope; an approved load refreshes
   // the disclosed last-known-good fallback cache, every other status leaves
   // it intact.
+  const suppressionEnv = {
+    GY_D6_APPROVER_ALLOWLIST: process.env.GY_D6_APPROVER_ALLOWLIST ?? null,
+    GY_D6_INVENTORY_DIGEST: process.env.GY_D6_INVENTORY_DIGEST ?? null,
+    GY_D6_INVENTORY_GITHUB_REPO: process.env.GY_D6_INVENTORY_GITHUB_REPO ?? null,
+    GY_D6_INVENTORY_PATH: process.env.GY_D6_INVENTORY_PATH ?? null,
+    GY_D6_INVENTORY_DECISION_RECORD_REPO: process.env.GY_D6_INVENTORY_DECISION_RECORD_REPO ?? null,
+    GY_D6_INVENTORY_FRESHNESS_DAYS: process.env.GY_D6_INVENTORY_FRESHNESS_DAYS ?? null,
+    GY_D6_INVENTORY_STALE_POLICY: process.env.GY_D6_INVENTORY_STALE_POLICY ?? null,
+    GY_D6_INVENTORY_SCOPE_CLUSTER: process.env.GY_D6_INVENTORY_SCOPE_CLUSTER ?? null,
+    GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: process.env.GY_D6_INVENTORY_SCOPE_POOL_ADDRESS ?? null,
+    GY_D6_INVENTORY_SCOPE_LP_MINT: process.env.GY_D6_INVENTORY_SCOPE_LP_MINT ?? null,
+    GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID ?? null,
+    GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID ?? null,
+    GY_D6_INVENTORY_GITHUB_TOKEN: process.env.GY_D6_INVENTORY_GITHUB_TOKEN ?? null,
+  };
+  const suppressionKey = envKey(suppressionEnv);
   let suppressionLoad: Awaited<ReturnType<typeof loadSuppressionInventory>>;
   try {
-    suppressionLoad = await loadSuppressionInventory({
-      GY_D6_APPROVER_ALLOWLIST: process.env.GY_D6_APPROVER_ALLOWLIST ?? null,
-      GY_D6_INVENTORY_DIGEST: process.env.GY_D6_INVENTORY_DIGEST ?? null,
-      GY_D6_INVENTORY_GITHUB_REPO: process.env.GY_D6_INVENTORY_GITHUB_REPO ?? null,
-      GY_D6_INVENTORY_PATH: process.env.GY_D6_INVENTORY_PATH ?? null,
-      GY_D6_INVENTORY_DECISION_RECORD_REPO: process.env.GY_D6_INVENTORY_DECISION_RECORD_REPO ?? null,
-      GY_D6_INVENTORY_FRESHNESS_DAYS: process.env.GY_D6_INVENTORY_FRESHNESS_DAYS ?? null,
-      GY_D6_INVENTORY_STALE_POLICY: process.env.GY_D6_INVENTORY_STALE_POLICY ?? null,
-      GY_D6_INVENTORY_SCOPE_CLUSTER: process.env.GY_D6_INVENTORY_SCOPE_CLUSTER ?? null,
-      GY_D6_INVENTORY_SCOPE_POOL_ADDRESS: process.env.GY_D6_INVENTORY_SCOPE_POOL_ADDRESS ?? null,
-      GY_D6_INVENTORY_SCOPE_LP_MINT: process.env.GY_D6_INVENTORY_SCOPE_LP_MINT ?? null,
-      GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_GRAVEVAULT_PROGRAM_ID ?? null,
-      GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID: process.env.GY_D6_INVENTORY_SCOPE_EXPECTED_AMM_PROGRAM_ID ?? null,
-      GY_D6_INVENTORY_GITHUB_TOKEN: process.env.GY_D6_INVENTORY_GITHUB_TOKEN ?? null,
-    }, { nowMs: Date.now(), fetchImpl: fetch });
+    let pendingSuppression = inFlightSuppression.get(suppressionKey);
+    if (!pendingSuppression) {
+      pendingSuppression = loadSuppressionInventory(suppressionEnv, { nowMs: Date.now(), fetchImpl: fetch }).finally(() => {
+        inFlightSuppression.delete(suppressionKey);
+      });
+      inFlightSuppression.set(suppressionKey, pendingSuppression);
+    }
+    suppressionLoad = await pendingSuppression;
   } catch (e) {
     // D6-5 (review round 2, defect 3): a suppressed exception here would
     // escape as an unhandled route failure (HTTP 500) — forbidden. Fail
@@ -206,21 +225,23 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   // 1. Distribution artifact (four-state envelope + server-side artifact).
-  const resolution = await resolveClaimsSource(
-    {
-      GY_CLAIMS_PATH: process.env.GY_CLAIMS_PATH ?? null,
-      GY_CLAIMS_URL: process.env.GY_CLAIMS_URL ?? null,
-      // D6-1 (D6-F01): without this the stable-pointer production source was
-      // unreachable through the route — the resolver supports it, but the
-      // HTTP composition never forwarded it.
-      GY_CLAIMS_GITHUB_REPO: process.env.GY_CLAIMS_GITHUB_REPO ?? null,
-      // Loopback-only test/local-fork overrides (fail-closed to canonical
-      // github.com / api.github.com for any non-loopback host or scheme).
-      GY_CLAIMS_GITHUB_API_BASE: resolveLoopbackHttpBase(process.env.GY_CLAIMS_GITHUB_API_BASE),
-      GY_CLAIMS_GITHUB_ASSETS_BASE: resolveLoopbackHttpBase(process.env.GY_CLAIMS_GITHUB_ASSETS_BASE),
-      GY_CLAIMS_MAX_AGE_MS: process.env.GY_CLAIMS_MAX_AGE_MS ?? null,
-    },
-    {
+  const claimsEnv = {
+    GY_CLAIMS_PATH: process.env.GY_CLAIMS_PATH ?? null,
+    GY_CLAIMS_URL: process.env.GY_CLAIMS_URL ?? null,
+    // D6-1 (D6-F01): without this the stable-pointer production source was
+    // unreachable through the route — the resolver supports it, but the
+    // HTTP composition never forwarded it.
+    GY_CLAIMS_GITHUB_REPO: process.env.GY_CLAIMS_GITHUB_REPO ?? null,
+    // Loopback-only test/local-fork overrides (fail-closed to canonical
+    // github.com / api.github.com for any non-loopback host or scheme).
+    GY_CLAIMS_GITHUB_API_BASE: resolveLoopbackHttpBase(process.env.GY_CLAIMS_GITHUB_API_BASE),
+    GY_CLAIMS_GITHUB_ASSETS_BASE: resolveLoopbackHttpBase(process.env.GY_CLAIMS_GITHUB_ASSETS_BASE),
+    GY_CLAIMS_MAX_AGE_MS: process.env.GY_CLAIMS_MAX_AGE_MS ?? null,
+  };
+  const claimsKey = envKey(claimsEnv);
+  let pendingClaims = inFlightClaimsSource.get(claimsKey);
+  if (!pendingClaims) {
+    pendingClaims = resolveClaimsSource(claimsEnv, {
       nowMs: Date.now(),
       readFile: async (p) => new Uint8Array(await readFile(p)),
       statSize: async (p) => {
@@ -228,8 +249,12 @@ export async function GET(request: Request): Promise<Response> {
         return s.size;
       },
       fetchImpl: fetch,
-    },
-  );
+    }).finally(() => {
+      inFlightClaimsSource.delete(claimsKey);
+    });
+    inFlightClaimsSource.set(claimsKey, pendingClaims);
+  }
+  const resolution = await pendingClaims;
 
   // 2. On-chain settlement facts — only meaningful when the artifact named a
   //    pool; otherwise the payload carries the envelope's honest reason and

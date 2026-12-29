@@ -41,7 +41,10 @@ export class GyTxPrepareError extends Error {
 /** Deserialize the transport's prepared instruction into a web3.js instruction.
  * Throws GyTxPrepareError on any malformed field — a bad instruction must
  * never reach the wallet approval screen. */
-export function deserializeClaimInstruction(prepared: PreparedClaimInstruction): TransactionInstruction {
+export function deserializeClaimInstruction(
+  prepared: PreparedClaimInstruction,
+  opts?: { expectedProgramId?: string; expectedSigner?: string },
+): TransactionInstruction {
   let data: Uint8Array;
   try {
     const bin = atob(prepared.data);
@@ -58,6 +61,11 @@ export function deserializeClaimInstruction(prepared: PreparedClaimInstruction):
   } catch {
     throw new GyTxPrepareError("prepared claim instruction programId is not a valid public key");
   }
+  if (opts?.expectedProgramId && programId.toBase58() !== opts.expectedProgramId) {
+    throw new GyTxPrepareError(
+      `prepared claim instruction programId (${programId.toBase58()}) does not match expected GraveVault program (${opts.expectedProgramId})`,
+    );
+  }
   if (!Array.isArray(prepared.keys) || prepared.keys.length === 0) {
     throw new GyTxPrepareError("prepared claim instruction carries no account keys");
   }
@@ -72,8 +80,14 @@ export function deserializeClaimInstruction(prepared: PreparedClaimInstruction):
       throw new GyTxPrepareError(`prepared claim instruction key[${i}] is not a valid public key`);
     }
   });
-  if (!keys.some((k) => k.isSigner)) {
+  const signers = keys.filter((k) => k.isSigner);
+  if (signers.length === 0) {
     throw new GyTxPrepareError("prepared claim instruction has no signer account — refusing");
+  }
+  if (opts?.expectedSigner && !signers.some((k) => k.pubkey.toBase58() === opts.expectedSigner)) {
+    throw new GyTxPrepareError(
+      "prepared claim instruction does not designate the connected wallet as a signer — refusing",
+    );
   }
   // web3.js 1.x types the wire data as Buffer; the canonical SDK's
   // instruction data arrives as bytes. (Buffer here matches the app's proven
