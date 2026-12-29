@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { CopyChip, EvidencePrismIcon, FailClosedPanel, InvariantCoreIcon, KpiCard, MerkleProofIcon, MiniStat, SectionHead, ToneBadge, ViewfinderReticleIcon } from "./widgets";
 import type { ClaimsOnchain, ClaimsTransportPayload, WalletClaimViewPayload } from "@/lib/gy/claimsTransport";
-import { PROGRAM_IDS } from "@/lib/gy/data";
+import { PROGRAM_IDS, resolveClusterProgramIds } from "@/lib/gy/data";
 import { fmtSol, fmtUtcClock, shortAddr } from "@/lib/gy/format";
 import { cn } from "@/lib/utils";
 import {
@@ -492,7 +492,10 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
    * failure (fail-closed — nothing reaches the wallet unshown). */
   const stage = useCallback(async () => {
     if (!prepared || !connection || !publicKey) throw new Error("claim is not operable");
-    const ix = deserializeClaimInstruction(prepared);
+    const ix = deserializeClaimInstruction(prepared, {
+      expectedProgramId: resolveClusterProgramIds(walletCluster ?? undefined).graveVault,
+      expectedSigner: publicKey.toBase58(),
+    });
     const bh = await fetchFreshBlockhash(connection, "confirmed");
     const stagedTx = buildPreferredClaimTransaction({
       instruction: ix,
@@ -503,7 +506,7 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
     });
     setStaged({ tx: stagedTx, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight });
     return stagedTx;
-  }, [prepared, connection, publicKey, wallet?.adapter]);
+  }, [prepared, connection, publicKey, wallet?.adapter, walletCluster]);
 
   const runSimulation = useCallback(
     async (stagedTx: ClaimTransaction) => {
@@ -771,8 +774,8 @@ function WalletClaimCard({ view, onRefresh }: { view: WalletClaimViewPayload; on
             {/* The exact unsigned transaction the wallet will see — shown
                 before approval, never after the fact. */}
             {staged !== null && (
-              <div className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5 font-mono text-[11px] text-[#6E6E6E]">
-                staged · program {shortAddr(prepared?.programId ?? "", 6, 6)} · blockhash {shortAddr(staged.blockhash, 6, 6)} · valid until slot{" "}
+              <div className="rounded-lg border border-black/[0.09] bg-[#F7F7F7] px-3 py-2.5 font-mono text-[11px] text-[#6E6E6E] break-all">
+                staged · program {prepared?.programId ?? ""} · blockhash {shortAddr(staged.blockhash, 6, 6)} · valid until slot{" "}
                 {staged.lastValidBlockHeight.toLocaleString()} · unsigned
               </div>
             )}

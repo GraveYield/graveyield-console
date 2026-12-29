@@ -158,7 +158,11 @@ export async function resolveClaimsStablePointer(
   deps: ClaimsResolverDeps,
 ): Promise<ClaimsResolvedArtifact> {
   const repo = env.GY_CLAIMS_GITHUB_REPO?.trim();
-  if (!repo || !/^[^/]+\/[^/]+$/.test(repo)) {
+  if (
+    !repo ||
+    !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) ||
+    repo.split("/").some((seg) => seg === "." || seg === "..")
+  ) {
     throw new ClaimsResolverError("stable-ref", "missing", "GY_CLAIMS_GITHUB_REPO must be configured as owner/repo");
   }
   // D4 (review): the stable reference is a FIXED part of the architecture.
@@ -172,7 +176,7 @@ export async function resolveClaimsStablePointer(
 
   // 1. stable ref → tag object sha
   const ref = await fetchJson<{ object: { sha: string; type: string } }>(env, deps, {
-    path: `/repos/${repo}/git/ref/tags/${stableRef}`,
+    path: `/repos/${repo}/git/ref/tags/${encodeURIComponent(stableRef)}`,
     stage: "stable-ref",
   });
   if (ref.object.type !== "tag" || typeof ref.object.sha !== "string") {
@@ -181,7 +185,7 @@ export async function resolveClaimsStablePointer(
 
   // 2. annotated tag object
   const tag = await fetchJson<{ message: string; object: { sha: string; type: string } }>(env, deps, {
-    path: `/repos/${repo}/git/tags/${ref.object.sha}`,
+    path: `/repos/${repo}/git/tags/${encodeURIComponent(ref.object.sha)}`,
     stage: "annotated-tag",
   });
 
@@ -209,7 +213,7 @@ export async function resolveClaimsStablePointer(
     const headers: Record<string, string> = { accept: "application/octet-stream" };
     const token = env.GY_CLAIMS_GITHUB_TOKEN?.trim();
     if (token) headers.authorization = `Bearer ${token}`;
-    const url = `${assetsBase}/${repo}/releases/download/${pointer.versionedTag}/${name}`;
+    const url = `${assetsBase}/${repo}/releases/download/${encodeURIComponent(pointer.versionedTag)}/${encodeURIComponent(name)}`;
     let res: Response;
     try {
       res = await deps.fetchImpl(url, {

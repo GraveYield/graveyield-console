@@ -715,6 +715,35 @@ export function createD6Store(url: string, options: D6StoreOptions = {}): D6Stor
   return store;
 }
 
+const pooledStores = new Map<string, D6Store>();
+const MAX_POOLED_STORES = 8;
+
+/**
+ * Process-scoped pooled D6Store keyed by database URL so stateless/route
+ * handlers reuse PostgreSQL connection pools instead of allocating and
+ * closing a new pool on every HTTP request.
+ */
+export function getPooledD6Store(url: string, options: D6StoreOptions = {}): D6Store {
+  const existing = pooledStores.get(url);
+  if (existing) {
+    // Refresh insertion order for simple LRU eviction.
+    pooledStores.delete(url);
+    pooledStores.set(url, existing);
+    return existing;
+  }
+  if (pooledStores.size >= MAX_POOLED_STORES) {
+    const oldestKey = pooledStores.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = pooledStores.get(oldestKey);
+      pooledStores.delete(oldestKey);
+      oldest?.close().catch(() => {});
+    }
+  }
+  const created = createD6Store(url, { maxConnections: 4, ...options });
+  pooledStores.set(url, created);
+  return created;
+}
+
 /** SHA-256 hex of a buffer — archive/manifest digests (§13.4). */
 export function sha256Hex(data: Uint8Array | string): string {
   return createHash("sha256").update(data).digest("hex");

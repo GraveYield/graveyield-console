@@ -24,6 +24,7 @@
 // The state machine lives in the JSON payload, not the HTTP status: every
 // outcome answers 200 so the envelope stays the single diagnostic surface.
 
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 
 import { resolveSnapshotArtifact, type StablePointerResolverEnv } from "@/lib/gy/stablePointerResolver";
@@ -32,6 +33,10 @@ import { resolveSnapshotArtifact, type StablePointerResolverEnv } from "@/lib/gy
 // fresh check. Each request is a real evaluation of the configured source.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+// In-flight singleflight coalescing only (cleared in finally, zero post-completion
+// caching so force-dynamic + no-store remains strictly preserved).
+const inFlightSnapshot = new Map<string, Promise<Awaited<ReturnType<typeof resolveSnapshotArtifact>>>>();
 
 // Only allow loopback http:// base overrides for local-fork E2E tests; never
 // forward GY_SNAPSHOT_GITHUB_TOKEN to overridden non-canonical hosts.
@@ -65,15 +70,23 @@ export async function GET(): Promise<Response> {
     GY_SNAPSHOT_GITHUB_TOKEN: apiBaseOverride ? null : (process.env.GY_SNAPSHOT_GITHUB_TOKEN ?? null),
   };
 
-  const payload = await resolveSnapshotArtifact(env, {
-    nowMs: Date.now(),
-    readFile: async (p) => new Uint8Array(await readFile(p)),
-    statSize: async (p) => {
-      const s = await stat(p);
-      return s.size;
-    },
-    fetchImpl: fetch,
-  });
+  const key = createHash("sha256").update(JSON.stringify(env)).digest("hex");
+  let pending = inFlightSnapshot.get(key);
+  if (!pending) {
+    pending = resolveSnapshotArtifact(env, {
+      nowMs: Date.now(),
+      readFile: async (p) => new Uint8Array(await readFile(p)),
+      statSize: async (p) => {
+        const s = await stat(p);
+        return s.size;
+      },
+      fetchImpl: fetch,
+    }).finally(() => {
+      inFlightSnapshot.delete(key);
+    });
+    inFlightSnapshot.set(key, pending);
+  }
+  const payload = await pending;
 
   // A corrupt artifact means real bytes failed the contract — that must be
   // loud in server logs, not just in the UI banner. The resolver stage (when

@@ -24,7 +24,7 @@
 
 import { timingSafeTokenMatch } from "@/lib/gy/d6/alerts";
 import { createD6AlertStore } from "@/lib/gy/d6/alerts";
-import { createD6Store } from "@/lib/gy/d6/store";
+import { getPooledD6Store } from "@/lib/gy/d6/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -98,27 +98,23 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const store = createD6Store(databaseUrl, { maxConnections: 2 });
+    const store = getPooledD6Store(databaseUrl, { maxConnections: 4 });
     const alerts = createD6AlertStore(store.sql);
-    try {
-      const result = await alerts.recordHumanAcknowledgment(alertKey, operator, new Date());
-      if (result.reason === "not-found") {
-        return Response.json(
-          { status: "not-found", reason: `no alert with alert_key ${alertKey}` },
-          { status: 404, headers: { "cache-control": "no-store" } },
-        );
-      }
+    const result = await alerts.recordHumanAcknowledgment(alertKey, operator, new Date());
+    if (result.reason === "not-found") {
       return Response.json(
-        {
-          status: result.reason === "recorded" ? "recorded" : "already-recorded",
-          humanAcknowledgment: true,
-          machineDeliveryUntouched: true,
-        },
-        { status: 200, headers: { "cache-control": "no-store" } },
+        { status: "not-found", reason: `no alert with alert_key ${alertKey}` },
+        { status: 404, headers: { "cache-control": "no-store" } },
       );
-    } finally {
-      await store.close().catch(() => {});
     }
+    return Response.json(
+      {
+        status: result.reason === "recorded" ? "recorded" : "already-recorded",
+        humanAcknowledgment: true,
+        machineDeliveryUntouched: true,
+      },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
   } catch (e) {
     console.error(`[gy/d6/alerts/ack] store write failed: ${e instanceof Error ? e.message : String(e)}`);
     return Response.json(

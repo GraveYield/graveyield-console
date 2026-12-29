@@ -323,8 +323,8 @@ export function claimsBytesToPayload(
   // D4: exact-integer parse + schema + provenance gate (PARSE_FAILED), then
   // the canonical SDK integrity gate (INTEGRITY_FAILED) — distinct codes.
   let artifact: DistributionArtifact;
-  const rawText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   try {
+    const rawText = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     artifact = parseDistributionFromTextExact(rawText);
   } catch (e) {
     const msg = e instanceof ClaimsError ? e.message : `${e instanceof Error ? e.message : String(e)}`;
