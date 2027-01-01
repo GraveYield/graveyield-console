@@ -22,7 +22,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const nonce = generateCspNonce();
   const csp = buildContentSecurityPolicy({ nonce });
 
-  if (pathname.startsWith("/api/gy/")) {
+  if (pathname === "/api/gy" || pathname.startsWith("/api/gy/")) {
     const rateLimit = await checkApiRateLimit({
       pathname,
       method: request.method,
@@ -76,11 +76,17 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 export const config = {
   matcher: [
     /*
-     * Run on all application pages and /api/gy/* routes, skipping static
-     * Next.js chunks, image optimization, and static public assets.
+     * Always run on /api/gy/* without prefetch exemptions so callers cannot
+     * bypass CON-07 rate limiting via `next-router-prefetch` or
+     * `purpose: prefetch` headers.
+     */
+    "/api/gy/:path*",
+    /*
+     * Run on all application pages, skipping static Next.js chunks, image
+     * optimization, static public assets, and Next.js router prefetches.
      */
     {
-      source: "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
+      source: "/((?!api/gy(?:/|$)|_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff2?)$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

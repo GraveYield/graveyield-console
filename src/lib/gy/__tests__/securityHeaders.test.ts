@@ -11,7 +11,7 @@ import { describe, test, expect } from "bun:test";
 import { NextRequest } from "next/server";
 
 import nextConfig from "../../../../next.config";
-import { proxy } from "../../../proxy";
+import { config as proxyConfig, proxy } from "../../../proxy";
 import {
   NONCE_HEADER,
   buildContentSecurityPolicy,
@@ -162,5 +162,16 @@ describe("CON-06 nonce-based CSP & narrowed connect-src", () => {
     expect(script1).toContain("'nonce-");
     expect(script1).not.toContain("'unsafe-inline'");
     expect(NONCE_HEADER).toBe("x-nonce");
+  });
+
+  test("proxy config.matcher protects /api/gy/* unconditionally without prefetch bypass", () => {
+    const matchers = proxyConfig.matcher;
+    expect(Array.isArray(matchers)).toBe(true);
+    expect(matchers).toContain("/api/gy/:path*");
+    const pageMatcher = matchers.find(
+      (entry) => typeof entry === "object" && entry !== null && "missing" in entry,
+    );
+    expect(pageMatcher).toBeDefined();
+    expect((pageMatcher as { source: string }).source).toContain("api/gy");
   });
 });
