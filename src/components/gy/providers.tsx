@@ -87,7 +87,13 @@ export function useWalletConnectGuard(): WalletConnectGuard {
  * OD-6 and gate locks remain enforced).
  * RPC endpoint resolution is centralized in src/lib/gy/rpcEndpoint.ts.
  */
-export function SolanaProviders({ children }: { children: React.ReactNode }) {
+export function SolanaProviders({
+  children,
+  nonce,
+}: {
+  children: React.ReactNode;
+  nonce?: string;
+}) {
   const defaultCluster: WalletCluster = useMemo(() => resolveTelemetryCluster(), []);
   const storedCluster = useSyncExternalStore<WalletCluster | null>(
     subscribeWalletCluster,
@@ -154,6 +160,7 @@ export function SolanaProviders({ children }: { children: React.ReactNode }) {
       enableSystem={false}
       storageKey="gy-console-theme"
       disableTransitionOnChange
+      nonce={nonce}
     >
       <WalletClusterContext.Provider value={clusterValue}>
         <ConnectionProvider endpoint={endpoint}>

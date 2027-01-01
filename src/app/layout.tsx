@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { SolanaProviders } from "@/components/gy/providers";
+import { NONCE_HEADER } from "@/lib/gy/securityHeaders";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -38,17 +40,19 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const nonce = (await headers()).get(NONCE_HEADER) ?? undefined;
+
   return (
     <html lang="en" suppressHydrationWarning>
       <body
         className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased bg-background text-foreground`}
       >
-        <SolanaProviders>
+        <SolanaProviders nonce={nonce}>
           {children}
         </SolanaProviders>
         <Toaster />
